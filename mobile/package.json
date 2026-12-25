@@ -1,0 +1,25 @@
+{
+  "name": "agenticvenus-android",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Android shell of Agentic Venus (Capacitor). The UI is the website; push, login and the runner are native.",
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/browser": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/keyboard": "^7.0.6",
+    "@capacitor/push-notifications": "^7.0.0",
+    "@capacitor/splash-screen": "^7.0.5",
+    "@capawesome-team/capacitor-android-foreground-service": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0"
+  },
+  "scripts": {
+    "add:android": "cap add android",
+    "prepare:android": "node scripts/prepare-android.mjs",
+    "sync:android": "cap sync android",
+    "build:apk": "cd android && ./gradlew assembleDebug --no-daemon"
+  }
+}

@@ -1,0 +1,2 @@
+// Separate app: bundled UI only. No website URL, no remote server.
+module.exports={appId:"com.agenticvenus.app",appName:"AgenticVenus",webDir:"www-bundled",backgroundColor:"#0a0a0b",server:{androidScheme:"https",iosScheme:"https",allowNavigation:[]},android:{allowMixedContent:false,adjustMarginsForEdgeToEdge:"force"},plugins:{PushNotifications:{presentationOptions:["badge","sound","alert"]},SplashScreen:{launchShowDuration:0,launchAutoHide:false,backgroundColor:"#0a0a0b",showSpinner:false},Keyboard:{resize:"native",resizeOnFullScreen:true}}};
