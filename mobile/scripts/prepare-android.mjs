@@ -159,6 +159,56 @@ const gradle = fs.readFileSync(gradlePath, "utf8")
   .replace(/versionName "[^"]*"/, `versionName "${version}"`);
 fs.writeFileSync(gradlePath, gradle);
 
+
+// 8a. The keystore binary does not travel through text-only pushes, so restore the exact
+// same public debug keystore (password "android", NOT a secret) from base64 if it is missing.
+// Without this, Gradle fails: validateSigningDebug - Keystore file ... not found.
+{
+  const ksPath = path.join(root, "signing", "venus-debug.keystore");
+  if (!fs.existsSync(ksPath) || fs.statSync(ksPath).size < 1000) {
+    fs.mkdirSync(path.dirname(ksPath), { recursive: true });
+    const b64 =
+  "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" ;
+    fs.writeFileSync(ksPath, Buffer.from(b64, "base64"));
+    console.log("Restored fixed debug keystore:", ksPath);
+  }
+}
+
 // 8. fixed signing key: every build gets the SAME signature, so a new APK installs over the old app.
 // (A random key per run is the usual reason for "App not installed".)
 {
