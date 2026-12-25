@@ -8,7 +8,8 @@ import type { ProviderId } from "@/lib/providers";
 import { MANAGED_E2B_KEY, isOwnE2bKey } from "@/lib/e2b-key";
 import { useAccess } from "@/lib/billing-client";
 import { loginSiteKey } from "@/lib/login-card-core";
-import { loadLocalKeys, saveLocalProviderKey, saveLocalE2bKey } from "@/lib/local-keys";
+import { loadLocalKeys, clearLocalKeys } from "@/lib/local-keys";
+import { syncSealedKeys, saveSealedKey } from "@/lib/sealed-keys";
 
 // Every field is a vault placeholder ("vault:cred.site.e"), never the real login. Only the fields
 // the owner entered on the secure login card exist; once=true means delete after first use.
@@ -94,10 +95,26 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
         catch { /* VAULT_KEY not set yet: keep working with the old values */ }
       }
       if (!alive) return;
-      // Separate app: keys saved in Settings on this device merge in, so AI works with no website server.
+      // Sealed keys, device + Firebase: the same profile login opens the box
+      // by itself on any device, so a saved key is never typed again. Legacy
+      // plain device keys are sealed in once here, then the plain copy goes.
       const local = loadLocalKeys(user.uid);
-      setApiKeys({ ...(d?.apiKeys ?? {}), ...local.apiKeys });
-      setE2bKey(desktopLocalKey() ?? local.e2bKey ?? (d?.e2bKey && d.e2bKey !== MANAGED_E2B_KEY ? d.e2bKey : null));
+      const legacy: Record<string, string> = { ...local.apiKeys };
+      if (local.e2bKey) legacy.e2b = local.e2bKey;
+      let opened: Record<string, { value: string }> = {};
+      try {
+        opened = (await syncSealedKeys(user.uid, legacy)).opened;
+        if (Object.keys(legacy).length) clearLocalKeys(user.uid);
+      } catch { /* sealed box unreadable: profile placeholders below still show as connected */ }
+      if (!alive) return;
+      const sealedApiKeys: Partial<Record<ProviderId, string>> = {};
+      for (const [name, e] of Object.entries(opened)) {
+        if (name !== "e2b") sealedApiKeys[name as ProviderId] = e.value;
+      }
+      // Profile placeholders (website vault) show as connected; the opened
+      // sealed key wins wherever both exist, so the app AI runs at once.
+      setApiKeys({ ...(d?.apiKeys ?? {}), ...sealedApiKeys });
+      setE2bKey(desktopLocalKey() ?? opened.e2b?.value ?? (d?.e2bKey && d.e2bKey !== MANAGED_E2B_KEY ? d.e2bKey : null));
       setPcSandboxId(d?.pcSandboxId ?? null);
       setPcCredentials(d?.pcCredentials ?? {});
       setLoading(false);
@@ -114,14 +131,14 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
     if (!user) throw new Error("You are signed out. Sign in again, then save the key.");
     if (!key.trim()) throw new Error("Paste your API key first.");
     if (key.trim().length > 512) throw new Error("That is too long for an API key. Paste only the key itself.");
-    try {
-      const d = await vault({ action: "set", name: `provider.${provider}`, value: key });
-      setApiKeys((prev) => ({ ...prev, [provider]: d.placeholder as string }));
-    } catch {
-      // No server vault in the separate app: keep the user's key on this device only.
-      saveLocalProviderKey(user.uid, provider, key);
-      setApiKeys((prev) => ({ ...prev, [provider]: key.trim() }));
-    }
+    // Sealed on this device AND in Firebase first: same login anywhere opens
+    // it automatically, never typed again, never plain in either place.
+    await saveSealedKey(user.uid, provider, key);
+    setApiKeys((prev) => ({ ...prev, [provider]: key.trim() }));
+    // Mirror into the website server vault when reachable, so the website
+    // profile shows the same key as connected. Best-effort only: the app
+    // never waits on, or breaks without, the website server.
+    void vault({ action: "set", name: `provider.${provider}`, value: key }).catch(() => {});
   }
 
   function setProviderRef(provider: ProviderId, ref: string | null) {
@@ -136,13 +153,9 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
   async function saveE2bKey(key: string) {
     if (!user) throw new Error("You are signed out. Sign in again, then save the key.");
     if (!key.trim()) throw new Error("Paste your E2B key first.");
-    try {
-      const d = await vault({ action: "set", name: "e2b", value: key });
-      if (!desktopLocalKey()) setE2bKey(d.placeholder as string);
-    } catch {
-      saveLocalE2bKey(user.uid, key);
-      if (!desktopLocalKey()) setE2bKey(key.trim());
-    }
+    await saveSealedKey(user.uid, "e2b", key);
+    if (!desktopLocalKey()) setE2bKey(key.trim());
+    void vault({ action: "set", name: "e2b", value: key }).catch(() => {});
   }
 
   // Not a secret, and the only field the Firestore rules let the browser write on your user document.

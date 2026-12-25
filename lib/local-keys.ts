@@ -1,11 +1,9 @@
 "use client";
-// Separate-app device-local keys.
-// On the website keys go to the server vault (/api/vault). In the separate
-// PC/mobile app there is no website server with VAULT_KEY, so a key the user
-// pastes in Settings is kept ONLY on this device (localStorage, per account)
-// and sent straight to the provider through the app's local /api/chat route.
-// It is never written to Firestore in plain text and never leaves the device
-// except to the provider the user chose. House key: never — user key only.
+// Legacy device-local keys (older separate-app builds) + the Settings test.
+// Keys now live SEALED on the device AND in Firebase (lib/sealed-keys.ts), so
+// the same profile login opens them on any device with no re-typing. This
+// file only reads the old plain localStorage copy once so keys-context can
+// seal it in and delete the plain text. House key: never — user key only.
 import type { ProviderId } from "@/lib/providers";
 
 const storeKey = (uid: string) => `av:local-keys:${uid}`;
@@ -31,6 +29,11 @@ export function saveLocalE2bKey(uid: string, key: string): void {
   const cur = loadLocalKeys(uid);
   cur.e2bKey = key.trim();
   localStorage.setItem(storeKey(uid), JSON.stringify(cur));
+}
+
+/** After the plain legacy copy is sealed (device + Firebase), delete it. */
+export function clearLocalKeys(uid: string): void {
+  try { localStorage.removeItem(storeKey(uid)); } catch { /* private mode */ }
 }
 
 /** One-tap proof from Settings: ask the user's own key a tiny question. */

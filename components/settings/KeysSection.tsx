@@ -57,7 +57,8 @@ export default function KeysSection() {
 
   async function handleTest(p: (typeof PROVIDERS)[number]) {
     const key = apiKeys[p.id];
-    if (!key || key.startsWith("vault:")) { setTestMsg("Save your key here first, then test it."); return; }
+    if (!key) { setTestMsg("Save your key here first, then test it."); return; }
+    if (key.startsWith("vault:")) { setTestMsg("This key is saved on your website profile. Save it once here and it will open automatically in the app on every device — never typed again."); return; }
     setTesting(p.id); setTestMsg(null); setError(null);
     try { const r = await testProviderKey(p.id, key, p.models[0]); setTestMsg(`✅ ${p.label}: ${r}`); }
     catch (e) { setError(friendlyErrorText(e, "AI test failed. Check the key.")); }
@@ -101,7 +102,7 @@ export default function KeysSection() {
   return (
     <div>
       <p className="mb-4 max-w-2xl text-sm leading-relaxed text-muted">
-        Connect the AI plan you already pay for, or add an API key — change it here any time. In this app your key stays on this device and talks straight to your provider. Save a key, tap Test AI, then chat — the AI runs on your own key.{" "}
+        Connect the AI plan you already pay for, or add an API key — change it here any time. Your key is saved sealed (encrypted) on this device and in Firebase, so signing in with the same profile on any phone or computer opens it automatically — you never type it again. It is never stored in plain text. Save a key, tap Test AI, then chat — the AI runs on your own key.{" "}
         <Link href="/connectors" className="font-medium text-gold hover:underline">Connect tools like Gmail and Calendar →</Link>
       </p>
       {connected === 0 && <p className="mb-4 rounded-2xl border border-gold/40 bg-goldSoft px-4 py-3 text-sm text-ink">No provider connected yet. Sign in or paste one key to start.</p>}
