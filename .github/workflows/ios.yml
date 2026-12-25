@@ -5,7 +5,8 @@ name: iOS IPA (unsigned)
 #   - It is also attached to a GitHub Release called "ios-latest", which is the easiest place to download it from a phone.
 # The .ipa is NOT signed: iOS will not open it until a signing tool (SideStore, AltStore, Sideloadly) signs it with your Apple ID.
 # Secrets (Settings -> Secrets and variables -> Actions):
-#   APP_URL   REQUIRED. Your website, e.g. https://your-app.vercel.app
+#   No APP_URL: the UI is built and bundled inside the app. No website is opened.
+#   NEXT_PUBLIC_FIREBASE_*  optional secrets (same public Firebase config as the website) so login/chats sync.
 on:
   workflow_dispatch: {}
   push:
@@ -21,7 +22,6 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     env:
-      APP_URL: ${{ secrets.APP_URL }}
     defaults:
       run:
         working-directory: mobile
@@ -30,11 +30,27 @@ jobs:
 
       - name: Check secrets
         run: |
-          [ -n "$APP_URL" ] || { echo "::error::The secret APP_URL is missing. Add it in Settings -> Secrets and variables -> Actions."; exit 1; }
+          echo "Separate app: UI will be bundled inside the app. No APP_URL secret needed."
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+
+      - name: Build the app UI and bundle it inside the app (no website, no APP_URL)
+        working-directory: .
+        env:
+          NEXT_PUBLIC_FIREBASE_API_KEY: ${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY }}
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID }}
+          NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ secrets.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET }}
+          NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
+          NEXT_PUBLIC_FIREBASE_APP_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID }}
+        run: |
+          for f in scripts/restore-binaries.mjs scripts/restore-binary-chunks.mjs .github/scripts/restore-binaries.mjs; do [ -f "$f" ] && node "$f" || true; done
+          npm install
+          npm run build
+          cd mobile && node scripts/bundle-same-ui.mjs
+          test -f www-bundled/index.html
 
       - name: Install
         run: |
