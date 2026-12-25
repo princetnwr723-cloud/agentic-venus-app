@@ -1,39 +1,69 @@
 name: Desktop release
 on:
-  workflow_dispatch:          # the "Run workflow" button (builds only, nothing is published)
+  workflow_dispatch:
   push:
     branches: [main]
-    paths:                    # any change to the desktop app (or this file) builds the installers by itself
+    paths:
       - "desktop/**"
+      - "mobile/scripts/prepare-android.mjs"
       - ".github/workflows/desktop-release.yml"
   release:
-    types: [published]        # you publish an EMPTY release (any name, any tag): Windows, Mac, Linux and Android files are attached by themselves
+    types: [published]
 permissions:
   contents: write
 concurrency:
   group: desktop-${{ github.ref }}
-  cancel-in-progress: true    # a newer commit stops the older build
+  cancel-in-progress: false
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        # windows: NSIS+portable x64 & ARM64 (Win 10/11) · macos: universal dmg+zip (Intel+Apple silicon, macOS 11+) · ubuntu: AppImage x64 & arm64
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - name: Cache Electron downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-${{ runner.os }}-${{ hashFiles('desktop/package.json') }}
+          restore-keys: electron-${{ runner.os }}-
+      - name: Build the app UI (bundled inside, no website)
+        env:
+          NEXT_PUBLIC_FIREBASE_API_KEY: ${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY }}
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID }}
+          NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ secrets.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET }}
+          NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
+          NEXT_PUBLIC_FIREBASE_APP_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID }}
+          NEXT_PUBLIC_POSTMAN_URL: ${{ vars.NEXT_PUBLIC_POSTMAN_URL }}
+        shell: bash
+        run: |
+          [ -f restore-binaries.py ] && python3 restore-binaries.py || true
+          npm install
+          npm run build
+          test -d .next/standalone
       - name: Build the installer
         working-directory: desktop
+        shell: bash
         run: |
           npm install
           npx electron-builder --publish never
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"   # unsigned test builds (add real signing later)
-          DEBUG: electron-builder                # more detail in the log if a build fails
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - uses: actions/upload-artifact@v4
         with:
           name: installer-${{ matrix.os }}
@@ -43,18 +73,15 @@ jobs:
             desktop/dist/*.dmg
             desktop/dist/*.AppImage
             desktop/dist/*.zip
-
-  # The Android app is built by .github/workflows/android.yml (needs the secrets APP_URL and GOOGLE_SERVICES_JSON)
   android:
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/android.yml
     secrets: inherit
-
   attach:
     needs: [build, android]
-    # runs even if the Android build failed, so the PC installers still get attached
     if: ${{ always() && github.event_name == 'release' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -63,7 +90,7 @@ jobs:
       - name: Name the files and write checksums
         run: |
           cd assets
-          if [ -f app-debug.apk ]; then mv app-debug.apk AgenticVenus-android.apk; else echo "::warning::The Android app was not built (check the secrets APP_URL and GOOGLE_SERVICES_JSON)."; fi
+          if [ -f app-debug.apk ]; then mv app-debug.apk AgenticVenus-android.apk; else echo "::warning::The Android app was not built."; fi
           ls -l
           sha256sum AgenticVenus-* > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Attach everything to the release you published
