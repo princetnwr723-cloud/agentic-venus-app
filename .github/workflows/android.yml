@@ -1,0 +1,160 @@
+name: Android APK
+
+# Builds an installable app-debug.apk (a debug build, not a Play Store build).
+#   - Run it from the Actions tab ("Run workflow"): the APK appears under "Artifacts".
+#   - Type a release tag into "release_tag" and the APK is also attached to that existing release.
+#   - The release workflow (desktop-release.yml) calls this file when you publish a release.
+# Secrets (Settings -> Secrets and variables -> Actions):
+#   APP_URL               REQUIRED. Your website, e.g. https://your-app.vercel.app
+#   GOOGLE_SERVICES_JSON  optional. The text of google-services.json from Firebase (Android app: com.agenticvenus.app).
+#                         Without it the app still builds and works, only push notifications are off.
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+#                         optional. With all four, a signed Play Store bundle (.aab) is built too.
+#                         Make the key once: keytool -genkeypair -v -keystore release.jks -alias venus -keyalg RSA -keysize 2048 -validity 10000
+#                         then: base64 -w0 release.jks   (keep release.jks and its password safe, never commit them)
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional: tag of an existing release to attach the APK to (empty = only build)"
+        required: false
+        default: ""
+  workflow_call: {}          # lets the release workflow build the APK too
+  push:
+    paths:
+      - "mobile/**"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: write            # needed only to attach the APK to a release
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      APP_URL: ${{ secrets.APP_URL }}
+      GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          [ -n "$APP_URL" ] || { echo "::error::The secret APP_URL is missing. Add it in Settings -> Secrets and variables -> Actions (your website address, e.g. https://your-app.vercel.app)."; exit 1; }
+          [ -n "$GOOGLE_SERVICES_JSON" ] || echo "::warning::GOOGLE_SERVICES_JSON is not set. The app will build, but push notifications will not work."
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # signing key: fixed one in mobile/signing/venus-debug.keystore (set by prepare-android.mjs), so every APK installs over the old one
+
+      # downloaded libraries are kept between runs (also after a failed run), so Maven Central is asked far less often
+      - name: Restore Gradle downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Install
+        run: npm install
+
+      - name: Create the Android project
+        run: npx cap add android
+
+      - name: Firebase config
+        if: ${{ env.GOOGLE_SERVICES_JSON != '' }}
+        run: printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+
+      - name: Prepare (permissions, runner service, icon, login link, scheduler)
+        run: node scripts/prepare-android.mjs
+
+      - name: Sync plugins
+        run: npx cap sync android
+
+      # Maven Central sometimes answers "429 Too Many Requests" to GitHub's servers: wait a little and try again (up to 3 times)
+      - name: Build APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          n=0
+          until ./gradlew assembleDebug --no-daemon; do
+            n=$((n+1))
+            if [ "$n" -ge 3 ]; then echo "::error::Build failed 3 times."; exit 1; fi
+            echo "::warning::Build failed (attempt $n of 3). Waiting 45 seconds, then trying again."
+            sleep 45
+          done
+
+      # Print what Android will see in the APK (package, version, signature, permissions). Fails if the APK is not signed.
+      - name: Check the APK
+        working-directory: mobile/android
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | grep -E "Verifies|v[0-9]|SHA-256" || { echo "::error::APK signature is not valid"; exit 1; }
+          "$BT/aapt" dump badging "$APK" | grep -E "^package|sdkVersion|targetSdk|uses-permission|native-code" || true
+          ls -la "$APK"
+
+      # Play Store file (.aab). Runs only when the four ANDROID_* signing secrets are set.
+      - name: Build signed release bundle
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
+        working-directory: mobile/android
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          ./gradlew bundleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.jks" \
+            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
+        with:
+          name: venus-android-playstore
+          path: mobile/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Save Gradle downloads
+        if: ${{ always() }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ github.run_id }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: venus-android
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Attach to the release you named
+        if: ${{ inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          cd /tmp
+          cp "$GITHUB_WORKSPACE/mobile/android/app/build/outputs/apk/debug/app-debug.apk" AgenticVenus-android.apk
+          gh release download "$TAG" -p SHA256SUMS.txt -D /tmp --clobber --repo "${{ github.repository }}" || true
+          touch SHA256SUMS.txt
+          sed -i '/AgenticVenus-android.apk/d' SHA256SUMS.txt
+          sha256sum AgenticVenus-android.apk >> SHA256SUMS.txt
+          gh release upload "$TAG" AgenticVenus-android.apk SHA256SUMS.txt --clobber --repo "${{ github.repository }}"
