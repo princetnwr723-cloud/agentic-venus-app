@@ -5,13 +5,19 @@ import { getFirestore } from "firebase/firestore";
 // All values come from env vars so real keys never live in the repo.
 // Set these in .env.local for local dev and in Vercel → Project →
 // Settings → Environment Variables for deploys. See .env.local.example.
+// Build-time guard: if the public Firebase config is missing (e.g. GitHub
+// Actions secrets not added yet), prerendering every page crashed with
+// auth/invalid-api-key and the whole app build failed (exit code 1).
+// A placeholder config lets the build finish; login/chats only work once
+// the real NEXT_PUBLIC_FIREBASE_* values are set. Never a real key here.
+export const firebaseConfigured = Boolean(process.env.NEXT_PUBLIC_FIREBASE_API_KEY);
 const firebaseConfig: FirebaseOptions = {
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "AIzaSyBuildPlaceholder000000000000000",
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || "placeholder.firebaseapp.com",
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "placeholder",
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || "placeholder.appspot.com",
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || "000000000000",
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || "1:000000000000:web:placeholder",
 };
 
 export const firebaseApp = getApps().length
