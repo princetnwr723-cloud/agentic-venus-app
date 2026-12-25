@@ -1,0 +1,113 @@
+{
+  "name": "agenticvenus-desktop",
+  "version": "0.1.0",
+  "description": "AgenticVenus desktop app",
+  "main": "local-main.js",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:linux": "electron-builder --linux AppImage deb --publish never",
+    "build:app": "cd .. && npm run build"
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "app.agenticvenus.desktop",
+    "productName": "AgenticVenus",
+    "files": [
+      "**/*",
+      "!cli/**",
+      "!dist/**"
+    ],
+    "protocols": [
+      {
+        "name": "AgenticVenus",
+        "schemes": [
+          "agenticvenus"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "AgenticVenus-win-${arch}.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    },
+    "portable": {
+      "artifactName": "AgenticVenus-win-${arch}-portable.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "minimumSystemVersion": "11.0",
+      "artifactName": "AgenticVenus-mac-universal.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "Utility",
+      "artifactName": "AgenticVenus-linux-${arch}.${ext}"
+    },
+    "artifactName": "AgenticVenus-${os}-${arch}.${ext}",
+    "extraResources": [
+      {
+        "from": "../.next/standalone",
+        "to": "app-server"
+      },
+      {
+        "from": "../.next/static",
+        "to": "app-server/.next/static"
+      },
+      {
+        "from": "../public",
+        "to": "app-server/public"
+      }
+    ]
+  },
+  "author": "AgenticVenus maintainers",
+  "homepage": "https://github.com/princetnwr723-cloud/AgenticVenus"
+}

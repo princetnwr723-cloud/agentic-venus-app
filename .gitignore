@@ -1,0 +1,17 @@
+node_modules
+.next
+out
+.vercel
+*.log
+.DS_Store
+
+# secrets: never commit these
+.dev.vars
+.wrangler
+.env
+.env.*
+!.env.example
+*.pem
+*service-account*.json
+firebase-adminsdk*.json
+serviceAccount*.json
