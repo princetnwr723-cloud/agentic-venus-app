@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "crypto";
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/wait-until";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { getResolvedVoiceSecrets } from "@/lib/voice-server";
 import { resolveConnectorsSafe } from "@/lib/tools/connectors";
@@ -38,7 +38,7 @@ export const telegramSecret = (uid: string) => mac("tg:" + uid).slice(0, 48);
 /** Keeps working after the HTTP answer was sent (Vercel waitUntil). */
 export function runAfter(p: Promise<unknown>) {
   const w = p.catch(() => {});
-  try { waitUntil(w); } catch { /* not on Vercel */ }
+  try { waitUntil(w); } catch { /* background work continues in-app */ }
 }
 
 /** True when this message id was already handled (webhooks are retried). */

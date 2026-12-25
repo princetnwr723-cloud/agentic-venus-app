@@ -16,6 +16,7 @@ import { signInPath } from "@/lib/app-home";
 import { isTrialPlan, trialOfferCopy, TRIAL_HOURS, TRIAL_PRICE } from "@/lib/trial-core";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { openExternalPage } from "@/lib/auth-providers";
+import { billingCheckoutFetch, billingStateFetch } from "@/lib/postman-client";
 
 type Phase = "loading" | "paying" | "confirming" | "done" | "error";
 
@@ -58,7 +59,7 @@ export default function CheckoutPage() {
   /** Asks the server once whether the plan is active (the Whop webhook switches it on). */
   const check = useCallback(async (forPlan: PlanId, sync = false): Promise<boolean> => {
     try {
-      const r = await fetch("/api/billing/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sync ? { sync: true } : {}) });
+      const r = await billingStateFetch(sync);
       const d = await r.json();
       if (d.plan === forPlan && d.access === "paid") {
         if (timer.current) clearTimeout(timer.current);
@@ -92,7 +93,7 @@ export default function CheckoutPage() {
     try {
       // Already on this plan (or a bigger one)? Show that instead of a second checkout.
       try {
-        const r = await fetch("/api/billing/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const r = await billingStateFetch(false);
         const d = await r.json().catch(() => ({}));
         if (typeof d.trialEligible === "boolean") setTrialEligible(d.trialEligible);
         const order = ["free", "pro", "plus", "max"];
@@ -103,7 +104,7 @@ export default function CheckoutPage() {
         }
       } catch { /* the server still blocks a duplicate checkout */ }
 
-      const res = await fetch("/api/billing/checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plan: forPlan }) });
+      const res = await billingCheckoutFetch(forPlan);
       const d = await res.json().catch(() => ({}));
       if (!res.ok || (!d.url && !d.checkoutConfiguration)) throw new Error(d?.error || "Could not start the checkout.");
       if (d.trial && typeof d.trial.active === "boolean") {

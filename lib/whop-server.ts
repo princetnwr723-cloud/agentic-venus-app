@@ -44,7 +44,7 @@ import {
 export { whopReady, whopMissingEnv };
 
 export const whopSetupError = (plan: PlanId) =>
-  `Payments for ${planById(plan).name} are not set up yet. Owner: set ${whopMissingEnv(plan as PaidPlan).join(", ")} in Vercel (Settings -> Environment Variables), then redeploy. Guide: docs/WHOP_SETUP.md.`;
+  `Payments for ${planById(plan).name} are not set up yet. Owner: set ${whopMissingEnv(plan as PaidPlan).join(", ")} in the postman (Cloudflare Worker secrets). Guide: postman/README-Prince.md.`;
 
 const apiKey = () => String(process.env.WHOP_API_KEY ?? "").trim();
 
@@ -182,7 +182,7 @@ export function ensureTrialVariantsAuto(): void {
       }
     })();
     trialCache.inflight = job;
-    try { waitUntil(job); } catch { /* not on Vercel; the promise still runs in-process */ }
+    try { waitUntil(job); } catch { /* the promise still runs in-process */ }
   } catch { /* trials must never break checkout or status */ }
 }
 
@@ -466,7 +466,7 @@ export async function whopManageUrl(uid: string): Promise<string> {
 // createWhopCheckout and /api/status, fire-and-forget via waitUntil, throttled
 // to one attempt an hour until ready, then never again. State persists in
 // Firestore ops/whopWallets and is exposed read-only in /api/status.
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/wait-until";
 import {
   findWalletDomain, walletAutoDue, walletCreateBody, walletDomainOf, walletDomains,
   walletEnrollBody, walletFileUrl, walletSummary, type WalletAutoRecord, type WalletDomain,
@@ -497,7 +497,7 @@ export async function walletStatus(): Promise<WalletStatus> {
   const domains = walletDomains();
   if (!apiKey()) return {
     configured: false, state: "not_set_up", domains: domains.map((d) => walletDomainOf(d, null)),
-    message: "WHOP_API_KEY is not set in Vercel (Settings -> Environment Variables). Registration starts automatically once it is set and the site redeploys.",
+    message: "WHOP_API_KEY is not set in the postman (Cloudflare Worker secrets).",
     fileLive: null,
   };
   const list = await listWalletDomains().catch(() => null);
@@ -600,6 +600,6 @@ export function ensureWalletsAuto(): void {
       }
     })();
     walletCache.inflight = job;
-    try { waitUntil(job); } catch { /* not on Vercel; the promise still runs in-process */ }
+    try { waitUntil(job); } catch { /* the promise still runs in-process */ }
   } catch { /* wallets must never break checkout or status */ }
 }

@@ -1,7 +1,7 @@
 // Starts browser-agent (browser) tasks WITHOUT the website: from a chat app, a mission or a routine.
 // A task goes into users/{uid}/pcQueue. advancePcQueue() walks it forward: make or wake the browser -> one-time setup -> start the
 // background job. Everything is safe to call again and again (the watcher does, every few seconds).
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/wait-until";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { callProvider, type ChatMsg } from "@/lib/ai-providers-server";
 import { loadAgent } from "@/lib/voice-calls";
@@ -55,7 +55,7 @@ export function kickWatcher(uid: string, round = 0) {
     method: "POST", headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
     body: JSON.stringify({ uid, round }), signal: AbortSignal.timeout(10_000),
   }).catch(() => {});
-  try { waitUntil(p); } catch { /* not on Vercel */ }
+  try { waitUntil(p); } catch { /* background work continues in-app */ }
 }
 
 /** Only one watcher per user at a time. */

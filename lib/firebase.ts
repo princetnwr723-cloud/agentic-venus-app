@@ -3,7 +3,7 @@ import { browserLocalPersistence, browserPopupRedirectResolver, browserSessionPe
 import { getFirestore } from "firebase/firestore";
 
 // All values come from env vars so real keys never live in the repo.
-// Set these in .env.local for local dev and in Vercel → Project →
+// Set these in .env.local for local dev and in the app build environment →
 // Settings → Environment Variables for deploys. See .env.local.example.
 // Build-time guard: if the public Firebase config is missing (e.g. GitHub
 // Actions secrets not added yet), prerendering every page crashed with

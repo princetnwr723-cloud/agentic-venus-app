@@ -7,7 +7,7 @@
 //   The brain stays this app: the instructions, the memory and the tools come from /api/voice/rt, and tools run here.
 //
 // If anything is not ready (no OpenAI key, PC asleep, bridge not installed yet) the call simply falls back to the normal turn-based mode.
-import { waitUntil } from "@vercel/functions";
+import { waitUntil } from "@/lib/wait-until";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { resolveValue } from "@/lib/vault";
 import { getExistingOpenAIKey } from "@/lib/voice-utils";
@@ -284,7 +284,7 @@ export function warmFromCallUrl(uid: string, callUrl: string): void {
       await ensureBridge(uid, doc?.chatId, appBaseUrl(), 25_000);
     } catch { /* the call falls back to normal mode */ }
   })();
-  try { waitUntil(job); } catch { /* not on Vercel */ }
+  try { waitUntil(job); } catch { /* background work continues in-app */ }
 }
 
 // ---------------- what the bridge asks this app ----------------

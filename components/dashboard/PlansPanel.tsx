@@ -6,6 +6,7 @@ import PlanCards from "@/components/plans/PlanCards";
 import { fullName, paidPlansOpen, planById, type PlanId } from "@/lib/plans";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { openExternalPage } from "@/lib/auth-providers";
+import { billingPortalFetch, billingStateFetch } from "@/lib/postman-client";
 
 type Feat = { used: number; limit: number | null; resetsAt: number | null };
 type Summary = {
@@ -55,7 +56,7 @@ export default function PlansPanel({ onNavigate, compact = true }: { onNavigate?
   const [portal, setPortal] = useState(false);
 
   function load(sync = false) {
-    return fetch("/api/billing/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sync ? { sync: true } : {}) })
+    return billingStateFetch(sync)
       .then((r) => r.json())
       .then((d) => {
         if (d.error) setErr(String(d.error));
@@ -77,7 +78,7 @@ export default function PlansPanel({ onNavigate, compact = true }: { onNavigate?
     if (portal) return;
     setPortal(true);
     try {
-      const r = await fetch("/api/billing/portal", { method: "POST" });
+      const r = await billingPortalFetch();
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.url) throw new Error(d?.error || "Could not open the billing portal.");
       openExternalPage(d.url);

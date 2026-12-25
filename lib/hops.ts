@@ -1,5 +1,5 @@
 // Vercel refuses a chain of calls from one function to the SAME deployment once it is 6 deep ("508 INFINITE_LOOP_DETECTED").
-// The platform puts one entry per hop in the x-vercel-id header ("iad1:iad1:iad1::<id>"). This file reads that count, so a background
+// The platform puts one entry per hop in the x-venus-hops header ("iad1:iad1:iad1::<id>"). This file reads that count, so a background
 // step that is already deep can start the next step from OUTSIDE Vercel (see lib/kick-relay.ts) instead of calling itself.
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -10,7 +10,7 @@ export const SAFE_KICK_HOPS = 3;
 
 const als = new AsyncLocalStorage<{ hops: number }>();
 
-/** Number of hops in an x-vercel-id value. Unknown or empty counts as 1 (the request itself). */
+/** Number of hops in an x-venus-hops value. Unknown or empty counts as 1 (the request itself). */
 export function hopsOf(id: string | null | undefined): number {
   if (!id) return 1;
   const first = String(id).slice(0, 400).split("::")[0];
@@ -19,7 +19,7 @@ export function hopsOf(id: string | null | undefined): number {
 
 /** Call at the top of a step route: everything that runs inside that request now knows how deep it is. */
 export function enterHops(req: Request): number {
-  const hops = hopsOf(req.headers.get("x-vercel-id"));
+  const hops = hopsOf(req.headers.get("x-venus-hops"));
   als.enterWith({ hops });
   return hops;
 }
