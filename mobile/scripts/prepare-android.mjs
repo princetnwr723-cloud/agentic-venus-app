@@ -80,15 +80,19 @@ if (!xml.includes("VenusMessagingService")) {
   fs.writeFileSync(manifestPath, xml);
 }
 
-// 3. the login link agenticvenus://auth?code=...
-const FILTER = `            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="agenticvenus" android:host="auth" />
-            </intent-filter>
-`;
-if (!xml.includes('android:scheme="agenticvenus"')) xml = xml.replace("</activity>", FILTER + "        </activity>");
+// 3. direct native login: Google/Apple/GitHub sign-in sheets run inside the
+// app (@capacitor-firebase/authentication, skipNativeAuth) and hand the token
+// to the Firebase JS SDK. No browser, no deep link, no postman in login.
+{
+  const varsPath = path.join(root, "android", "variables.gradle");
+  if (fs.existsSync(varsPath)) {
+    let vars = fs.readFileSync(varsPath, "utf8");
+    if (!vars.includes("rgcfaIncludeGoogle")) {
+      vars = vars.replace(/ext\s*\{/, "ext {\n    rgcfaIncludeGoogle = true");
+      fs.writeFileSync(varsPath, vars);
+    }
+  }
+}
 
 // 3b. keyboard: resize the WebView when the keyboard opens, so the message
 // box rides just above it instead of hiding behind it (adjustPan would
@@ -139,7 +143,7 @@ public class MainActivity extends BridgeActivity {
 );
 
 if (!fs.existsSync(path.join(root, "android", "app", "google-services.json"))) {
-  console.warn("WARNING: android/app/google-services.json is missing, push notifications will not work.");
+  console.warn("WARNING: android/app/google-services.json is missing, Google sign-in and push notifications will not work. Add the GOOGLE_SERVICES_JSON GitHub secret.");
 }
 // 6. app icon and splash screen (ready-made files in mobile/assets)
 const res = path.join(main, "res");

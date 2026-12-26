@@ -5,7 +5,7 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, shell, safeStorage, nativeImage
 const path = require("path");
 const fs = require("fs");
 const cfg = require("./config.json");
-const { pkce, redeem, signIn, Session } = require("./lib/auth");
+const { Session } = require("./lib/auth");
 const { Vm } = require("./lib/vm");
 const { RelayClient } = require("./lib/relay-client");
 const { inspect } = require("./lib/host");
@@ -17,7 +17,6 @@ const { createExecutor, validateOpenTarget } = require("./lib/dive-executor");
 const APP_URL = String(process.env.VENUS_APP_URL || cfg.appUrl).replace(/\/+$/, "");
 const API_KEY = process.env.VENUS_FIREBASE_API_KEY || cfg.firebaseApiKey;
 const APP_ORIGIN = new URL(APP_URL).origin;
-const POSTMAN_URL = String(process.env.VENUS_POSTMAN_URL || cfg.postmanUrl || "https://agenticvenus-postman.agenticvnus.workers.dev").replace(/\/+$/, "");
 const SCHEME = "agenticvenus";
 // The app opens straight into the chat, never the website landing page.
 // Signed out it opens its own login; login is once (Firebase persistence in
@@ -31,7 +30,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient(SCHEME, process.execPath, [path.resolve(process.argv[1])]);
 else app.setAsDefaultProtocolClient(SCHEME);
 
-let win = null, panel = null, agentsWin = null, agentRun = null, tray = null, pending = null, loginToken = null, relay = null, vm = null, host = null, diveWin = null;
+let win = null, panel = null, agentsWin = null, agentRun = null, tray = null, loginToken = null, relay = null, vm = null, host = null, diveWin = null;
 // Venus Dive run state. One run at a time; stopFlag + executor.stop() interrupt the loop between
 // (and during) steps, and confirmResolve is how the overlay answers a safety-gate pause.
 const dive = {
@@ -695,21 +694,11 @@ function registerDiveShortcut() {
   dive.shortcut = ok ? "Ctrl+Alt+Space" : null;
 }
 
-// ---- login (browser, one-time code, verifier) ----
-function startLogin(provider) {
-  const p = ["google", "apple", "github"].includes(provider) ? provider : "google";
-  pending = pkce();
-  void shell.openExternal(`${POSTMAN_URL}/native-login?challenge=${pending.challenge}&provider=${p}`);
-}
-async function handleAuthUrl(url) {
-  if (!url.startsWith(SCHEME + "://auth") || !pending) return;
-  const code = new URL(url).searchParams.get("code");
-  const { verifier } = pending;
-  pending = null;
-  if (!code) return;
-  const custom = await redeem(POSTMAN_URL, code, verifier);
-  sess.set(await signIn(API_KEY, custom));
-  await afterLogin(custom);
+// ---- login: direct Firebase portal in the app window. No postman, no
+// browser hand-off, no one-time code. The login screen itself runs
+// signInWithPopup; this only brings the login screen to the front.
+function startLogin() {
+  openMain(LOGIN_URL);
 }
 async function afterLogin(customToken) {
   await ensureServices();
@@ -827,12 +816,8 @@ ipcMain.handle("panel:act", async (_e, name) => {
   push();
 });
 
-app.on("open-url", (e, url) => { e.preventDefault(); void handleAuthUrl(url).catch(() => {}); });
-app.on("second-instance", (_e, argv) => {
-  const u = argv.find((a) => a.startsWith(SCHEME + "://"));
-  if (u) void handleAuthUrl(u).catch(() => {});
-  else openMain();
-});
+app.on("open-url", (e) => { e.preventDefault(); openMain(); });
+app.on("second-instance", () => { openMain(); });
 
 app.whenReady().then(async () => {
   const APP_PERMISSIONS = new Set(["notifications", "media", "clipboard-sanitized-write", "fullscreen"]);

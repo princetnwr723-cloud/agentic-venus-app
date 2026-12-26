@@ -14,7 +14,7 @@ import {
 } from "@/lib/web-notifications";
 import NotificationPrompt from "@/components/pwa/NotificationPrompt";
 
-const OPEN = ["/app-login", "/native-login", "/terms", "/privacy"];
+const OPEN = ["/app-login", "/terms", "/privacy"];
 
 /** Mounted once in the layout. On the website it only wakes due routines while the site is open; inside the Android app it wires login, push, the runner and the phone's own scheduler. */
 export default function NativeBridge() {

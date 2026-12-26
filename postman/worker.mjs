@@ -22,13 +22,6 @@
 //   POST /billing/portal  -> Firebase ID token => {url} Whop manage page
 //   POST /whop/webhook    -> Whop signed webhook => writes users/{uid}/billing/plan
 //   POST /resend/webhook  -> Resend (Svix) signed mail => stored inbox doc only
-//   GET  /native-login    -> app social-login page (real browser, never localhost)
-//   POST /auth/start      -> Firebase ID token + PKCE challenge => one-time code
-//   POST /auth/redeem     -> code + PKCE verifier => Firebase custom token
-//   GET  /checkout-done   -> payment return page (never localhost)
-// Extra public vars for /native-login: FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN,
-// FIREBASE_APP_ID (public web config, not secrets). The worker host must be in
-// Firebase Authentication -> Authorized domains.
 //   cron scheduled()      -> ops/postmanHeartbeat (proves postman alive; no polling)
 
 const DAY = 86_400_000;
@@ -472,109 +465,6 @@ async function handleResend(env, req) {
     subject: str(obj(event.data).subject).slice(0, 200) });
   return json({ ok: true, stored: true });
 }
-
-// ---- app social login (Chrome Custom Tab -> postman page -> deep link) ----
-// The phone app origin is https://localhost with NO server behind it, so any
-// login page or /api call addressed there dies with ERR_CONNECTION_REFUSED in
-// the real browser. The login page therefore lives here on the postman, and
-// the one-time code + PKCE verifier exchange happens here too.
-const sha256Hex = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(text)))]
-  .map((b) => b.toString(16).padStart(2, "0")).join("");
-const sha256B64url = async (text) => b64url(await crypto.subtle.digest("SHA-256", enc.encode(text)));
-export const validChallenge = (c) => /^[A-Za-z0-9_-]{43}$/.test(str(c));
-async function signRs256(env, claims) {
-  const head = b64url(enc.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
-  const body = b64url(enc.encode(JSON.stringify(claims)));
-  const pem = str(env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, "\n");
-  const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, "").replace(/\s/g, "")), (c) => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-  const sig = b64url(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, enc.encode(`${head}.${body}`)));
-  return `${head}.${body}.${sig}`;
-}
-export async function mintCustomToken(env, uid, now = Math.floor(Date.now() / 1000)) {
-  return signRs256(env, {
-    iss: env.FIREBASE_CLIENT_EMAIL, sub: env.FIREBASE_CLIENT_EMAIL,
-    aud: "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit",
-    iat: now, exp: now + 3600, uid,
-  });
-}
-async function handleAuthStart(env, req) {
-  const { uid } = await verifyFirebaseToken(env, str(req.headers.get("authorization")).replace(/^Bearer\s+/i, ""));
-  const { challenge } = await req.json().catch(() => ({}));
-  if (!validChallenge(challenge)) return json({ error: "Open the app and tap a sign-in button again." }, 400);
-  const code = b64url(crypto.getRandomValues(new Uint8Array(32)));
-  const id = await sha256Hex(code);
-  const r = await createDoc(env, "nativeAuthCodes", id, { uid, challenge, exp: Date.now() + 5 * 60_000 });
-  if (!r.ok) return json({ error: "Sign-in could not finish. Try again." }, 502);
-  return json({ code });
-}
-async function handleAuthRedeem(env, req) {
-  const { code, verifier } = await req.json().catch(() => ({}));
-  if (!str(code) || !validChallenge(verifier)) return json({ error: "Sign-in expired. Tap the sign-in button again." }, 400);
-  const id = await sha256Hex(str(code));
-  const rec = await getDoc(env, `nativeAuthCodes/${id}`);
-  if (!rec?.uid || Number(rec.exp || 0) < Date.now()) return json({ error: "Sign-in expired. Tap the sign-in button again." }, 410);
-  if (!safeEq(await sha256B64url(str(verifier)), str(rec.challenge)))
-    return json({ error: "Sign-in could not be verified. Tap the sign-in button again." }, 403);
-  const used = await createDoc(env, "nativeAuthUsed", id, { at: Date.now() });
-  if (used.status === 409) return json({ error: "That sign-in link was already used. Tap the sign-in button again." }, 410);
-  return json({ token: await mintCustomToken(env, rec.uid) });
-}
-const page = (title, body) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
-<style>body{font-family:system-ui,sans-serif;background:#0a0a0b;color:#f5f5f4;display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px;box-sizing:border-box}
-main{max-width:380px;width:100%;text-align:center}h1{font-size:24px}p{color:#a8a29e;line-height:1.5}
-button,a.btn{display:block;width:100%;box-sizing:border-box;margin:10px 0;padding:14px;border-radius:999px;border:1px solid #44403c;background:#1c1917;color:#fff;font-size:16px;text-decoration:none;cursor:pointer}
-button:disabled{opacity:.5}.bad{color:#fca5a5}</style></head><body><main>${body}</main></body></html>`,
-  { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
-function nativeLoginPage(env) {
-  const cfg = { apiKey: str(env.FIREBASE_API_KEY), authDomain: str(env.FIREBASE_AUTH_DOMAIN),
-    projectId: str(env.FIREBASE_PROJECT_ID), appId: str(env.FIREBASE_APP_ID) };
-  if (!cfg.apiKey || !cfg.authDomain || !cfg.projectId)
-    return page("AgenticVenus sign-in", `<h1>Sign-in is not set up yet</h1><p>Owner: add FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN and FIREBASE_APP_ID to the postman, and add this address to Firebase Authorized domains.</p>`);
-  return page("AgenticVenus sign-in", `<h1>Welcome to AgenticVenus</h1><p id="sub">Sign in, then you will return to the app.</p>
-<div id="box"></div><p id="msg" role="alert"></p>
-<script src="https://www.gstatic.com/firebasejs/10.13.1/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.13.1/firebase-auth-compat.js"></script>
-<script>
-firebase.initializeApp(${JSON.stringify(cfg)});
-var auth=firebase.auth(), box=document.getElementById("box"), msg=document.getElementById("msg");
-var q=new URLSearchParams(location.search);
-if(/^[A-Za-z0-9_-]{43}$/.test(q.get("challenge")||"")) sessionStorage.setItem("venus_native_challenge",q.get("challenge"));
-var provider=["google","apple","github"].includes(q.get("provider"))?q.get("provider"):"google";
-var labels={google:"Google",apple:"Apple",github:"GitHub"}, finishing=false;
-function providerObj(){ if(provider==="apple"){var a=new firebase.auth.OAuthProvider("apple.com");a.addScope("email");a.addScope("name");return a;}
- if(provider==="github"){var g=new firebase.auth.GithubAuthProvider();g.addScope("user:email");return g;}
- return new firebase.auth.GoogleAuthProvider(); }
-function fail(text){ msg.className="bad"; msg.textContent=text; }
-async function finish(user){ if(finishing) return; finishing=true;
- var challenge=sessionStorage.getItem("venus_native_challenge")||"";
- if(!challenge){ fail("Open the app and tap a sign-in button again."); finishing=false; return; }
- try{ var token=await user.getIdToken();
-  var r=await fetch("/auth/start",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({challenge:challenge})});
-  var j=await r.json().catch(function(){return{};});
-  if(!r.ok||!j.code) throw new Error(j.error||"Sign-in failed. Try again.");
-  sessionStorage.removeItem("venus_native_challenge");
-  var url="agenticvenus://auth?code="+encodeURIComponent(j.code);
-  box.innerHTML='<a class="btn" href="'+url+'">Return to the app</a>';
-  document.getElementById("sub").textContent="Signed in. Returning to the app...";
-  location.href=url;
- }catch(e){ fail(e.message||"Sign-in failed. Try again."); finishing=false; } }
-function render(user){ box.innerHTML="";
- if(user){ var b=document.createElement("button"); b.textContent="Continue as "+(user.email||"this account");
-  b.onclick=function(){finish(user);}; box.appendChild(b); }
- ["google","apple","github"].forEach(function(p){ var b=document.createElement("button");
-  b.textContent="Continue with "+labels[p]; b.onclick=async function(){ provider=p; msg.textContent="";
-   try{ var cred=await auth.signInWithPopup(providerObj()); await finish(cred.user); }
-   catch(e){ if(e.code==="auth/popup-blocked"||e.code==="auth/operation-not-supported-in-this-environment"){
-      sessionStorage.setItem("venus_native_provider",p); await auth.signInWithRedirect(providerObj()); }
-     else if(e.code!=="auth/popup-closed-by-user"&&e.code!=="auth/cancelled-popup-request")
-      fail(labels[p]+" sign-in did not finish. Try again, or use email in the app."); } };
-  box.appendChild(b); }); }
-auth.getRedirectResult().then(function(r){ if(r&&r.user) finish(r.user); }).catch(function(){});
-auth.onAuthStateChanged(render);
-</script>`);
-}
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -591,11 +481,6 @@ export default {
       }
       if (url.pathname === "/whop/webhook" && req.method === "POST") return await handleWhopWebhook(env, req);
       if (url.pathname === "/resend/webhook" && req.method === "POST") return await handleResend(env, req);
-      if (url.pathname === "/native-login" && req.method === "GET") return nativeLoginPage(env);
-      if (url.pathname === "/auth/start" && req.method === "POST") return await handleAuthStart(env, req);
-      if (url.pathname === "/auth/redeem" && req.method === "POST") return await handleAuthRedeem(env, req);
-      if (url.pathname === "/checkout-done" && req.method === "GET")
-        return page("AgenticVenus", `<h1>Payment received</h1><p>Your plan switches on by itself, usually within a minute.</p><a class="btn" href="agenticvenus://auth">Return to the app</a>`);
       return json({ ok: false, note: "not found" }, 404);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "failed";

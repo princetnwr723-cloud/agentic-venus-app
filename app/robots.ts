@@ -18,7 +18,7 @@ export default function robots(): MetadataRoute.Robots {
         "/choose-plan",
         "/app-login",
         "/desktop-login",
-        "/native-login",
+        
         "/mcp-authorize",
         "/vpassword",
         "/runs",

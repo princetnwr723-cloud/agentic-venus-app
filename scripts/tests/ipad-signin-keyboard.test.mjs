@@ -98,7 +98,7 @@ test("sign-in errors are plain English, never a raw Firebase code", () => {
 });
 
 test("every sign-in surface uses the shared redirect/popup decision", () => {
-  for (const f of ["components/auth/LoginScreen.tsx", "app/mcp/page.tsx", "app/mcp-authorize/page.tsx", "app/native-login/page.tsx"]) {
+  for (const f of ["components/auth/LoginScreen.tsx", "app/mcp/page.tsx", "app/mcp-authorize/page.tsx"]) {
     const src = read("../../" + f);
     assert.match(src, /startSocialSignIn\(auth,/, f);
     assert.doesNotMatch(src, /signInWithPopup/, f);

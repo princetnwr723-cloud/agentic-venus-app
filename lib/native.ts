@@ -1,15 +1,13 @@
 "use client";
 // Runs only inside the Android app (Capacitor). On the website every function here quietly does nothing.
 import { Capacitor, registerPlugin } from "@capacitor/core";
-import { signInWithCustomToken } from "firebase/auth";
+import { GithubAuthProvider, GoogleAuthProvider, OAuthProvider, signInWithCredential, type AuthCredential } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import type { SocialProviderId } from "@/lib/auth-providers";
 import { isNativeShell } from "@/lib/app-home";
-import { postmanUrl } from "@/lib/postman-client";
 
 export const APP_SCHEME = "agenticvenus";
 const FCM_KEY = "venus_fcm_token";
-const PKCE_KEY = "venus_pkce_verifier";
 const RUNNER_ID = 4101;
 const RUNNER_MAX_MS = 5 * 3600_000; // Android 15 stops "data sync" services after about 6 hours
 
@@ -25,6 +23,11 @@ type PushPlugin = {
 };
 type BrowserPlugin = { open(o: { url: string }): Promise<void> };
 type SplashPlugin = { hide(o?: { fadeOutDuration?: number }): Promise<void> };
+type FirebaseAuthPlugin = {
+  signInWithGoogle(): Promise<{ credential: { idToken?: string; accessToken?: string } | null }>;
+  signInWithApple(): Promise<{ credential: { idToken?: string; nonce?: string } | null }>;
+  signInWithGithub(): Promise<{ credential: { accessToken?: string; idToken?: string } | null }>;
+};
 type AppPlugin = {
   addListener(ev: "appUrlOpen", cb: (e: { url: string }) => void): Promise<Handle>;
   addListener(ev: "backButton", cb: (e: { canGoBack: boolean }) => void): Promise<Handle>;
@@ -42,7 +45,7 @@ type FgPlugin = {
   stopForegroundService(): Promise<void>;
 };
 
-let cache: { push: PushPlugin; browser: BrowserPlugin; app: AppPlugin; fg: FgPlugin; splash: SplashPlugin } | null = null;
+let cache: { push: PushPlugin; browser: BrowserPlugin; app: AppPlugin; fg: FgPlugin; splash: SplashPlugin; firebaseAuth: FirebaseAuthPlugin } | null = null;
 function P() {
   if (!cache) {
     cache = {
@@ -51,6 +54,7 @@ function P() {
       app: registerPlugin<AppPlugin>("App"),
       fg: registerPlugin<FgPlugin>("ForegroundService"),
       splash: registerPlugin<SplashPlugin>("SplashScreen"),
+      firebaseAuth: registerPlugin<FirebaseAuthPlugin>("FirebaseAuthentication"),
     };
   }
   return cache;
@@ -82,55 +86,49 @@ export async function initNativeBack(onBack: () => "leave" | void): Promise<() =
   return () => { void h.remove(); };
 }
 
-// ---------------- Social login (Chrome Custom Tab + PKCE) ----------------
-function b64url(bytes: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-/** Opens the login page in Chrome. It comes back to the app through agenticvenus://auth?code=... */
+// ---------------- Social login (direct, native sheet) ----------------
+// Prince's rule: NO postman in login, no keys in the Worker, nothing to paste.
+// Google blocks its web sign-in inside an app WebView (disallowed_useragent),
+// so the phone shows Google's own native sign-in sheet through the
+// @capacitor-firebase/authentication plugin (skipNativeAuth: true in
+// mobile/capacitor.config.js). The sheet returns a token and we hand it
+// straight to the Firebase JS SDK already running in the app: one login,
+// same account, chats/profile/plan sync as before. The only config lives
+// where it belongs: google-services.json in the Android build (GitHub secret
+// GOOGLE_SERVICES_JSON) + the app SHA-1 in the Firebase console. Apple and
+// GitHub use the same native plugin flow; email/password never left the app.
 export async function nativeProviderLogin(provider: SocialProviderId): Promise<void> {
-  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
-  const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-  localStorage.setItem(PKCE_KEY, verifier);
-  // NEVER window.location.origin: in the app that is https://localhost with no
-  // server behind it, and Chrome shows ERR_CONNECTION_REFUSED. The login page
-  // lives on the postman and returns through agenticvenus://auth?code=...
-  await P().browser.open({ url: `${postmanUrl()}/native-login?challenge=${challenge}&provider=${provider}` });
+  if (!hasPlugins()) throw new Error("Open the AgenticVenus app to use this sign-in.");
+  const plugin = P().firebaseAuth;
+  let credential: AuthCredential;
+  if (provider === "google") {
+    const r = await plugin.signInWithGoogle();
+    if (!r.credential?.idToken && !r.credential?.accessToken)
+      throw new Error("Google sign-in did not finish. Try again, or use email.");
+    credential = GoogleAuthProvider.credential(r.credential.idToken ?? null, r.credential.accessToken ?? null);
+  } else if (provider === "apple") {
+    const r = await plugin.signInWithApple();
+    if (!r.credential?.idToken)
+      throw new Error("Apple sign-in did not finish. Try again, or use email.");
+    credential = new OAuthProvider("apple.com").credential({
+      idToken: r.credential.idToken, rawNonce: r.credential.nonce,
+    });
+  } else {
+    const r = await plugin.signInWithGithub();
+    if (!r.credential?.accessToken)
+      throw new Error("GitHub sign-in did not finish. Try again, or use email.");
+    credential = GithubAuthProvider.credential(r.credential.accessToken);
+  }
+  await signInWithCredential(auth, credential);
 }
 
 export async function nativeGoogleLogin(): Promise<void> {
   return nativeProviderLogin("google");
 }
 
-async function handleUrl(url: string) {
-  if (!url.startsWith(`${APP_SCHEME}://auth`)) return;
-  const code = new URL(url).searchParams.get("code");
-  const verifier = localStorage.getItem(PKCE_KEY);
-  if (!code || !verifier) return;
-  const r = await fetch(`${postmanUrl()}/auth/redeem`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, verifier }),
-  });
-  const j = (await r.json().catch(() => ({}))) as { token?: string; error?: string };
-  if (!r.ok || !j.token) { window.alert(j.error || "Sign-in did not finish. Tap the sign-in button again."); return; }
-  localStorage.removeItem(PKCE_KEY);
-  await signInWithCustomToken(auth, j.token);
-}
-
-/** Listens for the login link (also when the app was closed and the link started it). */
+/** Kept for NativeBridge compatibility: login no longer returns by deep link. */
 export async function initNativeLinks(): Promise<() => void> {
-  if (!hasPlugins()) return () => {};
-  const seen = new Set<string>();
-  const run = (url: string) => {
-    if (seen.has(url)) return;
-    seen.add(url);
-    void handleUrl(url).catch(() => {});
-  };
-  const h = await P().app.addListener("appUrlOpen", (e) => run(e.url));
-  const launch = await P().app.getLaunchUrl().catch(() => undefined);
-  if (launch?.url) run(launch.url);
-  return () => { void h.remove(); };
+  return () => {};
 }
 
 // ---------------- push ----------------

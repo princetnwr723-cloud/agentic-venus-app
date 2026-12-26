@@ -21,8 +21,6 @@ import {
 import { friendlySocialSignInError } from "@/lib/social-signin-core";
 import { isNativeApp, nativeProviderLogin } from "@/lib/native";
 
-type Desktop = { startLogin?: (provider: SocialProviderId) => Promise<void> };
-const desktop = () => (window as unknown as { venusDesktop?: Desktop }).venusDesktop;
 
 function friendly(code: string, provider = "Email") {
   switch (code) {
@@ -116,15 +114,14 @@ export default function LoginScreen() {
     const label = SOCIAL_PROVIDER_LABELS[provider];
     setNote(null);
     try {
-      // Social sign-in is unreliable inside app windows, so both apps hand it to the real browser
+      // Direct login, no postman in between: the phone app shows the
+      // provider's own native sign-in sheet; everywhere else (website and
+      // the PC app's own window) Firebase opens its portal directly.
       if (isNativeApp()) {
+        setBusy(true);
+        setBusyProvider(provider);
         await nativeProviderLogin(provider);
-        setNote({ text: `Finish signing in with ${label} in your browser. You will come back to the app automatically.` });
-      } else if (desktop()) {
-        const start = desktop()?.startLogin;
-        if (!start) { setNote({ text: `Update the AgenticVenus desktop app to use ${label} here, or use email.`, bad: true }); return; }
-        await start(provider);
-        setNote({ text: `Finish signing in with ${label} in your browser. You will come back to the app automatically.` });
+        return; // signed in: the effect above moves to the chat
       } else {
         setBusy(true);
         setBusyProvider(provider);
@@ -137,10 +134,10 @@ export default function LoginScreen() {
         if (result === "redirecting") setNote({ text: `Opening ${label} sign-in…` });
         return;
       }
-      // Native/desktop handed off to the real browser: allow a retry if they come back.
-      inFlight.current = false;
     } catch (err) {
-      setNote({ text: friendly((err as AuthError)?.code ?? "", label), bad: true });
+      const code = (err as AuthError)?.code ?? "";
+      const plain = err instanceof Error && !code ? err.message : "";
+      setNote({ text: plain || friendly(code, label), bad: true });
       inFlight.current = false;
       setBusy(false);
       setBusyProvider(null);

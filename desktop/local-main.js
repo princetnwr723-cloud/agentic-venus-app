@@ -40,12 +40,17 @@ function openMain() {
   });
   win.on("page-title-updated", (e) => e.preventDefault());
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
-  // Only the bundled local app may load. External links go to the system browser.
+  // Direct Firebase login portal inside the app window (no postman, no
+  // browser hand-off): Firebase's auth handler and the provider pages it
+  // opens may pop up here; everything else external goes to the system browser.
+  const AUTH_POPUP = /^https:\/\/([a-z0-9-]+\.firebaseapp\.com|accounts\.google\.com|appleid\.apple\.com|github\.com)\//i;
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(ORIGIN)) return { action: "allow" };
+    if (url.startsWith(ORIGIN) || AUTH_POPUP.test(url)) return { action: "allow" };
     if (/^https:\/\//i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
+  // Google refuses sign-in from an Electron user-agent; present as Chrome.
+  win.webContents.setUserAgent(win.webContents.getUserAgent().replace(/\sElectron\/[\d.]+/, ""));
   win.webContents.on("will-navigate", (e, url) => {
     if (!url.startsWith(ORIGIN) && !url.startsWith("file://")) {
       e.preventDefault();

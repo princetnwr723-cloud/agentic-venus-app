@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Android shell of Agentic Venus (Capacitor). The UI is the website; push, login and the runner are native.",
   "dependencies": {
+    "@capacitor-firebase/authentication": "^7.5.0",
     "@capacitor/android": "^7.0.0",
     "@capacitor/app": "^7.0.0",
     "@capacitor/browser": "^7.0.0",

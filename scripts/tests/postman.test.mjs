@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import worker, { verifyWhopSignature, signCheckout, verifyCheckout, classifyWhopEvent,
-  activationPatch, effectivePlan, checkoutBlock, trialEligiblePure, fsEncode, fsDecode, validChallenge, mintCustomToken } from "../../postman/worker.mjs";
+  activationPatch, effectivePlan, checkoutBlock, trialEligiblePure, fsEncode, fsDecode } from "../../postman/worker.mjs";
 
 const SECRET = "ws_fake-test-secret";
 const RUNNER = "r".repeat(40);
@@ -72,26 +72,11 @@ test("firestore encode/decode roundtrip + health shape", async () => {
 });
 
 
-test("native login: challenge shape, custom token claims, page never localhost", async () => {
-  assert.equal(validChallenge("a".repeat(43)), true);
-  assert.equal(validChallenge("short"), false);
-  assert.equal(validChallenge("a".repeat(42) + "!"), false);
-  const { generateKeyPairSync } = await import("node:crypto");
-  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const pem = privateKey.export({ type: "pkcs8", format: "pem" });
-  const tok = await mintCustomToken(
-    { FIREBASE_CLIENT_EMAIL: "svc@example.iam.gserviceaccount.com", FIREBASE_PRIVATE_KEY: pem }, "uid9", 1700000000);
-  const payload = JSON.parse(Buffer.from(tok.split(".")[1], "base64url").toString());
-  assert.equal(payload.uid, "uid9");
-  assert.equal(payload.aud, "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit");
-  const pageRes = await worker.fetch(new Request("https://postman/native-login?challenge=" + "a".repeat(43)),
-    { ...env, FIREBASE_API_KEY: "public-key", FIREBASE_AUTH_DOMAIN: "x.firebaseapp.com", FIREBASE_PROJECT_ID: "x", FIREBASE_APP_ID: "1:2:web:3" });
-  const html = await pageRes.text();
-  assert.match(html, /Continue with/);
-  assert.doesNotMatch(html, /localhost/);
-  const done = await (await worker.fetch(new Request("https://postman/checkout-done"), env)).text();
-  assert.match(done, /agenticvenus:\/\/auth/);
-  const bad = await worker.fetch(new Request("https://postman/auth/redeem",
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: "x", verifier: "short" }) }), env);
-  assert.equal(bad.status, 400);
+test("postman has NO login: direct app login only, existing routes intact", async () => {
+  for (const path of ["/native-login", "/auth/start", "/auth/redeem", "/checkout-done"]) {
+    const r = await worker.fetch(new Request("https://postman" + path, { method: "POST" }), env);
+    assert.equal(r.status, 404, path);
+  }
+  const health = await worker.fetch(new Request("https://postman/health"), env);
+  assert.equal(health.status, 200);
 });
