@@ -81,6 +81,8 @@ jobs:
           NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ secrets.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET }}
           NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
           NEXT_PUBLIC_FIREBASE_APP_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
           [ -f restore-binaries.py ] && python3 restore-binaries.py || true
           [ -n "$NEXT_PUBLIC_FIREBASE_API_KEY" ] || echo "::warning::NEXT_PUBLIC_FIREBASE_* secrets are not set in GitHub. Build will pass with a placeholder, but login/chats will NOT work until the 6 secrets are added (Settings -> Secrets and variables -> Actions)."
