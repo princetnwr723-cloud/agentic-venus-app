@@ -329,7 +329,7 @@ const isOwner = (env, email) =>
 const configured = (env) => Object.fromEntries(
   ["WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_PLAN_PRO", "WHOP_PLAN_PLUS", "WHOP_PLAN_MAX",
    "ROUTINE_RUNNER_SECRET", "FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY",
-   "COMPOSIO_API_KEY"]
+   "COMPOSIO_API_KEY", "E2B_API_KEY"]
     .map((k) => [k, Boolean(str(env[k]).trim())]));
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, apikey, x-client-info",
                "Access-Control-Allow-Methods": "GET, POST, OPTIONS" };
@@ -843,6 +843,216 @@ async function handleComposio(env, req) {
   }
 }
 
+
+// ---- Cloud PC (E2B desktop) via postman ----
+// Prince decision 26 Dec: owner E2B key lives ONLY as Supabase secret
+// E2B_API_KEY; every user is on a paid plan/trial, so the cloud computer is
+// plan-gated here. Agent loop stays in the app; postman only proxies the
+// sandbox control plane + envd commands/screenshot. envd token never
+// leaves this function.
+export const CLOUD_LIMITS = {
+  pro: { hours: 30, trialHours: 3, cpu: 4, memoryMB: 4096, browsers: 2 },
+  plus: { hours: 60, trialHours: 3, cpu: 4, memoryMB: 8192, browsers: 3 },
+  max: { hours: 100, trialHours: 5, cpu: 8, memoryMB: 8192, browsers: 5 },
+};
+export function cloudAllowance(plan, trialing, usedSec) {
+  const lim = CLOUD_LIMITS[plan];
+  if (!lim) return { ok: false, reason: "plan" };
+  const capSec = (trialing ? lim.trialHours : lim.hours) * 3600;
+  return { ok: usedSec < capSec, capSec, leftSec: Math.max(0, capSec - usedSec), ...lim };
+}
+export function connectFrame(payload) {
+  const body = enc.encode(JSON.stringify(payload));
+  const out = new Uint8Array(5 + body.length);
+  out[0] = 0;
+  new DataView(out.buffer).setUint32(1, body.length);
+  out.set(body, 5);
+  return out;
+}
+export function parseConnectFrames(buf) {
+  const frames = [];
+  let off = 0;
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  while (off + 5 <= buf.length) {
+    const flag = buf[off];
+    const len = view.getUint32(off + 1);
+    if (off + 5 + len > buf.length) break;
+    const text = dec.decode(buf.slice(off + 5, off + 5 + len));
+    let data = null;
+    try { data = JSON.parse(text); } catch { data = { raw: text }; }
+    frames.push({ flag, data });
+    off += 5 + len;
+  }
+  return frames;
+}
+async function e2bApi(env, method, path, body) {
+  const r = await fetch(`https://api.e2b.app${path}`, {
+    method,
+    headers: { "X-API-Key": str(env.E2B_API_KEY).trim(), "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await r.text();
+  let j = {};
+  try { j = JSON.parse(text); } catch { /* 204 etc */ }
+  if (!r.ok) {
+    const err = new Error(r.status === 404 ? "SANDBOX_GONE" : `Cloud computer request failed (${r.status}).`);
+    err.status = r.status;
+    throw err;
+  }
+  return j;
+}
+async function envdExec(env, sandboxId, token, cmd, timeoutMs = 60_000) {
+  const payload = { process: { cmd: "/bin/bash", args: ["-l", "-c", cmd], envs: { DISPLAY: ":0" } }, stdin: false };
+  const r = await fetch("https://sandbox.e2b.app/process.Process/Start", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/connect+json", "Connect-Protocol-Version": "1",
+      "Connect-Timeout-Ms": String(timeoutMs), "E2b-Sandbox-Id": sandboxId,
+      "E2b-Sandbox-Port": "49983", "X-Access-Token": token,
+    },
+    body: connectFrame(payload),
+  });
+  if (!r.ok) throw new Error(`Cloud computer command failed (${r.status}).`);
+  const frames = parseConnectFrames(new Uint8Array(await r.arrayBuffer()));
+  let stdout = "", stderr = "", exitCode = 0;
+  for (const f of frames) {
+    if (f.flag === 2 && f.data?.error) throw new Error("Cloud computer command failed.");
+    const ev = f.data?.event || f.data || {};
+    const data = ev.data || {};
+    if (data.stdout) stdout += dec.decode(Uint8Array.from(atob(data.stdout), (c) => c.charCodeAt(0)));
+    if (data.stderr) stderr += dec.decode(Uint8Array.from(atob(data.stderr), (c) => c.charCodeAt(0)));
+    if (ev.end) exitCode = Number(ev.end.exitCode ?? ev.end.exit_code ?? 0);
+  }
+  return { stdout, stderr, exitCode };
+}
+const DESKTOP_INIT = `
+if ! xdpyinfo -display :0 >/dev/null 2>&1; then
+  nohup Xvfb :0 -ac -screen 0 1280x800x24 -retro -dpi 96 -nolisten tcp -nolisten unix >/tmp/xvfb.log 2>&1 &
+  for i in $(seq 1 30); do xdpyinfo -display :0 >/dev/null 2>&1 && break; sleep 0.5; done
+fi
+if ! pgrep -x xfce4-session >/dev/null; then
+  nohup startxfce4 >/tmp/xfce.log 2>&1 &
+  for i in $(seq 1 40); do pgrep -x xfwm4 >/dev/null && break; sleep 0.5; done
+fi
+echo desktop-ready`;
+async function ensureStream(env, sandboxId, token, domain, password) {
+  const cmd = `
+mkdir -p ~/.vnc
+if ! pgrep -x x11vnc >/dev/null; then
+  x11vnc -storepasswd ${password} ~/.vnc/passwd >/dev/null 2>&1
+  x11vnc -bg -display :0 -forever -wait 50 -shared -rfbport 5900 -usepw 2>/tmp/x11vnc.log
+fi
+if ! netstat -tuln 2>/dev/null | grep -q ":6080 "; then
+  cd /opt/noVNC/utils && nohup ./novnc_proxy --vnc localhost:5900 --listen 6080 --web /opt/noVNC >/tmp/novnc.log 2>&1 &
+  for i in $(seq 1 30); do netstat -tuln 2>/dev/null | grep -q ":6080 " && break; sleep 0.5; done
+fi
+echo stream-ready`;
+  await envdExec(env, sandboxId, token, cmd, 90_000);
+  return `https://6080-${sandboxId}.${domain || "e2b.app"}/vnc.html?autoconnect=true&resize=scale&password=${password}`;
+}
+async function handleCloud(env, req) {
+  const { uid, email } = await verifyFirebaseToken(env, str(req.headers.get("authorization")).replace(/^Bearer\s+/i, ""));
+  const b = await req.json().catch(() => ({}));
+  const action = str(b.action);
+  if (!str(env.E2B_API_KEY).trim()) return json({ configured: false, error: "The cloud computer is not set up yet." }, 503);
+  const cur = await getDoc(env, `users/${uid}/billing/plan`);
+  const plan = effectivePlan(cur, Date.now());
+  const owner = isOwner(env, email);
+  const trialing = Boolean(cur?.trialing) && Number(cur?.trialEndsAt || 0) > Date.now();
+  const pcDoc = (await getDoc(env, `users/${uid}/cloud/pc`)) || {};
+  const usedSec = Number(pcDoc.usedSec || 0) + (pcDoc.startedAt ? Math.floor((Date.now() - Number(pcDoc.startedAt)) / 1000) : 0);
+  const allow = owner ? { ok: true, leftSec: 999 * 3600, cpu: 4, memoryMB: 4096, browsers: 2 } : cloudAllowance(plan, trialing, usedSec);
+  if (action === "state") {
+    return json({ configured: true, plan, trialing, sandboxId: str(pcDoc.sandboxId), paused: Boolean(pcDoc.paused),
+      leftSec: allow.leftSec ?? 0, canUse: allow.ok });
+  }
+  if (!allow.ok) {
+    return json({ error: plan === "free"
+      ? "The cloud computer comes with a paid plan. Start a plan to turn it on."
+      : "Your cloud computer hours for this period are finished." }, 403);
+  }
+  const savePc = (patch) => patchDoc(env, `users/${uid}/cloud/pc`, patch);
+  try {
+    if (action === "wake" || action === "screen") {
+      let sandboxId = str(b.sandboxId) || str(pcDoc.sandboxId);
+      let info = null;
+      if (sandboxId) {
+        try { info = await e2bApi(env, "POST", `/v2/sandboxes/${sandboxId}/connect`, { timeout: 1800 }); }
+        catch (e) { if (!/SANDBOX_GONE/.test(e.message)) throw e; sandboxId = ""; }
+      }
+      if (!sandboxId) {
+        info = await e2bApi(env, "POST", "/v2/sandboxes", {
+          templateID: str(env.E2B_TEMPLATE).trim() || "desktop", timeout: 1800,
+          autoPause: true, autoResume: { enabled: true },
+          cpuCount: allow.cpu, memoryMB: allow.memoryMB,
+          metadata: { userId: uid }, network: { allowPublicTraffic: true },
+        });
+        sandboxId = str(info.sandboxID || info.sandboxId);
+      }
+      const token = str(info.envdAccessToken);
+      const domain = str(info.domain) || "e2b.app";
+      const password = str(pcDoc.vncPassword) || Math.random().toString(36).slice(2, 10);
+      await envdExec(env, sandboxId, token, DESKTOP_INIT, 90_000);
+      const url = await ensureStream(env, sandboxId, token, domain, password);
+      await savePc({ sandboxId, vncPassword: password, paused: false, startedAt: pcDoc.startedAt || Date.now(), usedSec: Number(pcDoc.usedSec || 0) });
+      return json({ ok: true, sandboxId, url, leftSec: allow.leftSec });
+    }
+    const sandboxId = str(b.sandboxId) || str(pcDoc.sandboxId);
+    if (!sandboxId) return json({ error: "This chat has no computer yet." }, 400);
+    if (action === "pause") {
+      await e2bApi(env, "POST", `/sandboxes/${sandboxId}/pause`, { memory: true }).catch((e) => { if (!/SANDBOX_GONE/.test(e.message)) throw e; });
+      await savePc({ paused: true, usedSec, startedAt: 0 });
+      return json({ ok: true });
+    }
+    if (action === "kill" || action === "delete") {
+      await e2bApi(env, "DELETE", `/sandboxes/${sandboxId}`).catch(() => {});
+      await savePc({ sandboxId: "", paused: false, usedSec, startedAt: 0, vncPassword: "" });
+      return json({ ok: true });
+    }
+    if (action === "command" || action === "screenshot" || action === "open" || action === "click" || action === "type") {
+      const info = await e2bApi(env, "POST", `/v2/sandboxes/${sandboxId}/connect`, { timeout: 1800 });
+      const token = str(info.envdAccessToken);
+      if (action === "command") {
+        const cmd = str(b.command).slice(0, 4000);
+        if (!cmd) return json({ error: "No command given." }, 400);
+        const r = await envdExec(env, sandboxId, token, cmd, Math.min(120_000, Number(b.timeoutMs) || 60_000));
+        return json({ ok: r.exitCode === 0, ...r, stdout: r.stdout.slice(0, 20000), stderr: r.stderr.slice(0, 4000) });
+      }
+      if (action === "open") {
+        const url = str(b.url);
+        if (!/^https?:\/\//.test(url)) return json({ error: "That link cannot be opened." }, 400);
+        await envdExec(env, sandboxId, token, DESKTOP_INIT, 90_000);
+        await envdExec(env, sandboxId, token, `nohup google-chrome --no-first-run --disable-dev-shm-usage ${JSON.stringify(url)} >/tmp/chrome.log 2>&1 & echo opened`, 30_000);
+        return json({ ok: true });
+      }
+      if (action === "click") {
+        const x = Math.max(0, Math.min(1280, Number(b.x) || 0)), y = Math.max(0, Math.min(800, Number(b.y) || 0));
+        await envdExec(env, sandboxId, token, `xdotool mousemove ${x} ${y} click 1`, 15_000);
+        return json({ ok: true });
+      }
+      if (action === "type") {
+        const text = str(b.text).slice(0, 2000);
+        const b64text = btoa(unescape(encodeURIComponent(text)));
+        await envdExec(env, sandboxId, token, `echo ${b64text} | base64 -d | xclip -selection clipboard 2>/dev/null || echo ${b64text} | base64 -d > /tmp/type.txt; xdotool key ctrl+v`, 15_000);
+        return json({ ok: true });
+      }
+      await envdExec(env, sandboxId, token, "scrot --pointer /tmp/venus-shot.png && echo shot", 30_000);
+      const fr = await fetch(`https://sandbox.e2b.app/files?path=/tmp/venus-shot.png&username=user`, {
+        headers: { "E2b-Sandbox-Id": sandboxId, "E2b-Sandbox-Port": "49983", "X-Access-Token": token },
+      });
+      if (!fr.ok) throw new Error("Could not take a screenshot.");
+      const bytes = new Uint8Array(await fr.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.slice(i, i + 8192));
+      return json({ ok: true, image: `data:image/png;base64,${btoa(bin)}` });
+    }
+    return json({ error: "Unknown action." }, 400);
+  } catch (e) {
+    if (/SANDBOX_GONE/.test(str(e?.message))) return json({ error: "SANDBOX_GONE" }, 410);
+    return json({ error: "The cloud computer could not start. Please try again in a moment." }, 502);
+  }
+}
+
 // ---- Supabase entry ----
 // Free projects pause after ~7 days of low DATABASE activity, so every call
 // (throttled to once per 30 min per warm instance) upserts one tiny row in
@@ -870,7 +1080,7 @@ const SECRET_NAMES = ["WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_PLAN_PRO", "W
   "WHOP_PLAN_MAX", "WHOP_COMPANY_ID", "WHOP_PLAN_PRO_TRIAL", "WHOP_PLAN_PLUS_TRIAL", "WHOP_PLAN_MAX_TRIAL",
   "ROUTINE_RUNNER_SECRET", "FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY",
   "OWNER_EMAILS", "RESEND_WEBHOOK_SECRET", "COMPOSIO_API_KEY", "COMPOSIO_BASE_URL",
-  "COMPOSIO_TOOL_VERSION", "APP_PUBLIC_URL", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY"];
+  "COMPOSIO_TOOL_VERSION", "APP_PUBLIC_URL", "E2B_API_KEY", "E2B_TEMPLATE", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY"];
 export function envFromRuntime() {
   const get = (k) => {
     try { return globalThis.Deno?.env?.get(k) ?? ""; } catch { return ""; }
@@ -901,6 +1111,7 @@ export async function handleRequest(req, env) {
     if (path === "/whop/webhook" && req.method === "POST") return await handleWhopWebhook(env, req);
     if (path === "/resend/webhook" && req.method === "POST") return await handleResend(env, req);
     if (path === "/composio" && req.method === "POST") return await handleComposio(env, req);
+    if (path === "/cloud" && req.method === "POST") return await handleCloud(env, req);
     return json({ ok: false, note: "not found" }, 404);
   } catch (e) {
     const msg = e instanceof Error ? e.message : "failed";

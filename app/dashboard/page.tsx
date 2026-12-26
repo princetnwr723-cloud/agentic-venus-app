@@ -106,7 +106,7 @@ import { ensureReply, fallbackReply, isBlankReply } from "@/lib/reply-guard-core
 import { embedConnectCards } from "@/lib/connect-card-core";
 import { isNativeShell, signInPath } from "@/lib/app-home";
 import { directChat, directChatStream } from "@/lib/direct-chat";
-import { composioFetch } from "@/lib/postman-client";
+import { composioFetch, cloudFetch } from "@/lib/postman-client";
 import CloudJobDock from "@/components/dashboard/CloudJobDock";
 import { bridgeConfigured, enqueueJob, stopJob, CloudAgentUnavailable } from "@/lib/cloud-agent/client";
 import { shouldUseCloudJob } from "@/lib/cloud-agent/job-core";
@@ -948,7 +948,7 @@ export default function DashboardPage() {
   // ---- This chat's computer (for computer tasks). ----
 
   async function backupPc(chatId: string, force = false): Promise<string | null> {
-    if (!user || !e2bKey) return null;
+    if (!user || !e2bKey || isNativeShell()) return null;
     const chat = chatsRef.current.find((c) => c.id === chatId);
     const sandboxId = sandboxRef.current[chatId] ?? chat?.pcSandboxId ?? null;
     if (!sandboxId) return null;
@@ -977,7 +977,7 @@ export default function DashboardPage() {
     const wasPaused = sessionsRef.current[chatId]?.status === "paused";
     patchSession(chatId, { status: "loading", error: null });
     try {
-      const res = await fetch("/api/e2b/screen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId, agent: buddyForBrowser(chatsRef.current.find((c) => c.id === chatId)) }) });
+      const res = isNativeShell() ? await cloudFetch({ action: "screen", sandboxId }) : await fetch("/api/e2b/screen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId, agent: buddyForBrowser(chatsRef.current.find((c) => c.id === chatId)) }) });
       const data = await readJson(res);
       if (!res.ok) throw new Error(data?.error || "Could not open the computer's screen.");
       patchSession(chatId, { screenUrl: data.url, status: "ready" });
@@ -1007,7 +1007,7 @@ export default function DashboardPage() {
     patchSession(chatId, { status: "creating", error: null, screenUrl: null });
     try {
       const recoveryPath = chatsRef.current.find((c) => c.id === chatId)?.pcRecoveryPath ?? "";
-      const res = await fetch("/api/e2b/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agent: buddyForBrowser(chatsRef.current.find((c) => c.id === chatId)), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: navigator.language, apiKey: e2bKey, uid: user.uid, recoveryPath: recoveryPath || undefined }) });
+      const res = isNativeShell() ? await cloudFetch({ action: "wake" }) : await fetch("/api/e2b/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agent: buddyForBrowser(chatsRef.current.find((c) => c.id === chatId)), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: navigator.language, apiKey: e2bKey, uid: user.uid, recoveryPath: recoveryPath || undefined }) });
       const data = await readJson(res);
       if (!res.ok) throw new Error(data?.error || "Could not create a computer.");
       setSandboxId(chatId, data.sandboxId);
@@ -1048,7 +1048,7 @@ export default function DashboardPage() {
     patchSession(chatId, { status: "loading", error: null });
     try {
       await backupPc(chatId, true);
-      const res = await fetch("/api/e2b/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId: id }) });
+      const res = isNativeShell() ? await cloudFetch({ action: "pause", sandboxId: id }) : await fetch("/api/e2b/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId: id }) });
       const data = await readJson(res);
       if (!res.ok) throw new Error(data?.error || "Could not turn the computer off.");
       patchSession(chatId, { screenUrl: null, status: "paused" });
@@ -1081,7 +1081,7 @@ export default function DashboardPage() {
     if (!window.confirm("Delete this chat's computer for good? Everything saved on it will be lost.")) return;
     patchSession(chatId, { status: "loading", error: null });
     try {
-      const res = await fetch("/api/e2b/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId: id }) });
+      const res = isNativeShell() ? await cloudFetch({ action: "kill", sandboxId: id }) : await fetch("/api/e2b/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId: id }) });
       const data = await readJson(res);
       if (!res.ok) throw new Error(data?.error || "Could not delete the computer.");
       setSandboxId(chatId, null);

@@ -89,3 +89,16 @@ export async function composioFetch(body: Record<string, unknown>, token: string
     body: JSON.stringify(body ?? {}),
   });
 }
+
+/** Cloud PC (E2B desktop) from the bundled app. Owner E2B key stays in
+ * Supabase secrets; postman checks Firebase token + paid plan/cloud hours
+ * on every call and proxies sandbox wake/screen/pause/kill/command. */
+export async function cloudFetch(body: Record<string, unknown>): Promise<Response> {
+  const base = postmanUrl();
+  if (!base) {
+    return new Response(JSON.stringify({ configured: false, error: "The cloud computer is not set up yet." }),
+      { status: 503, headers: { "Content-Type": "application/json" } });
+  }
+  const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
+  return fetch(`${base}/cloud`, { method: "POST", headers: postmanHeaders(token), body: JSON.stringify(body ?? {}) });
+}
