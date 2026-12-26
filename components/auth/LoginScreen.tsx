@@ -44,7 +44,9 @@ function friendly(code: string, provider = "Email") {
       : `${provider} sign-in is not enabled yet. Enable it in Firebase Authentication.`;
     case "auth/account-exists-with-different-credential":
       return "That email already has an account with another sign-in method. Sign in with that method first.";
-    default: return "Something went wrong. Try again.";
+    default: return code
+      ? `${provider} sign-in did not finish (${code}). Try again, or use email.`
+      : "Something went wrong. Try again.";
   }
 }
 

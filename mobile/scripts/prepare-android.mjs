@@ -142,8 +142,62 @@ public class MainActivity extends BridgeActivity {
 `
 );
 
-if (!fs.existsSync(path.join(root, "android", "app", "google-services.json"))) {
-  console.warn("WARNING: android/app/google-services.json is missing, Google sign-in and push notifications will not work. Add the GOOGLE_SERVICES_JSON GitHub secret.");
+// 5b. Google sign-in config must be REAL in this build, or the build stops
+// here with the exact reason. Before this check, an APK built before the
+// GOOGLE_SERVICES_JSON secret was added (adding a secret does not start a
+// new build) installed fine and Google sign-in failed on the phone with a
+// generic "Something went wrong". A passing build now proves: the file is
+// present, it is for this app, it has the web client (type 3, becomes
+// default_web_client_id) and the Android client (type 1) carrying THIS
+// app's signing SHA-1. The Android client only appears in the file when it
+// is downloaded AFTER the SHA-1 fingerprint is added in Firebase console.
+{
+  const gsPath = path.join(root, "android", "app", "google-services.json");
+  const SHA1 = "b53fe3baef1e98f5afeb5e1e0e6ff1189e90e836"; // fixed debug keystore, not a secret
+  const fail = (why) => {
+    console.error(`::error::Google sign-in config: ${why}`);
+    console.error("Fix: Firebase console -> Project settings -> Your apps -> Android app com.agenticvenus.app -> Add fingerprint SHA-1 B5:3F:E3:BA:EF:1E:98:F5:AF:EB:5E:1E:0E:6F:F1:18:9E:90:E8:36, THEN download google-services.json again and put its full text in the GitHub secret GOOGLE_SERVICES_JSON, then run this build again.");
+    process.exit(1);
+  };
+  if (!fs.existsSync(gsPath)) fail("google-services.json is missing in this build (GOOGLE_SERVICES_JSON secret not set when the build ran).");
+  let gs;
+  try { gs = JSON.parse(fs.readFileSync(gsPath, "utf8")); }
+  catch { fail("google-services.json is not valid JSON (the secret text was copied incompletely)."); }
+  const clients = Array.isArray(gs?.client) ? gs.client : [];
+  const mine = clients.filter((c) => c?.client_info?.android_client_info?.package_name === PKG);
+  if (!mine.length) fail(`google-services.json has no Android app ${PKG} (wrong file or wrong Firebase app).`);
+  const oauth = mine.flatMap((c) => (Array.isArray(c?.oauth_client) ? c.oauth_client : []));
+  if (!oauth.some((o) => o?.client_type === 3 && o?.client_id))
+    fail("google-services.json has no web client (client_type 3). Enable Google in Firebase Authentication -> Sign-in method, then download the file again.");
+  const androidClient = oauth.find((o) => o?.client_type === 1 && o?.android_info?.package_name === PKG);
+  if (!androidClient)
+    fail("google-services.json has no Android OAuth client. It was downloaded before the SHA-1 fingerprint was added; download it again now.");
+  const hash = String(androidClient.android_info.certificate_hash || "").replace(/[^0-9a-f]/gi, "").toLowerCase();
+  if (hash !== SHA1)
+    fail("google-services.json Android client carries a different signing SHA-1 than this app. Add this app's SHA-1 in Firebase console and download the file again.");
+  console.log("Google sign-in config OK: google-services.json matches this app and its SHA-1.");
+
+  // The google-services Gradle plugin turns the file into resources
+  // (default_web_client_id) the native Google sheet needs. Capacitor's
+  // template applies it only conditionally; make it unconditional here.
+  const rootGradlePath = path.join(root, "android", "build.gradle");
+  let rootGradle = fs.readFileSync(rootGradlePath, "utf8");
+  if (!rootGradle.includes("com.google.gms:google-services")) {
+    rootGradle = rootGradle.replace(
+      /(classpath\s+['"]com\.android\.tools\.build:gradle:[^'"]+['"])/,
+      "$1\n        classpath 'com.google.gms:google-services:4.4.2'"
+    );
+    fs.writeFileSync(rootGradlePath, rootGradle);
+  }
+  const appGradlePath = path.join(root, "android", "app", "build.gradle");
+  let appGradle = fs.readFileSync(appGradlePath, "utf8");
+  if (!appGradle.includes("com.google.gms.google-services")) {
+    appGradle = appGradle.replace(
+      /apply plugin: ['"]com\.android\.application['"]/,
+      "apply plugin: 'com.android.application'\napply plugin: 'com.google.gms.google-services'"
+    );
+    fs.writeFileSync(appGradlePath, appGradle);
+  }
 }
 // 6. app icon and splash screen (ready-made files in mobile/assets)
 const res = path.join(main, "res");

@@ -97,29 +97,63 @@ export async function initNativeBack(onBack: () => "leave" | void): Promise<() =
 // where it belongs: google-services.json in the Android build (GitHub secret
 // GOOGLE_SERVICES_JSON) + the app SHA-1 in the Firebase console. Apple and
 // GitHub use the same native plugin flow; email/password never left the app.
+const PROVIDER_LABEL: Record<SocialProviderId, string> = { google: "Google", apple: "Apple", github: "GitHub" };
+
+/** Turn a native-sheet / Firebase failure into one clear English line.
+ *  The old path let an unknown error code fall through to a generic
+ *  "Something went wrong", which hid the real cause on the phone. */
+function nativeLoginError(provider: SocialProviderId, err: unknown): Error {
+  const label = PROVIDER_LABEL[provider];
+  const code = String((err as { code?: unknown })?.code ?? "");
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  const text = `${code} ${raw}`.toLowerCase();
+  if (/cancel|12501|user.?canceled|user.?cancelled/.test(text))
+    return new Error(`${label} sign-in was cancelled. Tap ${label} again, or use email.`);
+  if (/network|12500|7:|unavailable|timeout/.test(text) && !/developer/.test(text))
+    return new Error(`No internet connection reached ${label}. Check it and try again.`);
+  if (/developer_error|developer error|10:|code: 10|sha|certificate|oauth|client.?id|default_web_client_id|google-services|configuration|config/.test(text))
+    return new Error(`${label} sign-in is not set up for this app build yet. Install the newest app build, or use email.`);
+  if (code === "auth/operation-not-allowed")
+    return new Error(`${label} sign-in is not enabled yet. Enable it in Firebase Authentication.`);
+  if (code === "auth/account-exists-with-different-credential")
+    return new Error("That email already has an account with another sign-in method. Sign in with that method first.");
+  if (code === "auth/invalid-credential" || code === "auth/invalid-id-token" || code === "auth/credential-already-in-use")
+    return new Error(`${label} sign-in could not be verified. Tap ${label} again, or use email.`);
+  if (code === "auth/network-request-failed")
+    return new Error("No internet connection. Check it and try again.");
+  // Keep the code visible: one screenshot then names the exact cause.
+  return new Error(`${label} sign-in did not finish${code ? ` (${code})` : ""}. Try again, or use email.`);
+}
+
 export async function nativeProviderLogin(provider: SocialProviderId): Promise<void> {
   if (!hasPlugins()) throw new Error("Open the AgenticVenus app to use this sign-in.");
   const plugin = P().firebaseAuth;
   let credential: AuthCredential;
-  if (provider === "google") {
-    const r = await plugin.signInWithGoogle();
-    if (!r.credential?.idToken && !r.credential?.accessToken)
-      throw new Error("Google sign-in did not finish. Try again, or use email.");
-    credential = GoogleAuthProvider.credential(r.credential.idToken ?? null, r.credential.accessToken ?? null);
-  } else if (provider === "apple") {
-    const r = await plugin.signInWithApple();
-    if (!r.credential?.idToken)
-      throw new Error("Apple sign-in did not finish. Try again, or use email.");
-    credential = new OAuthProvider("apple.com").credential({
-      idToken: r.credential.idToken, rawNonce: r.credential.nonce,
-    });
-  } else {
-    const r = await plugin.signInWithGithub();
-    if (!r.credential?.accessToken)
-      throw new Error("GitHub sign-in did not finish. Try again, or use email.");
-    credential = GithubAuthProvider.credential(r.credential.accessToken);
+  try {
+    if (provider === "google") {
+      const r = await plugin.signInWithGoogle();
+      if (!r.credential?.idToken && !r.credential?.accessToken)
+        throw new Error("Google sign-in did not finish. Try again, or use email.");
+      credential = GoogleAuthProvider.credential(r.credential.idToken ?? null, r.credential.accessToken ?? null);
+    } else if (provider === "apple") {
+      const r = await plugin.signInWithApple();
+      if (!r.credential?.idToken)
+        throw new Error("Apple sign-in did not finish. Try again, or use email.");
+      credential = new OAuthProvider("apple.com").credential({
+        idToken: r.credential.idToken, rawNonce: r.credential.nonce,
+      });
+    } else {
+      const r = await plugin.signInWithGithub();
+      if (!r.credential?.accessToken)
+        throw new Error("GitHub sign-in did not finish. Try again, or use email.");
+      credential = GithubAuthProvider.credential(r.credential.accessToken);
+    }
+    await signInWithCredential(auth, credential);
+  } catch (err) {
+    // Our own clear lines above pass through untouched.
+    if (err instanceof Error && /sign-in (did not finish|was cancelled|is not)/.test(err.message)) throw err;
+    throw nativeLoginError(provider, err);
   }
-  await signInWithCredential(auth, credential);
 }
 
 export async function nativeGoogleLogin(): Promise<void> {

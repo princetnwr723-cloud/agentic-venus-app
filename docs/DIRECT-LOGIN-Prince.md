@@ -28,3 +28,14 @@ koi key Worker me nahi jayegi, 400 lines delete/paste nahi hoga.
 
 Bas ye teen cheej ek baar. Uske baad naya APK build -> install -> Google
 dabao -> sheet me account chuno -> seedha chat.
+
+## 26 Dec shaam: "Something went wrong" wala sabak
+Secret dalne se naya APK apne aap nahi banta. Jo APK secret dalne se
+pehle bana tha, usme google-services.json hai hi nahi, isliye Google
+login phone par fail hua. Abb build khud check karta hai
+(mobile/scripts/prepare-android.mjs): file missing, galat app, web
+client missing, ya SHA-1 wala Android client missing ho to build wahi
+ruk jata hai aur exact wajah likhta hai. Jo APK pass hue build se aaya,
+usme config pakki hai. Phone par bhi generic error ki jagah asal wajah
+aur code dikhega. Secret badlo to Actions me Android build dobara chalao,
+naya APK purane par install karo, tab test karo.

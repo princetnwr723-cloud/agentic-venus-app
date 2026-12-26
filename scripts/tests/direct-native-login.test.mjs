@@ -23,3 +23,16 @@ test("login is direct: native sheet in app, postman nowhere in login", () => {
   assert.ok(pkg.dependencies["@capacitor-firebase/authentication"]);
   assert.match(read("mobile/scripts/prepare-android.mjs"), /rgcfaIncludeGoogle = true/);
 });
+
+test("build stops unless google-services.json matches this app + SHA-1", () => {
+  const prep = read("mobile/scripts/prepare-android.mjs");
+  assert.match(prep, /google-services\.json is missing in this build/);
+  assert.match(prep, /client_type === 3/);
+  assert.match(prep, /client_type === 1/);
+  assert.match(prep, /b53fe3baef1e98f5afeb5e1e0e6ff1189e90e836/);
+  assert.match(prep, /com\.google\.gms\.google-services/);
+  assert.match(prep, /process\.exit\(1\)/);
+  const native = read("lib/native.ts");
+  assert.match(native, /nativeLoginError/);
+  assert.doesNotMatch(read("components/auth/LoginScreen.tsx"), /default: return "Something went wrong\. Try again\.";/);
+});
