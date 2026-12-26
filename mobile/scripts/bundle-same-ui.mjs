@@ -17,6 +17,14 @@ for (const f of fs.readdirSync(appHtml, { recursive: true })) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(src, dest);
 }
+// The screens the app must open with. If one is missing from the bundle the
+// phone shows a black screen, so fail the build here instead, loudly.
+for (const page of ["dashboard.html", "app-login.html", "m.html"]) {
+  if (!fs.existsSync(path.join(out, page))) {
+    console.error(`Bundled UI is missing ${page} — the app would open on a black screen. Build stopped.`);
+    process.exit(1);
+  }
+}
 // app entry = dashboard (signed out, the same login card shows first)
 fs.copyFileSync(path.join(out, "dashboard.html"), path.join(out, "index.html"));
 // static chunks + public assets (buddies, logos, icons)
