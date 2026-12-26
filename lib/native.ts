@@ -114,7 +114,7 @@ function nativeLoginError(provider: SocialProviderId, err: unknown): Error {
   if (/developer_error|developer error|10:|code: 10|sha|certificate|oauth|client.?id|default_web_client_id|google-services|configuration|config/.test(text))
     return new Error(`${label} sign-in is not set up for this app build yet. Install the newest app build, or use email.`);
   if (code === "auth/operation-not-allowed")
-    return new Error(`${label} sign-in is not enabled yet. Enable it in Firebase Authentication.`);
+    return new Error(`${label} sign-in is not set up yet. Try email instead.`);
   if (code === "auth/account-exists-with-different-credential")
     return new Error("That email already has an account with another sign-in method. Sign in with that method first.");
   if (code === "auth/invalid-credential" || code === "auth/invalid-id-token" || code === "auth/credential-already-in-use")

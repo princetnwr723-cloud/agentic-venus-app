@@ -86,7 +86,14 @@ export default function Reliability() {
     <main className={shell}>
       {header}
 
-      {s.platform === "android" ? (
+      {s.appOpenOnly ? (
+        <section className="rounded-2xl border border-line bg-panel p-4 text-[14px] leading-relaxed text-muted">
+          <p className="mb-2 text-[15px] font-semibold text-ink">Routines run when you open the app.</p>
+          This app has no server inside it, so a routine cannot run by itself in the background on this phone.
+          When a routine&apos;s time has passed, opening the app runs it and moves it to its next time.
+          For exact-time background runs, open AgenticVenus on a computer.
+        </section>
+      ) : s.platform === "android" ? (
         <>
           <section className="mb-5 flex items-center gap-4 rounded-2xl border border-line bg-panel p-4">
             <div className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-full" style={{ background: `conic-gradient(rgb(var(--c-gold)) ${r.score * 3.6}deg, rgb(var(--c-line)) 0)` }}>
@@ -130,13 +137,13 @@ export default function Reliability() {
               ))}
             </ul>
           )}
-          <p className="mt-5 text-[12.5px] leading-relaxed text-faint">If your phone is off or has no internet at the exact time, the cloud scheduler runs the routine a few minutes later, so nothing is lost.</p>
+          <p className="mt-5 text-[12.5px] leading-relaxed text-faint">If your phone is off or has no internet at the exact time, the routine runs when you next open the app.</p>
         </>
       ) : (
         <section className="rounded-2xl border border-line bg-panel p-4 text-[14px] leading-relaxed text-muted">
           {s.platform === "ios"
-            ? "On iPhone, Apple does not let any app run its own code at an exact time in the background. So the cloud scheduler runs your routines at the exact minute, and this phone gets a notification with the result."
-            : "Open the AgenticVenus app on your phone to set up schedules that run on the phone. On the website, routines run in the cloud."}
+            ? "On iPhone, Apple does not let any app run its own code at an exact time in the background. A due routine runs when you open the app; for exact-time background runs, open AgenticVenus on a computer."
+            : "Open the AgenticVenus app on your phone: a due routine runs when you open the app. Exact-time background runs need a computer."}
         </section>
       )}
 

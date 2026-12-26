@@ -1,4 +1,6 @@
-import { auth } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
+import { collection, deleteDoc, doc, getDoc, getDocs, runTransaction, setDoc } from "firebase/firestore";
+import { isNativeShell } from "@/lib/app-home";
 import { hybrid } from "@/lib/bm25";
 import { parseSkillMarkdown as parseSkillMd, rankSkillList, skillsPromptBlock } from "@/lib/skills-core";
 import { libraryPromptBlock } from "@/lib/skill-library";
@@ -27,7 +29,100 @@ export type Brain = {
 export type LlmEnv = { apiKeys: Partial<Record<ProviderId, string>>; provider: ProviderId; model: string };
 export type Verdict = "pass" | "partial" | "fail";
 
+// Bundled app: no /api/brain server. Memory/skills/files live under the chat
+// doc (users/{uid}/chats/{chatId}/brain|skills), which Firestore rules let the
+// owner read/write directly — same documents the server uses, so website and
+// app see one brain. The shared owner profile stays server-side for now.
+async function nativeBrain<T = any>(s: Scope, action: string, extra: Record<string, unknown>): Promise<T> {
+  const base = doc(db, "users", s.uid, "chats", s.chatId);
+  const memRef = doc(base, "brain", "memories");
+  const readItems = async (): Promise<Memory[]> => ((await getDoc(memRef)).data()?.items ?? []) as Memory[];
+  const writeItems = async (items: Memory[]) => { await setDoc(memRef, { items: JSON.parse(JSON.stringify(items.slice(0, 200))) }); };
+  switch (action) {
+    case "load": {
+      const [items, skillsSnap, filesSnap] = await Promise.all([
+        readItems().catch(() => [] as Memory[]),
+        getDocs(collection(base, "skills")).catch(() => null),
+        getDoc(doc(base, "brain", "files")).catch(() => null),
+      ]);
+      const f = filesSnap?.data() as { soul?: string; memory?: string } | undefined;
+      return {
+        memories: items,
+        skills: skillsSnap ? skillsSnap.docs.map((d) => d.data()) : [],
+        files: f?.soul || f?.memory ? { soul: String(f.soul ?? ""), memory: String(f.memory ?? "") } : null,
+        owner: [], shareOwner: true,
+      } as T;
+    }
+    case "mem_get": return { items: await readItems() } as T;
+    case "mem_add": {
+      const text = String(extra.text ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
+      if (text.length < 3) return { mem: null } as T;
+      const items = await readItems();
+      const hit = items.find((i) => i.text.toLowerCase() === text.toLowerCase());
+      if (hit) return { mem: hit } as T;
+      const mem: Memory = { id: "m" + Date.now().toString(36), text, at: Date.now(), auto: Boolean(extra.auto), kind: (extra.kind as MemoryKind) ?? "fact", weight: Number(extra.weight) || 1 };
+      await writeItems([mem, ...items]);
+      return { mem } as T;
+    }
+    case "role_set": {
+      const text = String(extra.text ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
+      const rest = (await readItems()).filter((i) => i.kind !== "role");
+      const role: Memory | null = text ? { id: "role", text, at: Date.now(), kind: "role", weight: 3 } : null;
+      await writeItems(role ? [role, ...rest] : rest);
+      return { role } as T;
+    }
+    case "mem_remove": {
+      const items = await readItems();
+      await writeItems(items.filter((i) => i.id !== String(extra.id ?? "")));
+      return { ok: true } as T;
+    }
+    case "mem_forget": {
+      const q = String(extra.query ?? "").trim().toLowerCase();
+      if (q.length < 3) return { removed: 0 } as T;
+      const items = await readItems();
+      const left = items.filter((i) => i.kind === "role" || !i.text.toLowerCase().includes(q));
+      await writeItems(left);
+      return { removed: items.length - left.length } as T;
+    }
+    case "skill_put": {
+      const k = (extra.skill ?? {}) as Record<string, any>;
+      const name = String(k.name ?? "").trim().slice(0, 80);
+      const instructions = String(k.instructions ?? "").trim().slice(0, 20000);
+      if (!name || !instructions) throw new Error("A skill needs a name and instructions.");
+      const id = slugOf(name);
+      const ref = doc(base, "skills", id);
+      const skill = await runTransaction(db, async (tx) => {
+        const old = (await tx.get(ref)).data() as Skill | undefined;
+        const next: Skill = {
+          ...old, id, name,
+          description: String(k.description ?? "").trim().slice(0, 300) || old?.description || name,
+          instructions,
+          ...(k.source ? { source: String(k.source).slice(0, 300) } : {}),
+          ...(Array.isArray(k.tags) && k.tags.length ? { tags: k.tags.map(String).slice(0, 6) } : {}),
+          ...(k.auto ? { auto: true } : {}),
+          version: (old?.version ?? 0) + 1, updatedAt: Date.now(),
+        };
+        tx.set(ref, JSON.parse(JSON.stringify(next)));
+        return next;
+      });
+      return { skill } as T;
+    }
+    case "skill_del": await deleteDoc(doc(base, "skills", String(extra.id ?? ""))); return { ok: true } as T;
+    case "skill_patch": {
+      const patch = (extra.patch ?? {}) as Record<string, unknown>;
+      const upd: Record<string, unknown> = {};
+      if (typeof patch.disabled === "boolean") upd.disabled = patch.disabled;
+      if (typeof patch.trial === "boolean") upd.trial = patch.trial;
+      if (Object.keys(upd).length) await setDoc(doc(base, "skills", String(extra.id ?? "")), upd, { merge: true });
+      return { ok: true } as T;
+    }
+    default:
+      throw new Error("This memory action is not available in the phone app yet. Your chats and saved memory are safe.");
+  }
+}
+
 async function bcall<T = any>(s: Scope, action: string, extra: Record<string, unknown> = {}): Promise<T> {
+  if (isNativeShell()) return nativeBrain<T>(s, action, extra);
   const token = await auth.currentUser?.getIdToken();
   const res = await fetch("/api/brain", {
     method: "POST",

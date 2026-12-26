@@ -4,6 +4,9 @@ import { useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { isNativeShell } from "@/lib/app-home";
+import { useMounted } from "@/lib/use-mounted";
+import { useEffect } from "react";
 
 // Your data: download everything (secrets are never included) and delete the account. Both go through /api/account, which checks
 // your sign-in. Deleting needs the exact phrase, and a running paid plan has to be cancelled first.
@@ -14,6 +17,9 @@ export default function AccountPage() {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [confirm, setConfirm] = useState("");
+  const mounted = useMounted();
+  const nativeApp = mounted && isNativeShell();
+  useEffect(() => { if (nativeApp) setMsg("Export and account deletion are not available inside the phone app yet. Open AgenticVenus on a computer for those — your data stays safe."); }, [nativeApp]);
 
   async function exportData() {
     setBusy("export"); setMsg("");
@@ -27,7 +33,7 @@ export default function AccountPage() {
       a.click();
       URL.revokeObjectURL(a.href);
       setMsg("Your file was downloaded. Passwords, cards and API keys are never included.");
-    } catch (e) { setMsg(friendlyErrorText(e, "Export failed.")); }
+    } catch (e) { setMsg(friendlyErrorText(e, "Your data could not be exported right now. Please try again.")); }
     setBusy("");
   }
 
@@ -39,7 +45,7 @@ export default function AccountPage() {
       if (!res.ok) throw new Error(d.error || "Deleting failed.");
       setMsg("Your account and data were deleted. You can close this page.");
       setTimeout(() => { window.location.href = "/"; }, 2500);
-    } catch (e) { setMsg(friendlyErrorText(e, "Deleting failed.")); }
+    } catch (e) { setMsg(friendlyErrorText(e, "Your account could not be deleted right now. Please try again.")); }
     setBusy("");
   }
 
@@ -57,14 +63,14 @@ export default function AccountPage() {
             <div className="rounded-lg border border-line p-4">
               <h2 className="text-sm font-medium">Download my data</h2>
               <p className="mt-1 text-xs leading-relaxed text-muted">One JSON file with your chats, runs, projects, routines, memories and activity. Passwords, card numbers, API keys and connection tokens are encrypted in our database and are never exported.</p>
-              <button onClick={exportData} disabled={busy !== ""} className="mt-3 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-bg hover:opacity-90 disabled:opacity-50">{busy === "export" ? "Preparing…" : "Download"}</button>
+              <button onClick={exportData} disabled={busy !== "" || nativeApp} className="mt-3 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-bg hover:opacity-90 disabled:opacity-50">{busy === "export" ? "Preparing…" : "Download"}</button>
             </div>
 
             <div className="rounded-lg border border-red-900/60 p-4">
               <h2 className="text-sm font-medium text-red-300">Delete my account</h2>
               <p className="mt-1 text-xs leading-relaxed text-muted">This removes your chats, memories, saved logins and cards, connections, routines, projects and your sign-in. It cannot be undone. If you have a paid plan that renews, cancel it first. Your E2B computers live in your own E2B account: delete them there too.</p>
               <input className={box + " mt-3"} placeholder={`Type ${PHRASE}`} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-              <button onClick={deleteAccount} disabled={busy !== "" || confirm.trim() !== PHRASE} className="mt-2 rounded-md bg-red-500 px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-40">{busy === "delete" ? "Deleting…" : "Delete everything"}</button>
+              <button onClick={deleteAccount} disabled={busy !== "" || nativeApp || confirm.trim() !== PHRASE} className="mt-2 rounded-md bg-red-500 px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-40">{busy === "delete" ? "Deleting…" : "Delete everything"}</button>
             </div>
             {msg && <p className="text-xs text-muted">{msg}</p>}
           </div>

@@ -393,13 +393,15 @@ async function handleState(env, req) {
   const cur = await getDoc(env, `users/${uid}/billing/plan`);
   const usage = await getDoc(env, `users/${uid}/billing/usage`).catch(() => null);
   const now = Date.now(), plan = effectivePlan(cur, now), paid = plan !== "free";
+  const owner = isOwner(env, email); // owner always has full access, like the server
   const trialing = paid && Boolean(cur?.trialing);
   const limitSec = paid ? (trialing ? PLANS[plan].trialHours : PLANS[plan].hours) * 3600 : null;
   const usedSec = Number(usage?.pcSeconds || 0);
   let eligible = false;
   if (!paid) { try { eligible = trialEligiblePure(cur, { owner: isOwner(env, email), hasBillingRecord: await billingIndexExists(env, uid) }); } catch {} }
   return json({
-    plan, access: paid ? "paid" : "free", status: paid ? "active" : (cur?.status || "none"),
+    plan, access: paid || owner ? "paid" : "free", canRun: paid || owner, upgradeRequired: !(paid || owner),
+    status: paid || owner ? "active" : (cur?.status || "none"),
     cancelled: Boolean(cur?.cancelled), pastDue: Boolean(cur?.pastDue), provider: cur?.provider || null,
     accessUntil: Number(cur?.accessUntil || 0) || null, renewsAt: Number(cur?.renewsAt || 0) || null,
     rel: paid ? `${PLANS[plan].hours} cloud hours/mo` : "", mult: 1,

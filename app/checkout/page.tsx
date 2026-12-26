@@ -137,7 +137,7 @@ export default function CheckoutPage() {
       setPhase("confirming");
       watch(forPlan);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not start the checkout.");
+      setErr(friendlyErrorText(e, "Could not start the checkout. Please try again."));
       setPhase("error");
     }
   }, [watch]);

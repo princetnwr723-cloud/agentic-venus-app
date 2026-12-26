@@ -44,7 +44,7 @@ import {
 export { whopReady, whopMissingEnv };
 
 export const whopSetupError = (plan: PlanId) =>
-  `Payments for ${planById(plan).name} are not set up yet. Owner: set ${whopMissingEnv(plan as PaidPlan).join(", ")} in the postman (Cloudflare Worker secrets). Guide: postman/README-Prince.md.`;
+  `Payments for ${planById(plan).name} are not set up yet. Owner: set ${whopMissingEnv(plan as PaidPlan).join(", ")} in the postman (Supabase Edge Function secrets). Guide: docs/SUPABASE-SETUP-Prince.md.`;
 
 const apiKey = () => String(process.env.WHOP_API_KEY ?? "").trim();
 
@@ -497,7 +497,7 @@ export async function walletStatus(): Promise<WalletStatus> {
   const domains = walletDomains();
   if (!apiKey()) return {
     configured: false, state: "not_set_up", domains: domains.map((d) => walletDomainOf(d, null)),
-    message: "WHOP_API_KEY is not set in the postman (Cloudflare Worker secrets).",
+    message: "WHOP_API_KEY is not set in the postman (Supabase Edge Function secrets).",
     fileLive: null,
   };
   const list = await listWalletDomains().catch(() => null);

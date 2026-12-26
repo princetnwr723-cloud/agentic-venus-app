@@ -22,6 +22,7 @@ export default function CoworkerEmailCard({ chatId, compact = false }: { chatId?
   const [copied, setCopied] = useState("");
 
   useEffect(() => {
+    if (isNativeShell()) { setNote("Coworker email is not set up yet. It needs the email setup on a computer first; nothing is lost."); return; }
     if (!user) return;
     let live = true;
     (async () => {
@@ -49,14 +50,14 @@ export default function CoworkerEmailCard({ chatId, compact = false }: { chatId?
               : null,
           });
         } else if (isNativeShell()) {
-          setNote("Email is not set up in the app yet. It is coming in the app.");
+          setNote("Coworker email is not set up yet.");
         } else {
           setNote(friendlyErrorText(d?.error ?? "", "Email status could not load just now."));
         }
       } catch (e) {
         if (!live) return;
         setNote(isNativeShell()
-          ? "Email is not set up in the app yet. It is coming in the app."
+          ? "Coworker email is not set up yet."
           : friendlyErrorText(e, "Email status could not load just now."));
       }
     })();

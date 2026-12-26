@@ -1,6 +1,7 @@
 // Browser only. Prepares and uploads attached files.
 import { kindOf, MAX_INLINE_TEXT, type Attachment } from "@/lib/attachments";
 import { uploadMaxBytes, uploadTooBigMessage } from "@/lib/plan-limits";
+import { isNativeShell } from "@/lib/app-home";
 
 const post = async (body: Record<string, unknown>) => {
   const res = await fetch("/api/attachments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -49,6 +50,16 @@ export async function localAttachment(file: File, planId = "free"): Promise<Atta
   const vision = base.kind === "image" ? await visionCopy(file) : undefined;
   let preview: string | undefined;
   if (base.kind === "image" && /^image\/(png|jpe?g|webp|gif|bmp|avif|svg\+xml)$/i.test(file.type)) { try { preview = URL.createObjectURL(file); } catch { /* no preview */ } }
+  if (isNativeShell()) {
+    // Bundled app has no upload server: a photo travels inline to the model
+    // (vision copy above), small text already returned ready. Anything else
+    // gets a clear reason — never a fake upload that fails later.
+    if (vision) return { ...base, vision, ...(preview ? { preview } : {}), status: "ready", progress: 1 };
+    return { ...base, ...(preview ? { preview } : {}), status: "error",
+      error: base.kind === "image"
+        ? "This photo could not be prepared in the app. Try a JPG or PNG photo."
+        : "Files like this cannot be uploaded in the phone app yet. Photos and small text files work here; send other files from a computer." };
+  }
   return { ...base, ...(vision ? { vision } : {}), ...(preview ? { preview } : {}), status: "uploading" };
 }
 
@@ -71,6 +82,6 @@ export async function uploadAttachment(file: File, chatId: string, onProgress: (
 
 /** Fresh private download links for the computer / Venus Apps (never stored in the chat). */
 export async function attachmentLinks(chatId: string, ids: string[]): Promise<Array<{ id: string; name: string; url: string }>> {
-  if (!ids.length) return [];
+  if (!ids.length || isNativeShell()) return [];
   try { return (await post({ action: "links", chatId, ids })).files ?? []; } catch { return []; }
 }

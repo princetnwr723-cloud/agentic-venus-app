@@ -366,7 +366,7 @@ export default function IdentityPanel({
                   <div className="ip-card">
                     <p className="text-[15px] leading-relaxed text-muted">
                       {isNativeShell()
-                        ? `Email is not set up in the app yet. It is coming in the app — for now ${name} works without an email of its own, and everything else in this profile is ready.`
+                        ? `Coworker email is not set up yet — for now ${name} works without an email of its own, and everything else in this profile is ready.`
                         : `Email is not set up yet, or it could not be checked just now. ${name} keeps working without it; open this profile again in a moment to retry.`}
                     </p>
                   </div>

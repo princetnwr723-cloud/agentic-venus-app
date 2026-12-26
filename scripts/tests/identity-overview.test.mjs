@@ -70,7 +70,8 @@ test("profile: invalid overview shows local data, calm email card, no fake succe
   assert.match(ip, /normalizeIdentityOverview\(raw\)/);
   assert.match(ip, /setUnavailable\(true\)/);
   assert.match(ip, /setData\(emptyIdentityOverview\(\)\)/);
-  assert.match(ip, /Email is not set up in the app yet\. It is coming in the app/);
+  assert.match(ip, /Coworker email is not set up yet/);
+  assert.doesNotMatch(ip, /coming in the app/);
   // no blind trust left: services/mails maps are guarded, placeholder is checked
   assert.doesNotMatch(ip, /\{data\.services\.map/);
   assert.doesNotMatch(ip, /\{data\.mails\.map/);
@@ -83,5 +84,6 @@ test("profile: invalid overview shows local data, calm email card, no fake succe
 
   const card = read("components/dashboard/CoworkerEmailCard.tsx");
   assert.match(card, /Array\.isArray\(d\.coworkers\)/);
-  assert.match(card, /Email is not set up in the app yet\. It is coming in the app\./);
+  assert.match(card, /Coworker email is not set up yet/);
+  assert.doesNotMatch(card, /coming in the app/);
 });

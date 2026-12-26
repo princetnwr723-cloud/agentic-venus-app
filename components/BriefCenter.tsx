@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { isNativeShell } from "@/lib/app-home";
+import { useMounted } from "@/lib/use-mounted";
 
 type State = {
   settings: { enabled: boolean; hour: number; minute: number; tz: string };
@@ -20,7 +22,7 @@ export function useBrief() {
   const [seen, setSeen] = useState(0);
 
   const send = useCallback(async (action: string, extra: Record<string, unknown> = {}) => {
-    if (!user) return;
+    if (!user || isNativeShell()) return; // morning brief needs the server
     setBusy(true); setError("");
     try {
       const res = await fetch("/api/brief", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid: user.uid, action, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, locale: navigator.language, ...extra }) });
@@ -54,7 +56,9 @@ export function useBrief() {
 export type Brief = ReturnType<typeof useBrief>;
 
 export default function BriefCard({ brief }: { brief: Brief }) {
+  const mounted = useMounted();
   const { data, busy, error, send } = brief;
+  if (mounted && isNativeShell()) return null; // honest empty: no brief in the phone app yet
   const s = data?.settings;
   return (
     <section aria-label="Daily brief" className="mb-2 rounded-2xl border border-line p-3 text-[13px] text-ink">

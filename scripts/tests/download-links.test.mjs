@@ -31,12 +31,15 @@ test("no Android APK download surface: Venus Dive is PC-only", () => {
   }
 });
 
-test("desktop build covers widest arch range (next release)", () => {
+test("desktop build covers widest arch range (split arm64 + x64 builds)", () => {
   const pkg = JSON.parse(readFileSync(new URL("../../desktop/package.json", import.meta.url), "utf8"));
   const win = JSON.stringify(pkg.build.win);
   assert.ok(win.includes('"nsis"') && win.includes('"portable"') && win.includes('"x64"') && win.includes('"arm64"'), win);
   const mac = JSON.stringify(pkg.build.mac);
-  assert.ok(mac.includes('"universal"') && mac.includes('"dmg"') && mac.includes('"zip"'), mac);
+  // Mac ships split builds (arm64 + x64 dmg/zip), not one universal binary:
+  // the universal build timed out, split builds pass.
+  assert.ok(mac.includes('"arm64"') && mac.includes('"x64"') && mac.includes('"dmg"') && mac.includes('"zip"'), mac);
+  assert.ok(!mac.includes('"universal"'), mac);
   assert.equal(pkg.build.mac.minimumSystemVersion, "11.0");
   const linux = JSON.stringify(pkg.build.linux);
   assert.ok(linux.includes('"x64"') && linux.includes('"arm64"'), linux);

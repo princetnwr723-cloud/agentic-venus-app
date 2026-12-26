@@ -6,6 +6,8 @@ import { AudioLines, Check, Loader2, Mic, MicOff, Phone, PhoneOff, Square, Volum
 import { useAuth } from "@/lib/auth-context";
 import { listChats } from "@/lib/chats";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { isNativeShell } from "@/lib/app-home";
+import { useMounted } from "@/lib/use-mounted";
 
 type Line = { role: "user" | "assistant"; content: string; at: number };
 type Pending = { name: string; args: Record<string, unknown>; summary: string };
@@ -48,6 +50,7 @@ function useStrings() {
 const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 
 export default function CallButton({ agentName, chatId, variant = "plain" }: { agentName: string; chatId?: string; /** "voice" = the white round waveform button at the end of the message box */ variant?: "plain" | "voice" }) {
+  const mounted = useMounted();
   const { user } = useAuth();
   const t = useStrings();
   const [open, setOpen] = useState(false);
@@ -308,6 +311,7 @@ export default function CallButton({ agentName, chatId, variant = "plain" }: { a
 
   const label = phase === "thinking" ? t.thinking : phase === "speaking" ? t.speaking : muted ? t.muted : t.listening;
 
+  if (mounted && isNativeShell()) return null; // voice calls need the server: no fake button in the phone app
   return (
     <>
       {variant === "voice" ? (

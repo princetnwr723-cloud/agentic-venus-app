@@ -11,6 +11,7 @@ import { auth } from "@/lib/firebase";
 import { fetchAccess, forgetAccess, useAccess } from "@/lib/billing-client";
 import { paidPlansOpen } from "@/lib/plans";
 import { isNativeApp } from "@/lib/native";
+import { billingStateFetch } from "@/lib/postman-client";
 
 /**
  * The trial/plan screen for a signed-in person (Settings → Plans shows the same cards).
@@ -35,7 +36,7 @@ export default function ChoosePlan() {
     setChecking(true); setNote("");
     forgetAccess();
     try {
-      const r = await fetch("/api/billing/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sync: true }) });
+      const r = await billingStateFetch(true);
       const d = await r.json().catch(() => ({}));
       if (d?.syncNote) setNote(String(d.syncNote));
     } catch { /* try again */ }

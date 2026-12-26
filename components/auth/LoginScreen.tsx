@@ -32,7 +32,7 @@ function friendly(code: string, provider = "Email") {
     case "auth/user-not-found": return "Email or password is incorrect.";
     case "auth/too-many-requests": return "Too many tries. Wait a few minutes and try again.";
     case "auth/network-request-failed": return "No internet connection. Check it and try again.";
-    case "auth/unauthorized-domain": return "Add this domain to Authorized domains in Firebase.";
+    case "auth/unauthorized-domain": return "Sign-in is not set up for this address yet. Try email sign-in, or open AgenticVenus on its usual website.";
     case "auth/popup-closed-by-user":
     case "auth/cancelled-popup-request":
     case "auth/popup-blocked":
@@ -40,8 +40,8 @@ function friendly(code: string, provider = "Email") {
     case "auth/missing-initial-state":
       return friendlySocialSignInError(code, provider);
     case "auth/operation-not-allowed": return provider === "Email"
-      ? "Email sign-in is not enabled yet. Enable it in Firebase Authentication."
-      : `${provider} sign-in is not enabled yet. Enable it in Firebase Authentication.`;
+      ? "Email sign-in is not set up yet. Try another sign-in method."
+      : `${provider} sign-in is not set up yet. Try email instead.`;
     case "auth/account-exists-with-different-credential":
       return "That email already has an account with another sign-in method. Sign in with that method first.";
     default: return code

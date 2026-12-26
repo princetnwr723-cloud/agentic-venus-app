@@ -12,6 +12,9 @@ export { extractConnectCards } from "@/lib/connect-card-core";
 import type { ConnectCardData } from "@/lib/connect-card-core";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { openExternalFullPage, openExternalPage } from "@/lib/auth-providers";
+import { isNativeShell } from "@/lib/app-home";
+import { composioFetch } from "@/lib/postman-client";
+import { auth } from "@/lib/firebase";
 
 const BLOCK = /^```composio\n([\s\S]*?)\n```\s*$/;
 
@@ -33,7 +36,11 @@ export function parseConnectCard(text: string): ConnectCardData | null {
 }
 
 async function api(body: Record<string, unknown>) {
-  const res = await fetch("/api/composio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  // Bundled app: no /api server — connectors go through the postman
+  // (Composio owner key stays in Supabase secrets), like ComposioHub.
+  const res = isNativeShell()
+    ? await composioFetch(body, auth.currentUser ? await auth.currentUser.getIdToken() : "")
+    : await fetch("/api/composio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const d = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(typeof d.error === "string" ? d.error : "Something went wrong.");
   return d as { connected?: string[]; url?: string };

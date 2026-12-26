@@ -135,9 +135,9 @@ export function friendlySocialSignInError(code: string, providerLabel = ""): str
     case "auth/account-exists-with-different-credential":
       return "That email already has an account with another sign-in method. Sign in with that method first.";
     case "auth/operation-not-allowed":
-      return `${who} is not enabled yet. Enable it in Firebase Authentication.`;
+      return `${who} sign-in is not set up yet. Try email instead.`;
     case "auth/unauthorized-domain":
-      return "This web address is not allowed for sign-in yet. Add it to Authorized domains in Firebase.";
+      return "Sign-in is not set up for this address yet. Try email sign-in, or open AgenticVenus on its usual website.";
     case "auth/network-request-failed":
       return "No internet connection. Check it and try again.";
     case "auth/too-many-requests":

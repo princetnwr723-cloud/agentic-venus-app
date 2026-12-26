@@ -7,6 +7,7 @@ import { ArrowRight, Check, Loader2, ShieldCheck, X } from "lucide-react";
 import { track } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-context";
 import { useMounted } from "@/lib/use-mounted";
+import { isNativeShell } from "@/lib/app-home";
 
 type Card = { id: string; title: string; why: string; urgency: string; status: string; score?: number };
 
@@ -39,7 +40,7 @@ export default function ProactiveCards() {
   }, [user]);
 
   const load = useCallback(async () => {
-    if (!user) return;
+    if (!user || isNativeShell()) return; // proactive proposals need the server
     try {
       const d = await call({ action: "get" });
       const pending = (Array.isArray(d.proposals) ? d.proposals : [])
@@ -80,7 +81,7 @@ export default function ProactiveCards() {
     }
   };
 
-  if (!user || keyboardOpen || (!cards.length && !note)) return null;
+  if (!user || (mounted && isNativeShell()) || keyboardOpen || (!cards.length && !note)) return null;
   // Phone shows ONE card at a time (the rest wait their turn); PC shows up to three.
   const visible = mounted && window.innerWidth < 768 ? cards.slice(0, 1) : cards; // mounted guard: window width never shapes the first render
   const queued = cards.length - visible.length;

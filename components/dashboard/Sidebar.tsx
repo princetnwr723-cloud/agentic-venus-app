@@ -36,6 +36,8 @@ import { useShortcuts } from "@/lib/shortcuts";
 import { cleanWsName, useWorkspaces, wsOf } from "@/lib/workspaces";
 import { shownName, useProfile } from "@/lib/profile";
 import { isMainChat } from "@/lib/main-chat";
+import { isNativeShell } from "@/lib/app-home";
+import { useMounted } from "@/lib/use-mounted";
 import { registerBackHandler } from "@/lib/back-stack";
 import GroupCluster from "@/components/dashboard/GroupCluster";
 import { GROUP_MAX, GROUP_MIN, groupStatusLine, isGroupChat } from "@/lib/agent-group-core";
@@ -336,6 +338,8 @@ export default function Sidebar({
   }, [moreOpen, profileMenu]);
 
   const view = useWorkspaceView();
+  const mounted = useMounted();
+  const nativeApp = mounted && isNativeShell(); // Venus Dive is Windows/Mac only: no rail button on the phone
   const navigate = (href: string) => {
     closeMenus();
     closeDrawer();
@@ -517,10 +521,12 @@ export default function Sidebar({
 
           <div className="vs-rail-spacer" />
 
+          {!nativeApp && (
           <button type="button" onClick={startVenusDive} aria-label="Venus Dive — give a command and watch it work on this PC" data-tip="Venus Dive" className="vs-rail-btn press">
             <VenusDiveLogo size={25} />
             <span className="vs-rail-pc">PC</span>
           </button>
+          )}
           <button type="button" onClick={go(() => setHubOpen(true))} aria-label="Artifacts" data-tip="Artifacts" className="vs-rail-btn press">
             <LayoutGrid size={21} strokeWidth={1.9} />
           </button>

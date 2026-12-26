@@ -13,6 +13,7 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { compact, effectiveSchedule, firstRunAt, normalizePatch, type Routine } from "@/lib/routines-core";
+import { nextRun } from "@/lib/schedule";
 import { safeTz, type Schedule } from "@/lib/schedule";
 
 export type { Routine, NotifyPolicy, RoutineMode } from "@/lib/routines-core";
@@ -107,4 +108,13 @@ export async function recordManualRun(uid: string, id: string, result: string) {
 
 export async function deleteRoutine(uid: string, id: string) {
   await deleteDoc(routineDoc(uid, id));
+}
+/** After a due routine ran on app open (phone app): move it to its next time,
+ *  or switch a one-time routine off. Never leaves it due forever. */
+export async function advanceRoutineAfterAppRun(uid: string, routine: Routine): Promise<void> {
+  const now = Date.now();
+  const next = nextRun(effectiveSchedule(routine, now), now);
+  await updateDoc(routineDoc(uid, routine.id), next === null
+    ? { enabled: false, lastRunAt: now }
+    : { nextRunAt: next, lastRunAt: now });
 }

@@ -32,7 +32,7 @@ export default function MissionsPage() {
     if (!user) throw new Error("Please sign in.");
     const res = await fetch("/api/missions", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${await user.getIdToken()}` }, body: JSON.stringify(body) });
     const d = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(d.error || `Request failed (HTTP ${res.status}).`);
+    if (!res.ok) throw new Error(friendlyErrorText(d.error || "", "Missions could not load right now. Please try again."));
     return d;
   }, [user]);
 
@@ -41,7 +41,7 @@ export default function MissionsPage() {
   useEffect(() => {
     if (!user) return;
     listChats(user.uid).then((c) => { setChats(c); if (c[0]) setChatId(c[0].id); }).catch(() => {});
-    refresh().catch((e) => setNote({ kind: "error", text: e.message }));
+    refresh().catch((e) => setNote({ kind: "error", text: friendlyErrorText(e, "Missions could not load right now.") }));
     const iv = setInterval(() => { if (document.visibilityState === "visible") refresh().catch(() => {}); }, 20_000);
     return () => clearInterval(iv);
   }, [user, refresh]);

@@ -20,7 +20,8 @@ import { lastActivity, listChats, createChat, appendChatMessages, deleteChatThre
 import { MAIN, messagesOf, newThreadId, otherThreadsBrief, readSelectedThread, saveSelectedThread, threadsOf } from "@/lib/threads";
 import { getActiveWorkspace, wsOf } from "@/lib/workspaces";
 import { listCustomAgents, createCustomAgent, type CustomAgent } from "@/lib/agents";
-import { listRoutinesForChat, createRoutine, setRoutineEnabled, deleteRoutine, recordManualRun, type Routine } from "@/lib/routines";
+import { listRoutinesForChat, createRoutine, setRoutineEnabled, deleteRoutine, recordManualRun, advanceRoutineAfterAppRun, type Routine } from "@/lib/routines";
+import { dueRoutines } from "@/lib/routine-due-core";
 import { setModelPref } from "@/lib/model-pref";
 import { getPowerPref, setPowerPref, powerModel, powerPrompt, type PowerLevel } from "@/lib/power";
 import { PRESET_AGENTS, parseAvatar, type AvatarColor } from "@/lib/bots";
@@ -104,6 +105,8 @@ import { MAX_CHAT_MESSAGE_CHARS, endWork, mergeServerMessages, pushWork, setWork
 import { ensureReply, fallbackReply, isBlankReply } from "@/lib/reply-guard-core";
 import { embedConnectCards } from "@/lib/connect-card-core";
 import { isNativeShell, signInPath } from "@/lib/app-home";
+import { directChat, directChatStream } from "@/lib/direct-chat";
+import { composioFetch } from "@/lib/postman-client";
 import CloudJobDock from "@/components/dashboard/CloudJobDock";
 import { bridgeConfigured, enqueueJob, stopJob, CloudAgentUnavailable } from "@/lib/cloud-agent/client";
 import { shouldUseCloudJob } from "@/lib/cloud-agent/job-core";
@@ -557,6 +560,29 @@ export default function DashboardPage() {
     listRoutinesForChat(user.uid, activeChat.id).then(setRoutines);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, activeChat?.id]);
+
+  // Phone app: a due routine runs when the app is opened (no background
+  // server/alarm run here). One run per due time, then it moves to its next
+  // time so it never fires twice for the same slot.
+  const dueRunRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!isNativeShell() || !user || !activeChat || !routines.length) return;
+    const due = dueRoutines(routines).filter((r) => !dueRunRef.current.has(`${r.id}:${r.nextRunAt}`));
+    if (!due.length) return;
+    if (!apiKeys[activeChat.provider]) {
+      toast("A routine is due. Add your API key in Settings and it will run here.");
+      return;
+    }
+    for (const r of due) {
+      dueRunRef.current.add(`${r.id}:${r.nextRunAt}`);
+      void (async () => {
+        await advanceRoutineAfterAppRun(user.uid, r).catch(() => undefined);
+        toast(`Running due routine: ${r.name}`);
+        await handleRunRoutineNow(r);
+      })();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routines, user, activeChat?.id]);
 
   // Re-attach to a background job that was started earlier (app closed / reloaded),
   // and show live progress for running jobs in OTHER chats too: always-on work is
@@ -1185,6 +1211,9 @@ export default function DashboardPage() {
   // ---- Server agent: the work continues on the server, so closing this tab does not stop it ----
   // On by default. A person (or a test) can switch it off with localStorage "venus.serverAgent" = "off": the old in-browser loop then runs.
   function serverAgentOn(): boolean {
+    // Bundled app has no server: never try a server run there, the direct
+    // in-app loop below is the path (user key -> provider).
+    if (isNativeShell()) return false;
     try { return typeof window === "undefined" || window.localStorage.getItem("venus.serverAgent") !== "off"; } catch { return true; }
   }
 
@@ -1201,6 +1230,7 @@ export default function DashboardPage() {
 
   /** Starts a server run for this request. true = the server has it (or told the owner why not); false = start the old browser loop. */
   async function handOverToServer(chat: Chat, task: string, requestId?: string, placeholderAt?: number): Promise<boolean> {
+    if (isNativeShell()) return false; // no server in the bundled app
     if (!user) return false;
     const key = apiKeys[chat.provider];
     if (!key) return false;
@@ -1244,12 +1274,35 @@ export default function DashboardPage() {
   /** A server run ended: learn from it like from any other answer. */
   function onServerRunDone(run: RunView) {
     if (!activeChat || run.chatId !== activeChat.id || run.status !== "done") return;
-    void fetch("/api/learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatId: run.chatId, user: run.task, reply: plainRich(String(run.result ?? "")).slice(0, 1500) }) }).then(() => loadChatBrain(run.chatId)).catch(() => {});
+    if (!isNativeShell()) void fetch("/api/learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatId: run.chatId, user: run.task, reply: plainRich(String(run.result ?? "")).slice(0, 1500) }) }).then(() => loadChatBrain(run.chatId)).catch(() => {});
   }
 
   async function callLLM(chat: Chat, system: string, prompt: string, history: Array<{ role: "user" | "assistant"; content: string }> = [], role: Role = "act"): Promise<string> {
     const run = async (pick: ReturnType<typeof pickModel>) => {
       if (!pick.apiKey) throw new Error("No API key saved for this chat's model.");
+      if (isNativeShell()) {
+        // Phone app: direct to the provider on the user's own key. Backup
+        // model = the user's other saved keys, only when the first is
+        // limited/down/out of credit (never for a wrong key).
+        const messages = [
+          ...(system ? [{ role: "system" as const, content: system }] : []),
+          ...history, { role: "user" as const, content: prompt },
+        ];
+        const chain = [{ provider: pick.provider, apiKey: pick.apiKey, model: pick.model }, ...fallbackChain(apiKeys, pick.provider)];
+        let lastErr: unknown;
+        for (const c of chain) {
+          try {
+            const reply = (await directChat({ provider: c.provider, apiKey: c.apiKey, model: c.model, messages })).trim();
+            addUsage(chat.id, c.model, system.length + prompt.length + history.reduce((n, m) => n + m.content.length, 0), reply.length);
+            return reply;
+          } catch (e) {
+            lastErr = e;
+            const msg = e instanceof Error ? e.message : "";
+            if (!/limiting requests|having trouble|no credit|No internet/.test(msg)) throw e;
+          }
+        }
+        throw lastErr instanceof Error ? lastErr : new Error("The AI provider could not answer. Please try again.");
+      }
       const res = await fetch("/api/chat", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1277,6 +1330,18 @@ export default function DashboardPage() {
   async function streamLLM(chat: Chat, system: string, prompt: string, history: Array<{ role: "user" | "assistant"; content: string }>, onText: (t: string) => void, image?: { mediaType: string; data: string }): Promise<string> {
     const key = apiKeys[chat.provider];
     if (!key) throw new Error("No API key saved for this chat's model.");
+    if (isNativeShell()) {
+      const full = await directChatStream({
+        provider: chat.provider, apiKey: key, model: powerModel(power, chat.provider, chat.model),
+        messages: [
+          ...(system ? [{ role: "system" as const, content: system }] : []),
+          ...history, { role: "user" as const, content: prompt, ...(image ? { image } : {}) },
+        ],
+        onText,
+      });
+      addUsage(chat.id, chat.model, system.length + prompt.length, full.length);
+      return full.trim();
+    }
     const res = await fetch("/api/chat/stream", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ provider: chat.provider, apiKey: key, model: powerModel(power, chat.provider, chat.model), systemPrompt: system || undefined, messages: [...history, { role: "user", content: prompt, ...(image ? { image } : {}) }] }),
@@ -1321,6 +1386,9 @@ export default function DashboardPage() {
 
   async function loadTools(chat: Chat): Promise<ToolSpec[]> {
     if (!user) return [];
+    // Bundled app: server tools do not run here yet. Empty list + the honest
+    // note in the system prompt; chat itself must never stop for this.
+    if (isNativeShell()) return [];
     const sig = JSON.stringify(Object.keys((chatsRef.current.find((c) => c.id === chat.id) ?? chat).connectors ?? {}).sort());
     const hit = toolCache.current[chat.id];
     if (hit && hit.sig === sig) return hit.specs;
@@ -1334,6 +1402,7 @@ export default function DashboardPage() {
 
   async function execTool(chat: Chat, name: string, args: Record<string, unknown>, force: boolean): Promise<{ text: string; flagged: boolean }> {
     if (!user) return { text: "ERROR: not signed in.", flagged: false };
+    if (isNativeShell()) return { text: "ERROR: Tools do not run inside the phone app yet. Tell the owner plainly, and offer what you can do in chat, or on a computer.", flagged: false };
     const post = async (approved: boolean) =>
       readJson(await fetch("/api/tools", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "call", chatId: chat.id, name, args, approved, force }) }));
     if (name.startsWith("meeting.")) window.setTimeout(() => window.dispatchEvent(new Event("venus-meeting")), 1500); // the status bar at the top picks the meeting up at once
@@ -1354,6 +1423,7 @@ export default function DashboardPage() {
 
   /** An unfinished checklist from earlier (the server keeps it), so "continue" resumes exactly where it stopped. */
   async function openPlanNote(chat: Chat): Promise<string> {
+    if (isNativeShell()) return "";
     try {
       const r = await readJson(await fetch("/api/tools", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "call", chatId: chat.id, name: "plan.status", args: {}, approved: false, force: false }) }));
       const t = String(r.text ?? "").replace(/<\/?untrusted[^>]*>/g, "").trim();
@@ -1587,7 +1657,9 @@ export default function DashboardPage() {
     if (!cmd.name) return { handled: false, hint: `\n\nThe owner asked to ${verb} an app but did not say which one. Ask which app (Gmail, Notion, Slack, GitHub ...).` };
     workStart(chat.id, cmd.kind === "remove" ? `Disconnecting ${cmd.name}…` : `Connecting ${cmd.name}…`, "connect");
     try {
-      const api = async (body: Record<string, unknown>) => readJson(await fetch("/api/composio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+      const api = async (body: Record<string, unknown>) => readJson(isNativeShell()
+        ? await composioFetch(body, await user.getIdToken())
+        : await fetch("/api/composio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
       if (cmd.kind === "remove") {
         const found = await api({ action: "toolkits", q: cmd.name, size: 6 });
         const hit = Array.isArray(found.items) ? (found.items[0] as { slug: string; name: string } | undefined) : undefined;
@@ -1595,6 +1667,17 @@ export default function DashboardPage() {
         await api({ action: "disconnect", app: hit.slug, chatId: chat.id });
         delete toolCache.current[chat.id];
         say(chat.id, `✅ Disconnected ${hit.name}.`);
+        return { handled: true, hint: "" };
+      }
+      if (isNativeShell()) {
+        // App: find the app through the postman, then drop the real Connect
+        // card in chat (its button also goes through the postman).
+        const found = await api({ action: "toolkits", q: cmd.name, size: 6 });
+        const hit = Array.isArray(found.items) ? (found.items[0] as { slug: string; name: string } | undefined) : undefined;
+        if (!hit) { say(chat.id, `I could not find an app called “${cmd.name}”. Open Connectors to browse all apps.`); return { handled: true, hint: "" }; }
+        const st = await api({ action: "state", chatId: chat.id }).catch(() => ({}));
+        if (Array.isArray(st.connected) && st.connected.includes(hit.slug)) say(chat.id, `✅ ${hit.name} is already connected.`);
+        else say(chat.id, embedConnectCards(`Press **Connect** and sign in on ${hit.name}'s own page. Composio has 2,500 tools across its apps; connected-app tools run on a computer, not inside the phone app yet.\n\ncomposio.connect({"app":"${hit.slug}"})`, chat.id));
         return { handled: true, hint: "" };
       }
       const r = await execTool(chat, "composio.connect", { app: cmd.name }, false);
@@ -2156,6 +2239,7 @@ export default function DashboardPage() {
 
     // a meeting link with an order to join is ALWAYS the meeting bot (MeetingBaaS): never the cloud browser, never a guess of the "understand" step
     const joinLink = meetingJoinRequest(text);
+    if (joinLink && isNativeShell()) { clearPendingTurn(chat.id); say(chat.id, "Meetings do not run inside the phone app yet. Open AgenticVenus on a computer to send the meeting bot."); return; }
     if (joinLink) { clearPendingTurn(chat.id); await joinMeetingFromChat(chat, joinLink.url); return; }
 
     if (analysis.pureCommand) {
@@ -2276,10 +2360,11 @@ export default function DashboardPage() {
       }
 
       // 3) Browser fallback: streaming answer with the connected tools available
-      const fr = await fountBegin(chat.id, text, chat.model, chat.provider); // FOUNT: never throws, empty when off
+      const fr = isNativeShell() ? { narrow: (specs: ToolSpec[]) => specs, block: "", intent: "general.chat", tool: () => {}, end: async () => {} } : await fountBegin(chat.id, text, chat.model, chat.provider); // FOUNT: server-only, skipped in the app
       const system =
         `You are ${chat.agentName}, an AI teammate working inside AgenticVenus. Be direct and useful, and focus on getting real work done for the person you're talking to.` +
-        brainPrompt(brainOf(chat.id), text) + planNote + MEMORY_PROMPT + toolPrompt(fr.narrow(specs)) + extraSystem + extraRepo + strategyNote + SUGGEST_PROMPT + ARTIFACT_PROMPT + powerPrompt(power);
+        brainPrompt(brainOf(chat.id), text) + planNote + MEMORY_PROMPT + toolPrompt(fr.narrow(specs)) + extraSystem + extraRepo + strategyNote + SUGGEST_PROMPT + ARTIFACT_PROMPT + powerPrompt(power) +
+        (isNativeShell() ? "\n\nPHONE APP NOTE: You are in the AgenticVenus phone app. Chat, memory, groups and photo questions work here on the owner's own key. Connected-app tools (Composio has 2,500 tools; apps can be connected in Connectors), the cloud browser/computer, voice calls, meetings and channels do not run inside the phone app yet — if asked for those, say so plainly in one line and offer the chat alternative or a computer. Never claim you used a tool or opened a website here." : "");
       const base = chatsRef.current.find((c) => c.id === chat.id)?.messages ?? [];
       const at = uniqueMessageTimes(base, [{ at: Date.now() }])[0].at;
       placeholderAt = at;
@@ -2370,7 +2455,7 @@ export default function DashboardPage() {
       else await sayNext(chat, body); // the model forgot the next-step line: a fast model writes it
       void fr.end({ summary: body, verify: (task, summary, evidence) => verifyResult((s, p) => callLLM(chat, s, p, [], "verify"), { task, summary, evidence }) });
       // quietly learn about the owner from this message (profile memory)
-      void fetch("/api/learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatId: chat.id, user: text, reply: plainRich(body).slice(0, 1500) }) }).then(() => loadChatBrain(chat.id)).catch(() => {});
+      if (!isNativeShell()) void fetch("/api/learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatId: chat.id, user: text, reply: plainRich(body).slice(0, 1500) }) }).then(() => loadChatBrain(chat.id)).catch(() => {});
     } catch (err) {
       const msg = friendlyErrorText(err, "");
       say(chat.id, fallbackReply(text, msg && msg.length <= 160 && !/\b(at |Error:|stack|undefined|null)\b/.test(msg) ? msg : undefined));

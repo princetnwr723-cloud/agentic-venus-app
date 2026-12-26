@@ -9,6 +9,8 @@ import { Bell, CalendarClock, Check, Loader2, Users, Video, X } from "lucide-rea
 import { useAuth } from "@/lib/auth-context";
 import { getActiveChat } from "@/lib/avatar-activity";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { isNativeShell } from "@/lib/app-home";
+import { useMounted } from "@/lib/use-mounted";
 
 type Proposal = { id: string; title: string; why: string; urgency: string; status: string; source: string };
 type Settings = { enabled: boolean; dailyCap: number; quietStart: number; quietEnd: number };
@@ -36,6 +38,7 @@ const STATE_LABEL: Record<Upcoming["state"], { text: string; cls: string }> = {
 };
 
 export default function AutopilotPanel() {
+  const mounted = useMounted();
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"proposals" | "meetings" | "workspace">("proposals");
@@ -112,7 +115,7 @@ export default function AutopilotPanel() {
     window.addEventListener("venus:open-autopilot", onOpen);
     return () => window.removeEventListener("venus:open-autopilot", onOpen);
   }, []);
-  if (!user) return null;
+  if (!user || (mounted && isNativeShell())) return null; // proposals/meetings/workspace need the server
   const org = orgs[0];
 
   return (

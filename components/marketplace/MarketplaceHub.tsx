@@ -2,7 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { signInPath } from "@/lib/app-home";
+import { isNativeShell, signInPath } from "@/lib/app-home";
+import { saveSkill, setRole } from "@/lib/brain";
+import { db } from "@/lib/firebase";
+import { doc, updateDoc } from "firebase/firestore";
 import { setWorkspaceView } from "@/lib/workspace-view";
 import { ArrowLeft, Bot, Check, Flag, Github, Plug, Plus, Search, ShieldCheck, Sparkles, Trash2, X, Zap } from "lucide-react";
 import BotAvatar from "@/components/BotAvatar";
@@ -19,7 +22,7 @@ import type { AvatarColor } from "@/lib/bots";
 import { BUILTIN } from "@/lib/marketplace-data";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import {
-  CONNECTORS, KIND_LABEL, TOOLS, TOOL_TEXT, categoriesOf, connectorLabel, filterListings, permsOf, scheduleText,
+  CONNECTORS, KIND_LABEL, TOOLS, TOOL_TEXT, categoriesOf, connectorLabel, fillTemplate, filterListings, missingFields, permsOf, scheduleText,
   type Listing, type ListingKind, type RoutineSpec, type ToolKind,
 } from "@/lib/marketplace-core";
 
@@ -58,10 +61,13 @@ export default function MarketplaceHub() {
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [share, setShare] = useState(false);
   const [imp, setImp] = useState(false);
+  const [native, setNative] = useState(false);
+  useEffect(() => { setNative(isNativeShell()); }, []);
 
   const say = (text: string, ok = true) => { setToast({ ok, text }); window.setTimeout(() => setToast(null), 5000); };
 
   async function refreshCommunity() {
+    if (isNativeShell()) { setCommunity([]); return; } // community listings need the server; official catalog ships in the app
     try {
       const d = await (await fetch("/api/marketplace")).json();
       setCommunity(Array.isArray(d.items) ? d.items : []);
@@ -139,6 +145,47 @@ export default function MarketplaceHub() {
     setBusy(true);
     let made: Chat | null = null;
     try {
+      if (native) {
+        // Bundled app: the coworker/skill/routine is created directly in
+        // Firestore (same docs the server writes). No /api/marketplace, and
+        // a failure never deletes the chat that was just made.
+        if (l.kind === "agent" && l.agent) {
+          const p = pickModel();
+          made = await createChat(user.uid, { agentName: l.name, agentColor: (l.color as AvatarColor) || "teal", provider: p.provider, model: p.model });
+          await setRole({ uid: user.uid, chatId: made.id }, l.agent.role);
+          await updateDoc(doc(db, "users", user.uid, "chats", made.id), { requires: l.agent.requires ?? [] }).catch(() => undefined);
+          for (const k of l.agent.skills) await saveSkill({ uid: user.uid, chatId: made.id }, { ...k, source: "marketplace:" + l.id, tags: l.tags.slice(0, 6) });
+          const recipe = coworkerRecipe(l);
+          await appendChatMessages(user.uid, made.id, [{ role: "assistant", content: coworkerWelcome(l), at: Date.now() }]).catch(() => undefined);
+          say(l.agent.requires?.length
+            ? `${l.name} is added with a first task ready: ${recipe.title}. Connect ${l.agent.requires.map(connectorLabel).join(", ")} in Connectors. Connected-app tools run on a computer, not inside the phone app yet.`
+            : `${l.name} is ready with a first task prepared: ${recipe.title}. Opening your agents…`);
+          setOpen(null);
+          window.setTimeout(() => { if (window.location.pathname.startsWith("/dashboard")) setWorkspaceView("chat"); else router.push("/dashboard"); }, 1400);
+          return;
+        }
+        const chatId = await ensureChat();
+        if (l.kind === "skill" && l.skill) {
+          await saveSkill({ uid: user.uid, chatId }, { ...l.skill, source: "marketplace:" + l.id, tags: l.tags.slice(0, 6) });
+          say(`Installed "${l.name}". That chat can use it from now on.`);
+        } else if (l.kind === "automation" && l.routine) {
+          const miss = missingFields(l.fields ?? [], vals);
+          if (miss.length) { say("Please fill in: " + miss.join(", ") + ".", false); return; }
+          const r = l.routine;
+          const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+          const schedule = r.schedule.kind === "cron"
+            ? { kind: "cron" as const, expr: r.schedule.expr, tz }
+            : { kind: "every" as const, minutes: r.schedule.minutes, anchor: Date.now() };
+          await createRoutine(user.uid, {
+            chatId, name: l.name.slice(0, 80), instructions: fillTemplate(r.instructions, vals),
+            everyMinutes: r.schedule.kind === "every" ? r.schedule.minutes : 1440,
+            startAt: Date.now(), schedule, tz, mode: r.mode, toChat: r.toChat, allowWrites: r.allowWrites, notify: r.notify,
+          });
+          say(`"${l.name}" is set up and runs ${scheduleText(r.schedule)} in that chat. In the phone app a routine runs when you open the app; exact-time runs need a computer.`);
+        } else { say("This listing is broken.", false); return; }
+        setOpen(null);
+        return;
+      }
       if (l.kind === "agent") {
         const p = pickModel();
         made = await createChat(user.uid, { agentName: l.name, agentColor: (l.color as AvatarColor) || "teal", provider: p.provider, model: p.model });
@@ -170,12 +217,13 @@ export default function MarketplaceHub() {
       } else say(`Installed "${l.name}". That chat can use it from now on.`);
       setOpen(null);
     } catch (e) {
-      if (made) void deleteChat(user.uid, made.id).catch(() => undefined);
+      if (made && !native) void deleteChat(user.uid, made.id).catch(() => undefined);
       say(friendlyErrorText(e, "Install failed."), false);
     } finally { setBusy(false); }
   }
 
   async function report(l: Listing) {
+    if (native) { say("Reporting community listings is not available in the phone app yet.", false); return; }
     if (!user) { router.push(signInPath()); return; }
     try { await api(user.uid, { action: "report", id: l.id }); say("Thanks. Your report was sent."); }
     catch (e) { say(friendlyErrorText(e, "Could not send the report."), false); }
@@ -189,13 +237,15 @@ export default function MarketplaceHub() {
         <div className="relative mx-auto max-w-5xl px-4 pb-4 pt-6 sm:px-6">
           <div className="flex items-center justify-between gap-3">
             <button onClick={() => { if (user && window.location.pathname.startsWith("/dashboard")) setWorkspaceView("chat"); else router.push(user ? "/dashboard" : "/"); }} className="flex items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={15} /> {user ? "Dashboard" : "Home"}</button>
+            {!native && (
             <div className="flex gap-2">
               <button onClick={() => setImp(true)} className={`${btnGhost} flex items-center gap-1.5 rounded-full`}><Github size={14} /> Import skills</button>
               <button onClick={() => (user ? setShare(true) : router.push(signInPath()))} className="flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-medium text-bg hover:opacity-90"><Plus size={14} /> Share yours</button>
             </div>
+            )}
           </div>
           <h1 className="mt-6 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">Marketplace</h1>
-          <p className="mt-1 text-sm text-muted">Ready-made coworkers, skills and routines. Listings cost nothing extra; running your agent needs a plan or trial.</p>
+          <p className="mt-1 text-sm text-muted">Ready-made coworkers, skills and routines. Listings cost nothing extra; running your agent needs a plan or trial.{native ? " Community listings, publishing and importing skills are not in the phone app yet — the official catalog below works here." : ""}</p>
 
           <div className="mt-5 inline-flex flex-wrap rounded-full border border-white/15 bg-white/5 p-1">
             {TABS.map(([k, l]) => (
@@ -239,7 +289,7 @@ export default function MarketplaceHub() {
           <p className="mt-16 text-center text-sm text-muted">Nothing matches. Try another word.</p>
         ) : (
           <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {shown.slice(0, limit).map((l) => <Card key={l.id} l={l} onOpen={() => router.push(`/marketplace/${encodeURIComponent(l.id)}`)} onAdd={() => openListing(l)} />)}
+            {shown.slice(0, limit).map((l) => <Card key={l.id} l={l} onOpen={() => native ? openListing(l) : router.push(`/marketplace/${encodeURIComponent(l.id)}`)} onAdd={() => openListing(l)} />)}
           </div>
         )}
         {tab !== "apps" && shown.length > limit && <button onClick={() => setLimit(limit + 24)} className={`${btnGhost} mx-auto mt-8 block rounded-full`}>Show more ({shown.length - limit} left)</button>}
@@ -248,7 +298,7 @@ export default function MarketplaceHub() {
       {open && (
         <Detail
           l={open} chats={chats} target={target} setTarget={setTarget} targetChat={targetChat} vals={vals} setVals={setVals}
-          busy={busy} onClose={() => setOpen(null)} onInstall={() => install(open)} onReport={() => report(open)}
+          busy={busy} native={native} onClose={() => setOpen(null)} onInstall={() => install(open)} onReport={() => report(open)}
         />
       )}
       {share && user && <ShareModal uid={user.uid} defaultAuthor={user.displayName ?? ""} onClose={() => setShare(false)} onChanged={refreshCommunity} say={say} />}
@@ -313,7 +363,7 @@ function AppCard({ id, name, count, onPick }: { id: string; name: string; count:
 
 function Detail(p: {
   l: Listing; chats: Chat[]; target: string; setTarget: (v: string) => void; targetChat?: Chat;
-  vals: Record<string, string>; setVals: (v: Record<string, string>) => void; busy: boolean;
+  vals: Record<string, string>; setVals: (v: Record<string, string>) => void; busy: boolean; native?: boolean;
   onClose: () => void; onInstall: () => void; onReport: () => void;
 }) {
   const { l } = p;
@@ -394,7 +444,7 @@ function Detail(p: {
         )}
 
         <div className="mt-5 flex items-center justify-between gap-3">
-          {!l.official ? <button onClick={p.onReport} className="flex items-center gap-1.5 text-xs text-muted hover:text-ink"><Flag size={13} /> Report</button> : <span />}
+          {!l.official && !p.native ? <button onClick={p.onReport} className="flex items-center gap-1.5 text-xs text-muted hover:text-ink"><Flag size={13} /> Report</button> : <span />}
           <button disabled={p.busy || missing} onClick={p.onInstall} className={btnGold}>
             {p.busy ? "Working…" : l.kind === "agent" ? "Add this coworker" : l.kind === "automation" ? "Set up automation" : "Add skill"}
           </button>

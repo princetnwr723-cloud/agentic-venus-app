@@ -139,7 +139,7 @@ async function find(query: string, count: number): Promise<Found[]> {
 }
 
 
-/** The owner's own image-provider keys: chat API keys first, then server env keys. Never logged, never shown. */
+/** The owner's own image-provider keys only — model is always the user's, no house/env key fallback. Never logged, never shown. */
 async function imageKeys(uid: string): Promise<Partial<Record<ImageProvider, string>>> {
   const out: Partial<Record<ImageProvider, string>> = {};
   try {
@@ -148,11 +148,8 @@ async function imageKeys(uid: string): Promise<Partial<Record<ImageProvider, str
     for (const [prov, field] of [["openai", "openai"], ["gemini", "gemini"], ["xai", "grok"]] as Array<[ImageProvider, string]>) {
       if (keys[field]) { try { out[prov] = await resolveValue(uid, keys[field]); } catch { /* unreadable key: treated as missing */ } }
     }
-  } catch { /* env keys below may still work */ }
+  } catch { /* no saved key: setup card below */ }
   if (!out.openai) { const k = await getExistingOpenAIKey(uid).catch(() => null); if (k) out.openai = k; }
-  if (!out.openai && process.env.OPENAI_API_KEY) out.openai = process.env.OPENAI_API_KEY;
-  if (!out.gemini && (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)) out.gemini = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!out.xai && process.env.XAI_API_KEY) out.xai = process.env.XAI_API_KEY;
   return out;
 }
 

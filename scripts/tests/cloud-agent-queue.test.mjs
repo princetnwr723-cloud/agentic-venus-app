@@ -174,7 +174,8 @@ test("firestore rules: Kadam 1 additions present, existing grants intact, copies
     "match /users/{uid}/cloudPc/{document=**}",
     "match /users/{uid}/devices/{document=**}",
     "match /users/{uid}/billing/plan",
-    "hasOnly(['stopRequested', 'updatedAt'])",
+    // owner may stop/answer/cancel own job only (root rules are the superset)
+    "hasOnly(['stopRequested', 'approvalAnswer', 'state', 'progress', 'updatedAt'])",
   ]) assert.ok(rules.includes(added), added);
   // The agent must never reach billing/vault: no agent grant outside jobs/chats.
   const agentGrants = rules.split("\n").filter((l) => l.includes("isAgentFor") && l.includes("allow"));

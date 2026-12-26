@@ -157,7 +157,7 @@ test("no free claims in marketing, pricing, FAQ, onboarding or metadata", () => 
   assert.match(read("lib/seo.ts"), /\$1 for 3 days, then \$29\/mo/, "metadata carries the trial");
 });
 
-test("landing video proofs: labelled demo videos, poster + click play, no autoplay", () => {
+test("landing has no video-proof/demo section (removed on Prince's word); VideoProofs stays labelled if reused", () => {
   const vp = read("components/landing2/VideoProofs.tsx");
   assert.match(vp, /Video proofs/);
   assert.match(vp, /DEMO VIDEO/);
@@ -165,7 +165,7 @@ test("landing video proofs: labelled demo videos, poster + click play, no autopl
   assert.match(vp, /poster=\{v\.poster\}/);
   assert.doesNotMatch(vp, /autoPlay|autoplay/, "no autoplay CPU");
   assert.match(vp, /sample data/, "honest demo label, no invented results");
-  assert.match(read("components/landing2/Landing2.tsx"), /<VideoProofs \/>/);
+  assert.doesNotMatch(read("components/landing2/Landing2.tsx"), /<VideoProofs \/>/, "demo section stays off the landing");
   for (const name of ["demo-inbox", "demo-browser", "demo-dive"]) {
     assert.ok(existsSync(new URL(`../../public/demo/${name}.mp4`, import.meta.url)), `${name}.mp4 exists`);
     assert.ok(existsSync(new URL(`../../public/demo/${name}-poster.jpg`, import.meta.url)), `${name} poster exists`);

@@ -19,6 +19,8 @@ import { ArchivedSection, NotificationsSection, ShortcutsSection, WalletSection,
 import { useAccess } from "@/lib/billing-client";
 import { machineCostForSize, machineCostPerHourUsd, machineLabel, planById } from "@/lib/plans";
 import type { Chat } from "@/lib/chats";
+import { isNativeShell } from "@/lib/app-home";
+import { toast } from "@/lib/toast";
 
 export type SettingsSection = "general" | "notifications" | "account" | "appearance" | "usage" | "plans" | "wallet" | "keys" | "workspaces" | "tools" | "shortcuts" | "downloads" | "archived" | "email";
 
@@ -189,11 +191,13 @@ export default function SettingsModal({
     if (r.section) { setView(r.section); setQ(""); return; }
     if (r.action === "sign-out") { onClose(); onSignOut?.(); return; }
     if (r.action === "meetings") {
+      if (isNativeShell()) { toast("Meetings do not run inside the phone app yet. Open AgenticVenus on a computer to send the meeting bot."); return; }
       onClose();
       window.setTimeout(() => window.dispatchEvent(new CustomEvent("venus:open-autopilot", { detail: "meetings" })), 120);
       return;
     }
     if (r.action === "venus-dive") {
+      if (isNativeShell()) { toast("Venus Dive is for Windows and Mac. Open AgenticVenus on a computer to use it — it does not run on the phone."); return; }
       onClose();
       const bridge = (window as unknown as { venusDesktop?: { startDive?: () => unknown } }).venusDesktop;
       if (typeof bridge?.startDive === "function") {

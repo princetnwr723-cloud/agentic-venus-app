@@ -26,7 +26,7 @@ export default function SetupPage() {
             <p className="break-all rounded-lg border border-line bg-panel p-3 font-mono text-xs">{key}</p>
             <button onClick={() => { navigator.clipboard?.writeText(key); setCopied(true); }} className="rounded-lg border border-line px-3 py-1.5 text-xs">{copied ? "Copied" : "Copy"}</button>
             <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
-              <li>App build environment / postman secrets (Cloudflare Worker → Settings → Variables and Secrets).</li>
+              <li>App build environment / postman secrets (Supabase → Edge Functions → Secrets).</li>
               <li>Name <b className="text-ink">VAULT_KEY</b>, paste the value, select all environments, Save.</li>
               <li>Deployments → latest → Redeploy.</li>
               <li>Secrets saved earlier still open, and are re-encrypted with the new key the first time they are used.</li>

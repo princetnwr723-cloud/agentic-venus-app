@@ -22,6 +22,8 @@ import { usageStats } from "@/lib/usage-stats";
 import LimitsBars from "@/components/usage/LimitsBars";
 import { setBuddySize, useBuddySize, type BuddySize } from "@/lib/mobile-ui";
 import type { Chat } from "@/lib/chats";
+import { isNativeShell } from "@/lib/app-home";
+import { useMounted } from "@/lib/use-mounted";
 
 // ---------------------------------------------------------------- General
 export function GeneralSection() {
@@ -308,6 +310,8 @@ export function ToolsSection({ onClose }: { onClose: () => void }) {
 
 // ---------------------------------------------------------------- Apps & downloads
 export function DownloadsSection({ onClose }: { onClose: () => void }) {
+  const mounted = useMounted();
+  const nativeApp = mounted && isNativeShell();
   return (
     <div>
       <LocalAgentsLink />
@@ -328,10 +332,10 @@ export function DownloadsSection({ onClose }: { onClose: () => void }) {
           <span className="flex items-center gap-3"><Download size={18} className="text-gold" /><span><span className="block text-[15px] text-ink">Docs</span><span className="block text-[13px] text-muted">How AgenticVenus works, and for developers.</span></span></span>
           <ChevronRight size={16} className="shrink-0 text-muted" />
         </Link>
-        <Link href="/status" onClick={onClose} className="press flex items-center justify-between gap-3 pt-3.5">
+        {!nativeApp && <Link href="/status" onClick={onClose} className="press flex items-center justify-between gap-3 pt-3.5">
           <span className="flex items-center gap-3"><ExternalLink size={18} className="text-gold" /><span><span className="block text-[15px] text-ink">Status</span><span className="block text-[13px] text-muted">Is something down? Check here first.</span></span></span>
           <ChevronRight size={16} className="shrink-0 text-muted" />
-        </Link>
+        </Link>}
       </Card>
     </div>
   );

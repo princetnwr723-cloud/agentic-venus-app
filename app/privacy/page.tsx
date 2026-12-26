@@ -27,7 +27,7 @@ export default function Privacy() {
 
       <H>3. Who else receives data</H>
       <L items={[
-        "Hosting and database: Cloudflare (landing and payment postman) and Google (Firebase) store and process your data. The app runs on your device.",
+        "Hosting and database: Supabase (payment/connector postman) and Google (Firebase) store and process your data. The app runs on your device.",
         "AI providers you choose (OpenAI, Anthropic, Google and others): they receive the prompts, files and tool results the agent sends, under their own terms.",
         "E2B: runs the cloud computer (included, no key needed from you).",
         "Services you connect (Gmail, Slack, GitHub, MCP servers, Telegram, Twilio…): they receive what the agent sends them when you ask it to act.",

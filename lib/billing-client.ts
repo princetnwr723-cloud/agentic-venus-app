@@ -3,6 +3,9 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import type { PlanId } from "@/lib/plans";
+import { billingStateFetch } from "@/lib/postman-client";
+import { mapAccessInfo } from "@/lib/access-map";
+export { mapAccessInfo } from "@/lib/access-map";
 
 export type Access = "free" | "paid";
 export type AccessInfo = {
@@ -56,20 +59,19 @@ export type LimitsInfo = {
 
 let cache: { at: number; uid: string; v: AccessInfo } | null = null;
 
+
 /** Reads the plan state. `fresh` skips the 15-second cache; `sync` also asks Paddle directly (use it right after a payment). */
 export async function fetchAccess(uid: string, o: { fresh?: boolean; sync?: boolean } = {}): Promise<AccessInfo | null> {
   if (!o.fresh && !o.sync && cache && cache.uid === uid && Date.now() - cache.at < 15_000) return cache.v;
   try {
-    const r = await fetch("/api/billing/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o.sync ? { sync: true } : {}) });
+    // Postman (Supabase) when configured — the bundled app has no /api server.
+    // billingStateFetch itself falls back to /api/billing/state when Supabase
+    // is not set up in this build, so desktop/web keep working either way.
+    const r = await billingStateFetch(Boolean(o.sync));
     if (!r.ok) return null;
     const d = await r.json();
-    const v: AccessInfo = {
-      access: d.access === "paid" ? "paid" : "free", canRun: d.canRun !== false && d.access === "paid", upgradeRequired: d.access !== "paid",
-      plan: d.plan, renewsAt: d.renewsAt ?? null, cancelled: Boolean(d.cancelled),
-      pastDue: Boolean(d.pastDue), provider: d.provider ?? null,
-      pc: d.pc, windowEndsAt: d.windowEndsAt ?? null, cloudHours: d.cloudHours ?? null, managed: Boolean(d.managed), machine: d.machine, machineConfigured: d.machineConfigured,
-      trial: d.trial ?? null, trialEligible: Boolean(d.trialEligible), limits: d.limits, tokens: d.tokens,
-    };
+    if (!d || typeof d !== "object" || !("access" in d)) return null; // bundled fallback HTML is not billing state
+    const v = mapAccessInfo(d);
     cache = { at: Date.now(), uid, v };
     return v;
   } catch { return null; }

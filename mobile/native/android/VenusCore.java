@@ -270,6 +270,8 @@ public final class VenusCore {
     /** Asks the server for the wake-up times and arms them. Returns how many alarms are armed. */
     static int syncPlan(Context ctx) throws Exception {
         if (!configured(ctx)) return 0;
+        String appUrl = prefs(ctx).getString("appUrl", "");
+        if (appUrl.contains("://localhost") || appUrl.contains("://127.0.0.1")) return 0; // bundled: no server plan to fetch
         SharedPreferences p = prefs(ctx);
         scheduleBackupJob(ctx);
         // make sure the login token will still be valid when the next alarm fires: then the alarm needs no extra round trip
@@ -311,6 +313,16 @@ public final class VenusCore {
             return;
         }
         if (!ACT_FIRE.equals(action) || id == null || id.isEmpty()) return;
+
+        // Bundled app: appUrl is https://localhost (Capacitor), there is no
+        // server to call. The alarm is notification-only: opening the app
+        // runs the due routine (dashboard due check). Never HTTP to nowhere.
+        String appUrl = prefs(ctx).getString("appUrl", "");
+        if (appUrl.contains("://localhost") || appUrl.contains("://127.0.0.1")) {
+            notify(ctx, "⏰ " + name, "This routine is due. Open AgenticVenus and it will run.", 7000 + (int) (Math.abs(id.hashCode()) % 900));
+            record(ctx, name, "due-open-app", Math.max(0, now - at), at);
+            return;
+        }
 
         String status;
         boolean retry = false;

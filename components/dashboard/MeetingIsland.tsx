@@ -7,6 +7,8 @@ import { AlertTriangle, Check, ChevronDown, Clock, Loader2, LogOut, Mic, Sparkle
 import { useAuth } from "@/lib/auth-context";
 import { getActiveChat } from "@/lib/avatar-activity";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { isNativeShell } from "@/lib/app-home";
+import { useMounted } from "@/lib/use-mounted";
 
 type Status = "joining" | "waiting" | "in_call" | "ended" | "processing" | "done" | "failed";
 type Live = {
@@ -64,6 +66,7 @@ const CSS = `
 `;
 
 export default function MeetingIsland() {
+  const mounted = useMounted();
   const { user } = useAuth();
   const [live, setLive] = useState<Live[]>([]);
   const [now, setNow] = useState(() => Date.now());
@@ -97,7 +100,7 @@ export default function MeetingIsland() {
   // polls every few seconds while the agent is in a meeting, every 12 s otherwise (and not at all while the tab is hidden).
   // The chat also fires "venus-meeting" the moment a meeting tool ran, so the bar shows up at once instead of up to a minute later.
   useEffect(() => {
-    if (!user) return;
+    if (!user || isNativeShell()) return;
     let stop = false;
     let timer: number | undefined;
     let burstUntil = 0;
@@ -141,7 +144,7 @@ export default function MeetingIsland() {
     return () => document.documentElement.classList.remove("meeting-panel-open");
   }, [m, open]);
 
-  if (!user || !m) return null;
+  if (!user || !m || (mounted && isNativeShell())) return null; // meetings need the server
 
   const platform = PLATFORM[m.platform] || "Meeting";
   const step = stepOf(m.status);

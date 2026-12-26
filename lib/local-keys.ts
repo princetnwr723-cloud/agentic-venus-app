@@ -5,6 +5,8 @@
 // file only reads the old plain localStorage copy once so keys-context can
 // seal it in and delete the plain text. House key: never — user key only.
 import type { ProviderId } from "@/lib/providers";
+import { isNativeShell } from "@/lib/app-home";
+import { testDirectKey } from "@/lib/direct-chat";
 
 const storeKey = (uid: string) => `av:local-keys:${uid}`;
 
@@ -36,8 +38,10 @@ export function clearLocalKeys(uid: string): void {
   try { localStorage.removeItem(storeKey(uid)); } catch { /* private mode */ }
 }
 
-/** One-tap proof from Settings: ask the user's own key a tiny question. */
+/** One-tap proof from Settings: ask the user's own key a tiny question.
+ *  Bundled app: direct to the provider (no /api server inside the app). */
 export async function testProviderKey(provider: ProviderId, apiKey: string, model: string): Promise<string> {
+  if (isNativeShell()) return testDirectKey(provider, apiKey, model);
   const res = await fetch("/api/chat", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ provider, apiKey, model, messages: [{ role: "user", content: "Reply with exactly: AI is working" }] }),

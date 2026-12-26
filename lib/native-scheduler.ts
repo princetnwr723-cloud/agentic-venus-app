@@ -1,8 +1,15 @@
 "use client";
-// The phone's own alarm clock. Android: exact alarms that wake the phone and start your routines on time, even when the app is closed.
-// iPhone: iOS does not allow that for any app; the cloud scheduler runs the routine at the exact time and the phone gets a notification.
+// The phone's own alarm clock. HONEST STATE (bundled app): there is no server
+// inside the app, so an alarm cannot run a routine by itself — the old code
+// handed the plugin location.origin ("https://localhost" in Capacitor) and
+// its HTTP calls went nowhere. Now: no fake configure, no refresh token given
+// to the plugin for a dead address. A due routine runs when the app is opened
+// (dashboard due check); exact-time background runs need a computer/server.
+// iPhone: same app-open rule.
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { auth } from "@/lib/firebase";
+import { isBundledOrigin } from "@/lib/routine-due-core";
+export { dueRoutines, isBundledOrigin } from "@/lib/routine-due-core";
 
 export type SchedulerLog = { t: number; name: string; status: string; lateMs: number };
 export type SchedulerStatus = {
@@ -22,6 +29,8 @@ export type SchedulerStatus = {
   log: SchedulerLog[];
   /** this app build has no phone scheduler inside (an old APK): install the newest one */
   unavailable?: boolean;
+  /** bundled app: routines run on app open, not by a background alarm */
+  appOpenOnly?: boolean;
 };
 
 type Api = {
@@ -40,9 +49,19 @@ let api: Api | null = null;
 const plugin = () => (api ??= registerPlugin<Api>("VenusScheduler"));
 const isAndroid = () => { try { return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android"; } catch { return false; } };
 
-/** Gives the native side the login (so it can work without the WebView) and arms the alarms. Safe to call again and again. */
+
+export const ROUTINE_APP_NOTE =
+  "In the phone app, a routine runs when you open the app after its time. It does not run by itself in the background here; exact-time runs need AgenticVenus on a computer.";
+
+/** Bundled app: never configure the plugin with a dead localhost address.
+ *  Clear any old arming/login the plugin holds, then stop. A real https
+ *  origin (website-served app) keeps the old exact-alarm behaviour. */
 export async function setupScheduler(): Promise<number> {
   if (!isAndroid()) return 0;
+  if (isBundledOrigin(location.origin)) {
+    await plugin().clear().catch(() => undefined);
+    return 0;
+  }
   const user = auth.currentUser;
   const apiKey = auth.app.options.apiKey;
   if (!user || !apiKey) return 0;
@@ -50,9 +69,9 @@ export async function setupScheduler(): Promise<number> {
   return r.armed;
 }
 
-/** Asks the server for the newest schedule times and re-arms the alarms (after a routine was created, changed, paused or deleted). */
+/** Re-arm alarms after a routine change. Bundled app: nothing to arm. */
 export async function resyncScheduler(): Promise<number> {
-  if (!isAndroid()) return 0;
+  if (!isAndroid() || isBundledOrigin(location.origin)) return 0;
   try { return (await plugin().sync()).armed; } catch { return 0; }
 }
 
@@ -63,7 +82,7 @@ export async function schedulerStatus(): Promise<SchedulerStatus> {
   }
   try {
     const s = await plugin().status();
-    return { ...s, log: s.log ?? [] };
+    return { ...s, log: s.log ?? [], appOpenOnly: isBundledOrigin(location.origin) };
   } catch {
     // an older APK does not contain the scheduler: say so instead of failing
     return { platform: "android", configured: false, exactAlarm: false, batteryUnrestricted: false, notifications: true, needsAutostart: false, armed: 0, nextAt: 0, lastSync: 0, log: [], unavailable: true };

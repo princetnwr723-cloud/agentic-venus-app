@@ -63,7 +63,7 @@ export default function VmapsPage() {
       body: JSON.stringify({ tool, args }),
     });
     const d = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(d.error || `Request failed (HTTP ${res.status}).`);
+    if (!res.ok) throw new Error(friendlyErrorText(d.error || "", "Search could not finish right now. Please try again."));
     return String(d.text ?? "");
   };
 

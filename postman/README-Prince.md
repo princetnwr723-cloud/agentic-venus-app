@@ -1,3 +1,5 @@
+> **Purana (superseded 26 Dec 2026):** postman abb Supabase Edge Function hai, Cloudflare Worker nahi. Nayi guide: `docs/SUPABASE-SETUP-Prince.md`. Neeche wala Cloudflare setup abb mat karo.
+
 # Postman setup — Prince checklist (app se plan buy, Vercel khatam)
 
 Bhai, postman = Cloudflare ka chhota free worker. Sirf payment/plan ki khabar
