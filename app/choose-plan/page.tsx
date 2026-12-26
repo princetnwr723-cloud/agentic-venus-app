@@ -28,7 +28,7 @@ export default function ChoosePlan() {
 
   if (!user) return <div className="flex h-screen items-center justify-center bg-bg text-sm text-muted">Loading…</div>;
 
-  const home = () => router.replace(isNativeApp() ? "/m" : "/dashboard");
+  const home = () => router.replace("/dashboard");
 
   /** "I already paid": ask the server to look at Paddle itself, then open the app when a plan is active. */
   async function checkPurchase() {

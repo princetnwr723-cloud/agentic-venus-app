@@ -6,6 +6,7 @@ import { PROVIDERS, providerMeta, type ProviderId } from "@/lib/providers";
 import FountBadge from "@/components/fount/FountBadge";
 import GlassSheet from "@/components/ui/GlassSheet";
 import { POWER_LEVELS, powerInfo, type PowerLevel } from "@/lib/power";
+import { isRealProviderKey, listModelsDirect, parseServerModelIds } from "@/lib/model-catalog-client";
 
 // Session-lifetime cache so switching between chats on the same
 // provider/key doesn't re-fetch every time.
@@ -70,36 +71,59 @@ export default function ModelPicker({
 
     let cancelled = false;
     setLoading(true);
-    fetch("/api/models", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider: activeProvider, apiKey: key }),
-    })
-      .then((res) => res.json().catch(() => ({})))
-      .then((data: { models?: Array<{ id: string }> | null; error?: string }) => {
+    // Bundled app: no Next server inside, so /api/models returns the fallback
+    // page (200, no list) — that is why only the old fallback models showed.
+    // The user's real key is on this device, so list straight from the
+    // provider. A vault: placeholder (website profile) keeps the server path,
+    // where the placeholder is resolved server-side. Either way the response
+    // shape is validated; a failure keeps the fallback list with a short
+    // friendly note (never technical error text).
+    const load = async (): Promise<string[] | null> => {
+      if (isRealProviderKey(key)) {
+        const direct = await listModelsDirect(activeProvider, key);
+        if (direct && direct.length > 0) return direct.map((m) => m.id);
+        if (direct) throw new Error("model-list-failed"); // answered, but no usable models
+        return null; // provider has no listing endpoint: fallback list, no note
+      }
+      const res = await fetch("/api/models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: activeProvider, apiKey: key }),
+      });
+      const data: unknown = await res.json().catch(() => ({}));
+      const serverError =
+        data && typeof data === "object" && typeof (data as { error?: unknown }).error === "string"
+          ? String((data as { error: string }).error)
+          : "";
+      if (!res.ok || serverError) {
+        throw new Error(/decrypt|server key/i.test(serverError) ? "saved-key-unreadable" : "model-list-failed");
+      }
+      const ids = parseServerModelIds(data);
+      if (ids) return ids;
+      // { models: null } = server has no listing for this provider (fallback,
+      // no note). Anything else (e.g. {} from a fallback page) is a failure.
+      if (data && typeof data === "object" && (data as { models?: unknown }).models === null) return null;
+      throw new Error("model-list-failed");
+    };
+    load()
+      .then((list) => {
         if (cancelled) return;
-        if (data.error) {
-          // Do not cache a failure, and tell the user why the list is short.
-          setKeyError(
-            /decrypt|server key/i.test(data.error)
-              ? "Saved key could not be read. Re-enter it in API keys to see all models."
-              : `Could not load the model list: ${data.error}`
-          );
+        if (list && list.length > 0) {
+          modelCache.set(cacheKey, list);
+          setModels(list);
+        } else {
           setModels(providerMeta(activeProvider).models);
-          return;
         }
-        const list =
-          data.models && data.models.length > 0
-            ? data.models.map((m) => m.id)
-            : providerMeta(activeProvider).models;
-        modelCache.set(cacheKey, list);
-        setModels(list);
       })
-      .catch(() => {
-        if (!cancelled) {
-          setKeyError("Could not reach the server to load models.");
-          setModels(providerMeta(activeProvider).models);
-        }
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        // Do not cache a failure, and say plainly why the list is short.
+        setKeyError(
+          e instanceof Error && e.message === "saved-key-unreadable"
+            ? "Saved key could not be read. Re-enter it in API keys to see all models."
+            : "Could not load the full model list. Showing the usual models — check the key in API keys."
+        );
+        setModels(providerMeta(activeProvider).models);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

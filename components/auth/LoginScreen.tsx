@@ -88,7 +88,8 @@ export default function LoginScreen() {
 
   useEffect(() => { setSignup(new URLSearchParams(window.location.search).get("mode") === "signup"); }, []);
   useEffect(() => {
-    if (!loading && user) router.replace(isNativeApp() ? "/m" : "/dashboard");
+    // Signed in: straight to the Main agent chat, in the app and on the web.
+    if (!loading && user) router.replace("/dashboard");
   }, [user, loading, router]);
 
   async function submit(e: React.FormEvent) {

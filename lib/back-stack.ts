@@ -23,7 +23,9 @@ export function runBackHandlers(): boolean {
   return true;
 }
 
-export const APP_ROOT_PATHS = ["/m", "/dashboard", "/app-login"];
+// The Main agent chat is the app root. /m is only a loading redirect now,
+// so it is not a root and back never lands on it.
+export const APP_ROOT_PATHS = ["/dashboard", "/app-login"];
 
 export type BackDecision =
   | { kind: "close-overlay" }
@@ -43,11 +45,11 @@ export function decideBack(opts: { overlayOpen: boolean; history: string[]; sign
   while (hist.length) {
     const prev = hist.pop()!;
     if (prev === current) continue;
-    if (opts.signedIn && (prev === "/" || prev.startsWith("/app-login") || prev.startsWith("/login"))) continue;
+    if (opts.signedIn && (prev === "/" || prev === "/m" || prev.startsWith("/app-login") || prev.startsWith("/login"))) continue;
     return { kind: "go", path: prev };
   }
   if (current && !APP_ROOT_PATHS.some((p) => current === p || current.startsWith(p + "/"))) {
-    return { kind: "go", path: opts.signedIn ? "/m" : "/app-login" };
+    return { kind: "go", path: opts.signedIn ? "/dashboard" : "/app-login" };
   }
   return { kind: "leave-app" };
 }

@@ -103,7 +103,7 @@ import { meetingJoinRequest } from "@/lib/meeting-link";
 import { MAX_CHAT_MESSAGE_CHARS, endWork, mergeServerMessages, pushWork, setWorkLabel, uniqueMessageTimes, type WorkEntry } from "@/lib/chat-run-core";
 import { ensureReply, fallbackReply, isBlankReply } from "@/lib/reply-guard-core";
 import { embedConnectCards } from "@/lib/connect-card-core";
-import { signInPath } from "@/lib/app-home";
+import { isNativeShell, signInPath } from "@/lib/app-home";
 import CloudJobDock from "@/components/dashboard/CloudJobDock";
 import { bridgeConfigured, enqueueJob, stopJob, CloudAgentUnavailable } from "@/lib/cloud-agent/client";
 import { shouldUseCloudJob } from "@/lib/cloud-agent/job-core";
@@ -395,6 +395,10 @@ export default function DashboardPage() {
   useEffect(() => { if (activeId && user) void loadChatBrain(activeId); /* eslint-disable-next-line */ }, [activeId, user]);
 
   const loadGenRef = useRef(0);
+  // First live load of this mount decides the opening chat: the Main agent
+  // chat (Prince: app open -> loading -> direct Main chat, no list screen).
+  const startupChatRef = useRef(false);
+  const mainCreateTriedRef = useRef(false);
   useEffect(() => {
     if (!user) return;
     const gen = ++loadGenRef.current;
@@ -419,10 +423,25 @@ export default function DashboardPage() {
         chatsRef.current = loadedChats;
         setChats(loadedChats); setCustomAgents(loadedAgents); setChatsLoaded(true); setLoadError(null);
         const open = loadedChats.filter((c) => !c.archived);
-        if (open.length > 0 && !loadedChats.some((c) => c.id === activeIdRef.current)) {
-          let want = "";
-          try { want = new URLSearchParams(window.location.search).get("chat") || ""; } catch { /* ignore */ }
-          setActiveId((loadedChats.find((c) => c.id === want) ?? open.find((c) => isMainChat(c)) ?? open[0]).id);
+        const startup = !startupChatRef.current;
+        startupChatRef.current = true;
+        let want = "";
+        try { want = new URLSearchParams(window.location.search).get("chat") || ""; } catch { /* ignore */ }
+        const wanted = want ? open.find((c) => c.id === want) : undefined;
+        const main = open.find((c) => isMainChat(c));
+        const activeKnown = loadedChats.some((c) => c.id === activeIdRef.current);
+        if (wanted) {
+          setActiveId(wanted.id);
+        } else if (main && (startup || !activeKnown)) {
+          setActiveId(main.id);
+        } else if (!main && startup && isNativeShell() && !mainCreateTriedRef.current) {
+          // Phone app with no Main chat yet: create/open it through the same
+          // path as the sidebar Main tile, once. If that fails, fall back to
+          // the first open chat (or the new-chat empty state when there are none).
+          mainCreateTriedRef.current = true;
+          void handleMainChat().catch(() => { if (open[0]) setActiveId(open[0].id); });
+        } else if (open.length > 0 && !activeKnown) {
+          setActiveId(open[0].id);
         }
         for (const c of loadedChats) if (c.pcSandboxId && c.pcPaused) patchSession(c.id, { status: "paused" });
         // A group run lives in this tab: if the tab was closed/reloaded mid-run, say so
@@ -2667,7 +2686,7 @@ export default function DashboardPage() {
             {workspaceView === "marketplace" && <div className="h-full overflow-y-auto"><MarketplaceHub /></div>}
             {workspaceView === "connectors" && (
               <div className="h-full overflow-y-auto">
-                <div className="cx-top"><h1 className="cx-title">Connectors</h1></div>
+                <div className="cx-top cx-top-menu"><h1 className="cx-title">Connectors</h1></div>
                 <ViewErrorBoundary title="Connectors could not open" onBack={() => setWorkspaceView("chat")}>
                   <ComposioHub mode="page" getToken={() => user!.getIdToken()} />
                 </ViewErrorBoundary>

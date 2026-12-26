@@ -62,11 +62,14 @@ test("notification tap routes in-app, never a full reload", () => {
   assert.match(read("components/NativeBridge.tsx"), /router\.push\(url\)/);
 });
 
-test("Android home is English-only and paints cached chats instantly", () => {
+test("Android home is the Main chat: /m only loads and redirects, dashboard paints cached chats instantly", () => {
   const m = read("app/m/page.tsx");
   assert.doesNotMatch(m, /LanguageSwitcher/);
-  assert.match(m, /readChatsCache\(user\.uid\)/);
-  assert.match(m, /writeChatsCache\(user\.uid, l\)/);
+  assert.match(m, /BuddyLoader/);
+  assert.match(m, /router\.replace\("\/dashboard"\)/);
+  const dash = read("app/dashboard/page.tsx");
+  assert.match(dash, /readChatsCache\(uid\)/);
+  assert.match(dash, /writeChatsCache\(uid, loadedChats\)/);
 });
 
 test("login card comes first in chat, even in an empty chat; back closes profile", () => {

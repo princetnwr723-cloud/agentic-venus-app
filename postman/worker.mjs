@@ -1,5 +1,6 @@
 // AgenticVenus POSTMAN — Cloudflare Worker (free). Thin only, by Prince's rule:
-// payment news + plan buy/state/portal + coworker-email inbox store + heartbeat.
+// payment news + plan buy/state/portal + coworker-email inbox store + heartbeat
+// + connectors catalog/sign-in (Composio owner key cannot ship in the app).
 // It NEVER runs the agent, never sees chats, never holds a user's API key.
 // The app (PC/Mac/Linux/Android) runs the agent locally with the user's own key;
 // Firebase holds chats/profile/plan; the website is landing only. No Vercel.
@@ -13,7 +14,11 @@
 //   checkout metadata verifies on both sides during the move),
 //   FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY,
 //   OWNER_EMAILS (optional, comma list), RESEND_WEBHOOK_SECRET (optional),
-//   APP_PUBLIC_URL (optional, default https://www.agenticvnus.xyz)
+//   COMPOSIO_API_KEY (connectors in the app; without it /composio answers
+//   configured:false and the screen shows a setup note), COMPOSIO_BASE_URL /
+//   COMPOSIO_TOOL_VERSION (optional), APP_PUBLIC_URL (optional, default
+//   https://www.agenticvnus.xyz; connector sign-in returns to
+//   APP_PUBLIC_URL/connectors?connected=<app>)
 //
 // Endpoints:
 //   GET  /health          -> { ok, role, configured: {name: bool} } (names only)
@@ -22,6 +27,10 @@
 //   POST /billing/portal  -> Firebase ID token => {url} Whop manage page
 //   POST /whop/webhook    -> Whop signed webhook => writes users/{uid}/billing/plan
 //   POST /resend/webhook  -> Resend (Svix) signed mail => stored inbox doc only
+//   POST /composio        -> Firebase ID token + {action,...} => connectors
+//                            state/toolkits/tools/connect/toggle/auto/disconnect
+//                            (mirrors app/api/composio/route.ts; no user keys,
+//                            no chat content, no tool execution)
 //   cron scheduled()      -> ops/postmanHeartbeat (proves postman alive; no polling)
 
 const DAY = 86_400_000;
@@ -310,7 +319,8 @@ const isOwner = (env, email) =>
   str(env.OWNER_EMAILS).split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).includes(str(email).toLowerCase());
 const configured = (env) => Object.fromEntries(
   ["WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_PLAN_PRO", "WHOP_PLAN_PLUS", "WHOP_PLAN_MAX",
-   "ROUTINE_RUNNER_SECRET", "FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY"]
+   "ROUTINE_RUNNER_SECRET", "FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY",
+   "COMPOSIO_API_KEY"]
     .map((k) => [k, Boolean(str(env[k]).trim())]));
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type",
                "Access-Control-Allow-Methods": "GET, POST, OPTIONS" };
@@ -465,6 +475,363 @@ async function handleResend(env, req) {
     subject: str(obj(event.data).subject).slice(0, 200) });
   return json({ ok: true, stored: true });
 }
+// ---- Connectors (Composio) for the bundled app ----
+// Server-side necessity, kept thin: the Composio OWNER key cannot ship inside
+// the app, and the app has no /api server. So POST /composio mirrors
+// app/api/composio/route.ts (state/toolkits/tools/connect/toggle/auto/
+// disconnect) using the COMPOSIO_API_KEY Cloudflare secret. It receives only
+// the connector action, app slug and chat id — never a user API key, chat
+// content or agent work, and it never runs a tool. Without the secret it
+// answers configured:false so the Connectors screen opens with a setup note.
+// Firestore shapes mirror lib/composio-store.ts exactly:
+//   users/{uid}/prefs/composio { universal: [...], disabled: [...], at }
+//   users/{uid}/chats/{chatId}.connectors { "composio:<app>": "1",
+//     "composio-off:<app>": "1", "auto:composio:<app>": "1" }
+export const composioSlugOk = (s) => typeof s === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(s);
+const cxCache = new Map();
+async function cxCached(key, ttlMs, load) {
+  const hit = cxCache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.v;
+  const v = await load();
+  cxCache.set(key, { at: Date.now(), v });
+  if (cxCache.size > 400) cxCache.delete(cxCache.keys().next().value);
+  return v;
+}
+const cxDrop = (prefix) => { for (const k of [...cxCache.keys()]) if (k.startsWith(prefix)) cxCache.delete(k); };
+function cxError(message, status = 502) { const e = new Error(message); e.status = status; return e; }
+async function cxApi(env, path, o = {}) {
+  const key = str(env.COMPOSIO_API_KEY).trim();
+  if (!key) throw cxError("Connectors are not set up yet. Owner: add the COMPOSIO_API_KEY secret to the postman and redeploy it.", 503);
+  const base = str(env.COMPOSIO_BASE_URL || "https://backend.composio.dev/api/v3").replace(/\/+$/, "");
+  const url = new URL(base + path);
+  for (const [k, v] of Object.entries(o.query ?? {})) {
+    if (v === undefined || v === "") continue;
+    if (Array.isArray(v)) v.forEach((x) => url.searchParams.append(k, x));
+    else url.searchParams.set(k, String(v));
+  }
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), o.timeout ?? 20_000);
+  try {
+    const res = await fetch(url, {
+      method: o.method ?? "GET",
+      headers: { "x-api-key": key, Accept: "application/json", ...(o.body !== undefined ? { "Content-Type": "application/json" } : {}) },
+      body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+      signal: ctl.signal,
+    });
+    const text = await res.text();
+    let j = null;
+    try { j = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) throw cxError("Composio rejected the API key. Check COMPOSIO_API_KEY in the postman secrets.");
+      const msg = str(j?.error?.message ?? j?.message ?? j?.error ?? text).slice(0, 200);
+      throw cxError(msg ? `Composio: ${msg}` : "Composio request failed. Try again.", res.status === 404 ? 404 : 502);
+    }
+    return j;
+  } catch (e) {
+    if (e?.status) throw e;
+    if (e instanceof Error && e.name === "AbortError") throw cxError("Composio took too long to answer. Try again.", 504);
+    throw cxError("Composio request failed. Try again.");
+  } finally { clearTimeout(timer); }
+}
+const cxCatName = (c) => (typeof c === "string" ? c : str(c?.name ?? c?.slug));
+export function composioToolkit(t) {
+  const slug = str(t?.slug).toLowerCase();
+  if (!composioSlugOk(slug)) return null;
+  const managedList = Array.isArray(t?.composio_managed_auth_schemes) ? t.composio_managed_auth_schemes : [];
+  return {
+    slug, name: str(t?.name ?? slug), logo: str(t?.meta?.logo),
+    description: str(t?.meta?.description).replace(/\s+/g, " ").trim().slice(0, 400),
+    toolsCount: Number(t?.meta?.tools_count ?? 0) || 0,
+    categories: (Array.isArray(t?.meta?.categories) ? t.meta.categories : []).map(cxCatName).filter(Boolean),
+    managed: managedList.length > 0 || Boolean(t?.no_auth),
+    noAuth: Boolean(t?.no_auth),
+    auth: (Array.isArray(t?.auth_schemes) ? t.auth_schemes : []).map(String),
+  };
+}
+async function cxAllToolkits(env) {
+  return cxCached("tk:all", 60 * 60_000, async () => {
+    const out = [];
+    let cursor;
+    for (let page = 0; page < 6; page++) {
+      const r = await cxApi(env, "/toolkits", { query: { limit: 1000, sort_by: "usage", cursor }, timeout: 30_000 });
+      for (const it of r?.items ?? []) { const t = composioToolkit(it); if (t) out.push(t); }
+      cursor = r?.next_cursor || undefined;
+      if (!cursor) break;
+    }
+    return out;
+  });
+}
+const cxToolkitBySlug = async (env, slug) => (await cxAllToolkits(env)).find((t) => t.slug === slug);
+export function composioSearch(all, o = {}) {
+  const cats = new Map();
+  for (const t of all) for (const c of t.categories) cats.set(c, (cats.get(c) ?? 0) + 1);
+  const needle = str(o.q).trim().toLowerCase();
+  const only = o.only ? new Set(o.only) : null;
+  const rank = (t) => {
+    if (!needle) return 0;
+    const n = t.name.toLowerCase(), s = t.slug;
+    if (n === needle || s === needle) return 0;
+    if (n.startsWith(needle) || s.startsWith(needle)) return 1;
+    if (n.includes(needle) || s.includes(needle)) return 2;
+    if (t.description.toLowerCase().includes(needle)) return 3;
+    return -1;
+  };
+  let list = all.filter((t) => (!only || only.has(t.slug)) && (!o.category || t.categories.includes(o.category)));
+  if (needle) list = list.map((t) => [t, rank(t)]).filter(([, r]) => r >= 0).sort((a, b) => a[1] - b[1]).map(([t]) => t);
+  const size = Math.min(Math.max(o.size ?? 36, 6), 72);
+  const pages = Math.max(1, Math.ceil(list.length / size));
+  const page = Math.min(Math.max(o.page ?? 1, 1), pages);
+  return {
+    items: list.slice((page - 1) * size, page * size), total: list.length, page, pages,
+    categories: [...cats.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([name, count]) => ({ name, count })),
+  };
+}
+const CX_READ_VERB = /^(GET|LIST|FETCH|SEARCH|FIND|READ|RETRIEVE|QUERY|CHECK|COUNT|VIEW|DESCRIBE|LOOKUP|SHOW|DOWNLOAD|EXPORT|PREVIEW|VALIDATE|VERIFY|WHOAMI)(_|$)/;
+const CX_WRITE_WORD = /(^|_)(SEND|CREATE|DELETE|REMOVE|UPDATE|EDIT|WRITE|POST|PUBLISH|PAY|TRANSFER|MERGE|PUSH|COMMIT|SHARE|CANCEL|DROP|ADD|INSERT|UPLOAD|APPROVE|REJECT|REPLY|FORWARD|ARCHIVE|MOVE|RUN|EXECUTE|SUBMIT|INVITE|ASSIGN|CLOSE|REVOKE)(_|$)/;
+export function composioRisk(slug, toolkit, tags) {
+  if (tags.includes("destructiveHint")) return "write";
+  if (tags.includes("readOnlyHint")) return "read";
+  const action = slug.toUpperCase().replace(new RegExp("^" + toolkit.toUpperCase().replace(/[^A-Z0-9]/g, "_") + "_"), "");
+  return CX_READ_VERB.test(action) && !CX_WRITE_WORD.test(action.replace(CX_READ_VERB, "")) ? "read" : "write";
+}
+function cxParamLine(schema) {
+  const props = schema?.properties && typeof schema.properties === "object" ? Object.entries(schema.properties) : [];
+  if (!props.length) return "";
+  const req = new Set(Array.isArray(schema?.required) ? schema.required : []);
+  const parts = props.sort((a, b) => Number(req.has(b[0])) - Number(req.has(a[0]))).slice(0, 9)
+    .map(([k, v]) => `${k}${req.has(k) ? "" : "?"}:${Array.isArray(v?.type) ? v.type[0] : v?.type ?? "any"}`);
+  return parts.join(", ") + (props.length > 9 ? ", …" : "");
+}
+async function cxToolsOf(env, toolkit) {
+  if (!composioSlugOk(toolkit)) return [];
+  const version = str(env.COMPOSIO_TOOL_VERSION || "latest");
+  return cxCached(`tools:${toolkit}`, 15 * 60_000, async () => {
+    const out = [];
+    let cursor;
+    for (let page = 0; page < 4; page++) {
+      const r = await cxApi(env, "/tools", { query: { toolkit_slug: toolkit, limit: 1000, toolkit_versions: version, cursor }, timeout: 25_000 });
+      for (const t of r?.items ?? []) {
+        const slug = str(t?.slug);
+        if (!/^[A-Za-z0-9_]{2,120}$/.test(slug)) continue;
+        const tags = Array.isArray(t?.tags) ? t.tags.map(String) : [];
+        out.push({
+          slug, name: str(t?.name ?? slug),
+          description: str(t?.human_description || t?.description).replace(/\s+/g, " ").trim().slice(0, 240),
+          params: cxParamLine(t?.input_parameters), risk: composioRisk(slug, toolkit, tags),
+          important: tags.includes("important"),
+        });
+      }
+      cursor = r?.next_cursor || undefined;
+      if (!cursor) break;
+    }
+    return out.sort((a, b) => Number(b.important) - Number(a.important));
+  });
+}
+async function cxAccountsOf(env, uid, fresh = false) {
+  if (fresh) cxDrop(`acc:${uid}`);
+  return cxCached(`acc:${uid}`, 8_000, async () => {
+    const out = [];
+    let cursor;
+    for (let page = 0; page < 5; page++) {
+      const r = await cxApi(env, "/connected_accounts", { query: { user_ids: [uid], limit: 100, cursor }, timeout: 15_000 });
+      for (const a of r?.items ?? []) {
+        const slug = str(a?.toolkit?.slug).toLowerCase();
+        if (a?.id && composioSlugOk(slug)) out.push({ id: String(a.id), toolkit: slug, status: str(a?.status).toUpperCase() });
+      }
+      cursor = r?.next_cursor || undefined;
+      if (!cursor) break;
+    }
+    return out;
+  });
+}
+async function cxNoAuthApps(env) {
+  try { return new Set((await cxAllToolkits(env)).filter((t) => t.noAuth).map((t) => t.slug)); } catch { return new Set(); }
+}
+async function cxAuthConfigFor(env, toolkit) {
+  return cxCached(`ac:${toolkit}`, 6 * 60 * 60_000, async () => {
+    try {
+      const r = await cxApi(env, "/auth_configs", { query: { toolkit_slug: toolkit, limit: 50 } });
+      const mine = (r?.items ?? []).filter((x) => str(x?.toolkit?.slug ?? toolkit).toLowerCase() === toolkit);
+      const pick = mine.find((x) => x?.is_composio_managed && x?.status !== "DISABLED") ?? mine.find((x) => x?.status !== "DISABLED") ?? mine[0];
+      if (pick?.id) return String(pick.id);
+    } catch { /* fall through and create one */ }
+    const make = async (body) => {
+      const c = await cxApi(env, "/auth_configs", { method: "POST", body });
+      const id = c?.auth_config?.id;
+      if (!id) throw cxError("Composio could not prepare the sign-in for this app. Try again.");
+      return String(id);
+    };
+    try { return await make({ toolkit: { slug: toolkit } }); } catch (first) {
+      const kit = (await cxAllToolkits(env).catch(() => [])).find((t) => t.slug === toolkit);
+      const scheme = (kit?.auth ?? []).map((a) => String(a).toUpperCase()).find((a) => ["API_KEY", "BEARER_TOKEN", "BASIC", "BASIC_WITH_JWT"].includes(a));
+      if (scheme) {
+        try { return await make({ toolkit: { slug: toolkit }, auth_config: { type: "use_custom_auth", authScheme: scheme, credentials: {} } }); } catch { /* clear message below */ }
+      }
+      if (/does not require authentication/i.test(str(first?.message))) throw cxError("This app needs no sign-in. Just switch it on.", 400);
+      if (kit && !kit.managed) throw cxError(`${kit.name} has no ready-made sign-in. Create an auth config for it once in your Composio dashboard, then press Connect again.`, 400);
+      throw first;
+    }
+  });
+}
+async function cxConnectLink(env, uid, toolkit, callbackUrl) {
+  if ((await cxNoAuthApps(env)).has(toolkit)) throw cxError("This app needs no sign-in. Just switch it on.", 400);
+  let authConfigId = await cxAuthConfigFor(env, toolkit);
+  const make = (id) => cxApi(env, "/connected_accounts/link", { method: "POST", body: { auth_config_id: id, user_id: uid, callback_url: callbackUrl } });
+  let r;
+  try { r = await make(authConfigId); } catch (e) {
+    cxDrop(`ac:${toolkit}`); // stale cached auth config: look it up again once
+    authConfigId = await cxAuthConfigFor(env, toolkit);
+    try { r = await make(authConfigId); } catch { throw e; }
+  }
+  if (!r?.redirect_url) throw cxError("Composio did not return a sign-in link. Try again.");
+  cxDrop(`acc:${uid}`);
+  return { url: r.redirect_url, accountId: str(r.connected_account_id) };
+}
+async function cxDisconnectApp(env, uid, toolkit) {
+  const mine = (await cxAccountsOf(env, uid, true)).filter((a) => a.toolkit === toolkit);
+  for (const a of mine) await cxApi(env, `/connected_accounts/${encodeURIComponent(a.id)}`, { method: "DELETE" });
+  cxDrop(`acc:${uid}`);
+  return mine.length;
+}
+// Firestore store (shapes above). Nested map keys contain ":", so the field
+// path segment is backtick-quoted; a mask path with no field in the body
+// deletes that key, leaving every other connector untouched.
+export const composioFieldPath = (key) => "connectors.`" + key.replace(/\\/g, "\\\\").replace(/`/g, "\\`") + "`";
+async function patchNested(env, path, entries) {
+  // entries: { "composio:gmail": "1" | null } under the doc's connectors map
+  const fields = {};
+  const mask = [];
+  for (const [k, v] of Object.entries(entries)) {
+    mask.push(`updateMask.fieldPaths=${encodeURIComponent(composioFieldPath(k))}`);
+    if (v !== null) fields[k] = fsEncode(v);
+  }
+  const body = { fields: { connectors: { mapValue: { fields } } } };
+  const r = await fs(env, "PATCH", `${path}?${mask.join("&")}`, body);
+  if (!r.ok) throw new Error(`Firestore write failed (${r.status}).`);
+}
+async function cxPrefs(env, uid) {
+  const d = await getDoc(env, `users/${uid}/prefs/composio`);
+  const list = (v) => (Array.isArray(v) ? v.filter(composioSlugOk) : []);
+  return { universal: list(d?.universal), disabled: list(d?.disabled) };
+}
+async function cxSetUniversal(env, uid, app, on) {
+  const cur = await cxPrefs(env, uid);
+  const universal = new Set(cur.universal), disabled = new Set(cur.disabled);
+  if (on) { universal.add(app); disabled.delete(app); } else { universal.delete(app); disabled.add(app); }
+  await patchDoc(env, `users/${uid}/prefs/composio`, { universal: [...universal].sort(), disabled: [...disabled].sort(), at: Date.now() });
+}
+async function cxChatConnectors(env, uid, chatId) {
+  const d = await getDoc(env, `users/${uid}/chats/${chatId}`);
+  return d && typeof d.connectors === "object" && d.connectors ? d.connectors : {};
+}
+const cxChatApps = (connectors) =>
+  Object.keys(connectors).filter((k) => k.startsWith("composio:") && composioSlugOk(k.slice(9))).map((k) => k.slice(9));
+async function cxSetChatApp(env, uid, chatId, app, on) {
+  const path = `users/${uid}/chats/${chatId}`;
+  if (!(await getDoc(env, path))) throw cxError("Chat not found.", 404);
+  await patchNested(env, path, {
+    [`composio:${app}`]: on ? "1" : null,
+    [`composio-off:${app}`]: on ? null : "1",
+  });
+}
+async function cxAudit(env, uid, chatId, text) {
+  // Same append-only trail as lib/audit.ts; never blocks the action.
+  await createDoc(env, `users/${uid}/audit`, crypto.randomUUID(),
+    { at: Date.now(), kind: "tool_write", chatId: chatId || "-", text: text.slice(0, 400) }).catch(() => undefined);
+}
+async function handleComposio(env, req) {
+  const { uid } = await verifyFirebaseToken(env, str(req.headers.get("authorization")).replace(/^Bearer\s+/i, ""));
+  const b = obj(await req.json().catch(() => ({})));
+  const action = str(b.action);
+  const chatId = typeof b.chatId === "string" && /^[A-Za-z0-9_-]{4,160}$/.test(b.chatId) ? b.chatId : "";
+  const isConfigured = Boolean(str(env.COMPOSIO_API_KEY).trim());
+  const bad = (error, status = 400) => json({ error }, status);
+  try {
+    if (action === "state") {
+      const base = { configured: isConfigured, connected: [], waiting: [], universal: [], chat: [], auto: [], apps: [] };
+      if (!isConfigured) return json(base); // screen opens with the setup note, never a crash
+      const [accounts, prefs, connectors] = await Promise.all([
+        cxAccountsOf(env, uid, b.fresh === true), cxPrefs(env, uid),
+        chatId ? cxChatConnectors(env, uid, chatId) : Promise.resolve({}),
+      ]);
+      const universal = prefs.universal, chat = cxChatApps(connectors);
+      const noAuth = await cxNoAuthApps(env);
+      const signedIn = accounts.filter((a) => a.status === "ACTIVE").map((a) => a.toolkit);
+      const connected = [...new Set([...signedIn, ...[...universal, ...chat].filter((s) => noAuth.has(s))])];
+      const waiting = [...new Set(accounts.filter((a) => a.status === "INITIATED" || a.status === "INITIALIZING").map((a) => a.toolkit))]
+        .filter((s) => !connected.includes(s));
+      const auto = Object.keys(connectors).filter((k) => k.startsWith("auto:composio:") && connectors[k] === "1").map((k) => k.slice(14));
+      const wanted = new Set([...connected, ...universal, ...chat]);
+      const apps = (await cxAllToolkits(env)).filter((t) => wanted.has(t.slug));
+      return json({ ...base, connected, waiting, universal, chat, auto, apps });
+    }
+    if (!isConfigured) return bad("Connectors are not set up yet. Owner: add the COMPOSIO_API_KEY secret to the postman and redeploy it.", 503);
+    if (action === "toolkits") {
+      let only;
+      if (b.filter === "connected") {
+        const [acc, prefs, noAuth] = await Promise.all([cxAccountsOf(env, uid), cxPrefs(env, uid), cxNoAuthApps(env)]);
+        only = [...new Set([...acc.filter((a) => a.status === "ACTIVE").map((a) => a.toolkit), ...prefs.universal.filter((s) => noAuth.has(s))])];
+      } else if (b.filter === "universal") only = (await cxPrefs(env, uid)).universal;
+      else if (b.filter === "chat" && chatId) only = cxChatApps(await cxChatConnectors(env, uid, chatId));
+      const page = composioSearch(await cxAllToolkits(env), {
+        q: typeof b.q === "string" ? b.q.slice(0, 80) : "",
+        category: typeof b.category === "string" && b.category ? b.category.slice(0, 60) : undefined,
+        only, page: Number(b.page) || 1, size: Number(b.size) || 36,
+      });
+      return json(page);
+    }
+    const app = str(b.app);
+    if (action === "tools") {
+      if (!composioSlugOk(app)) return bad("Unknown app.");
+      const [tk, tools] = await Promise.all([cxToolkitBySlug(env, app), cxToolsOf(env, app)]);
+      return json({ app: tk ?? null, tools });
+    }
+    if (action === "connect") {
+      if (!composioSlugOk(app)) return bad("Unknown app.");
+      const tk = await cxToolkitBySlug(env, app);
+      if (!tk) return bad("Composio has no such app.", 404);
+      if (tk.noAuth) {
+        if (b.scope === "chat" && chatId) await cxSetChatApp(env, uid, chatId, app, true);
+        else await cxSetUniversal(env, uid, app, true);
+        await cxAudit(env, uid, chatId, `composio.enable ${app} (no sign-in needed)`);
+        return json({ ok: true, noAuth: true });
+      }
+      const origin = str(env.APP_PUBLIC_URL || "https://www.agenticvnus.xyz").replace(/\/$/, "");
+      const link = await cxConnectLink(env, uid, app, `${origin}/connectors?connected=${encodeURIComponent(app)}`);
+      if (b.scope === "chat" && chatId) await cxSetChatApp(env, uid, chatId, app, true);
+      else await cxSetUniversal(env, uid, app, true);
+      await cxAudit(env, uid, chatId, `composio.connect ${app} scope=${b.scope === "chat" ? "chat" : "universal"}`);
+      return json({ url: link.url });
+    }
+    if (action === "toggle") {
+      if (!composioSlugOk(app)) return bad("Unknown app.");
+      const on = b.on === true;
+      if (b.scope === "chat") {
+        if (!chatId) return bad("chatId is required.");
+        await cxSetChatApp(env, uid, chatId, app, on);
+      } else await cxSetUniversal(env, uid, app, on);
+      return json({ ok: true });
+    }
+    if (action === "auto") {
+      if (!composioSlugOk(app) || !chatId) return bad("Unknown app or chat.");
+      await patchNested(env, `users/${uid}/chats/${chatId}`, { [`auto:composio:${app}`]: b.on === true ? "1" : null });
+      return json({ ok: true });
+    }
+    if (action === "disconnect") {
+      if (!composioSlugOk(app)) return bad("Unknown app.");
+      const n = await cxDisconnectApp(env, uid, app);
+      await cxSetUniversal(env, uid, app, false);
+      if (chatId) await cxSetChatApp(env, uid, chatId, app, false).catch(() => undefined);
+      await cxAudit(env, uid, chatId, `composio.disconnect ${app} accounts=${n}`);
+      return json({ ok: true, removed: n });
+    }
+    return bad("Unknown action.");
+  } catch (e) {
+    const status = Number(e?.status) || 502;
+    return json({ error: str(e?.message || "Connectors request failed. Try again.").slice(0, 240) }, status);
+  }
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -481,6 +848,7 @@ export default {
       }
       if (url.pathname === "/whop/webhook" && req.method === "POST") return await handleWhopWebhook(env, req);
       if (url.pathname === "/resend/webhook" && req.method === "POST") return await handleResend(env, req);
+      if (url.pathname === "/composio" && req.method === "POST") return await handleComposio(env, req);
       return json({ ok: false, note: "not found" }, 404);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "failed";

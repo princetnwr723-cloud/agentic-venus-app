@@ -4,7 +4,8 @@ compatibility_date = "2026-12-25"
 workers_dev = true
 
 # Thin postman only: Whop checkout/webhook, plan state/portal, Resend inbox
-# store, heartbeat. No agent, no chats, no user keys. Secrets are set in the
+# store, heartbeat, connectors catalog/sign-in (COMPOSIO_API_KEY secret).
+# No agent, no chats, no user keys, no tool execution. Secrets are set in the
 # Cloudflare dashboard (Settings -> Variables and Secrets), never in this file.
 [triggers]
 crons = ["*/30 * * * *"]

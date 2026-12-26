@@ -41,7 +41,7 @@ export default function Reliability() {
 
   const header = (
     <header className="mb-5 flex items-center gap-2">
-      <button onClick={() => router.push("/m")} aria-label="Back" className="press flex h-10 w-10 items-center justify-center rounded-full bg-panel2"><ChevronLeft size={20} /></button>
+      <button onClick={() => router.push("/dashboard")} aria-label="Back" className="press flex h-10 w-10 items-center justify-center rounded-full bg-panel2"><ChevronLeft size={20} /></button>
       <h1 className="text-[20px] font-semibold">Schedules on this phone</h1>
     </header>
   );

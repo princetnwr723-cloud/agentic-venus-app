@@ -8,14 +8,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Eye, LoaderCircle, Pencil, Plug, Search, Unlink, X } from "lucide-react";
 import AppLogo from "./AppLogo";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { isNativeShell } from "@/lib/app-home";
+import { composioFetch } from "@/lib/postman-client";
+import {
+  EMPTY_CONNECTORS_PAGE, EMPTY_CONNECTORS_STATE, normalizeConnectorTools,
+  normalizeConnectorsPage, normalizeConnectorsState,
+  type ConnectorsPage as Page, type ConnectorsState as State,
+  type ConnectorTool as Tool, type ConnectorToolkit as Toolkit,
+} from "@/lib/connectors-shape";
 
-export type Toolkit = { slug: string; name: string; logo: string; description: string; toolsCount: number; categories: string[]; managed: boolean; noAuth: boolean };
-type Tool = { slug: string; name: string; description: string; params: string; risk: "read" | "write" };
-type State = { configured: boolean; connected: string[]; waiting: string[]; universal: string[]; chat: string[]; auto: string[]; apps: Toolkit[] };
-type Page = { items: Toolkit[]; total: number; page: number; pages: number; categories: Array<{ name: string; count: number }> };
+export type { Toolkit };
 type Filter = "all" | "connected";
 
-const EMPTY: State = { configured: true, connected: [], waiting: [], universal: [], chat: [], auto: [], apps: [] };
+const EMPTY: State = EMPTY_CONNECTORS_STATE;
 
 function Switch({ on, disabled, label, onChange }: { on: boolean; disabled?: boolean; label: string; onChange: (v: boolean) => void }) {
   return (
@@ -46,7 +51,7 @@ export default function ComposioHub({
   const [q, setQ] = useState("");
   const [category, setCategory] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const [list, setList] = useState<Page>({ items: [], total: 0, page: 1, pages: 1, categories: [] });
+  const [list, setList] = useState<Page>(EMPTY_CONNECTORS_PAGE);
   const [cats, setCats] = useState<Page["categories"]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -61,14 +66,30 @@ export default function ComposioHub({
 
   const call = useCallback(async <T,>(body: Record<string, unknown>): Promise<T> => {
     const token = await tokenRef.current();
-    const res = await fetch("/api/composio", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ ...body, chatId }) });
+    // Bundled app: there is no /api server inside (it answers with the
+    // fallback page, {}), and the Composio owner key cannot ship in the app.
+    // So the app talks to the postman, which holds COMPOSIO_API_KEY as a
+    // Cloudflare secret. Only the connector action/app/chat id is sent —
+    // never a user API key, chat content or agent work. Website: /api as before.
+    const payload = { ...body, chatId };
+    const res = isNativeShell()
+      ? await composioFetch(payload, token)
+      : await fetch("/api/composio", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(payload) });
     const d = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(typeof d.error === "string" ? d.error : "Something went wrong. Try again.");
+    if (!res.ok) throw new Error(typeof d?.error === "string" ? d.error : "Something went wrong. Try again.");
+    // A fallback page parses as {} with HTTP 200: write actions must prove
+    // they really ran, otherwise the screen would claim success falsely.
+    if (["toggle", "auto", "disconnect"].includes(String(body.action)) && d?.ok !== true) {
+      throw new Error("Something went wrong. Try again.");
+    }
     return d as T;
   }, [chatId]);
 
   const refresh = useCallback(async (fresh = false) => {
-    try { setSt(await call<State>({ action: "state", fresh })); } catch (e) { setErr(friendlyErrorText(e, "Could not load your apps.")); }
+    // Normalize every shape: {} (fallback page / not set up) becomes a safe
+    // empty state with the setup note, never a crash.
+    try { setSt(normalizeConnectorsState(await call<unknown>({ action: "state", fresh }))); }
+    catch (e) { setErr(friendlyErrorText(e, "Could not load your apps.")); }
   }, [call]);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -111,7 +132,7 @@ export default function ComposioHub({
     const my = ++seq.current;
     setLoading(true);
     try {
-      const r = await call<Page>({ action: "toolkits", q: q.trim(), category, page, size: 36, filter: filter === "connected" ? "connected" : "all" });
+      const r = normalizeConnectorsPage(await call<unknown>({ action: "toolkits", q: q.trim(), category, page, size: 36, filter: filter === "connected" ? "connected" : "all" }));
       if (my !== seq.current) return;
       setList((cur) => ({ ...r, items: append ? [...cur.items, ...r.items.filter((x) => !cur.items.some((y) => y.slug === x.slug))] : r.items }));
       if (!cats.length && r.categories.length) setCats(r.categories);
@@ -133,7 +154,7 @@ export default function ComposioHub({
     if (!open) { setTools(null); setToolQ(""); setConfirmOff(false); return; }
     let live = true;
     setTools(null);
-    call<{ tools: Tool[] }>({ action: "tools", app: open.slug }).then((r) => { if (live) setTools(r.tools); }).catch((e) => { if (live) { setTools([]); setErr(friendlyErrorText(e, "Could not load the tools.")); } });
+    call<unknown>({ action: "tools", app: open.slug }).then((r) => { if (live) setTools(normalizeConnectorTools(r)); }).catch((e) => { if (live) { setTools([]); setErr(friendlyErrorText(e, "Could not load the tools.")); } });
     return () => { live = false; };
   }, [open, call]);
 
@@ -148,14 +169,15 @@ export default function ComposioHub({
     setBusy(app.slug); setErr(""); setNote("");
     const w = app.noAuth ? null : window.open("", "_blank"); // opened first so the browser does not block it (no-auth apps have no sign-in page)
     try {
-      const r = await call<{ url?: string; noAuth?: boolean }>({ action: "connect", app: app.slug, scope: mode === "chat" ? "chat" : "universal" });
-      if (r.noAuth || !r.url) {
+      const r = await call<{ url?: unknown; noAuth?: unknown; ok?: unknown }>({ action: "connect", app: app.slug, scope: mode === "chat" ? "chat" : "universal" });
+      if (r.noAuth === true) {
         setNote(`${app.name} is on. It needs no sign-in.`);
         changedRef.current?.();
         await refresh(true);
         setBusy("");
         return;
       }
+      if (typeof r.url !== "string" || !/^https:\/\//.test(r.url)) throw new Error("Could not start the sign-in. Try again.");
       if (w) w.location.href = r.url; else window.location.assign(r.url);
       setWatch((x) => (x.includes(app.slug) ? x : [...x, app.slug]));
       setNote(`Finish signing in to ${app.name} in the new tab. This page updates by itself.`);
@@ -236,8 +258,8 @@ export default function ComposioHub({
     <div className="cx">
       {!st.configured && (
         <div className="mb-5 rounded-2xl border border-gold/40 bg-goldSoft p-4 text-sm text-ink">
-          <p className="font-medium">Composio is not set up yet</p>
-          <p className="mt-1 text-muted">Add <code className="rounded bg-panel2 px-1.5 py-0.5 text-xs text-ink">COMPOSIO_API_KEY</code> in the app environment. Then every app below can be connected.</p>
+          <p className="font-medium">Connectors are not set up yet</p>
+          <p className="mt-1 text-muted">Owner: add the <code className="rounded bg-panel2 px-1.5 py-0.5 text-xs text-ink">COMPOSIO_API_KEY</code> secret to the postman (Cloudflare Worker) and redeploy it — on the website, add it to the app environment instead. Then every app below can be connected.</p>
         </div>
       )}
 

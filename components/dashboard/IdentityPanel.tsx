@@ -14,11 +14,13 @@ import { friendlyErrorText } from "@/lib/friendly-error";
 import CoworkerEmailCard from "@/components/dashboard/CoworkerEmailCard";
 import { watchChatRuns, type RunView } from "@/lib/agent/client";
 import { registerBackHandler } from "@/lib/back-stack";
+import { isNativeShell } from "@/lib/app-home";
+import {
+  emptyIdentityOverview, hasIdentityOverviewShape, normalizeIdentityOverview,
+  type IdentityOverview,
+} from "@/lib/identity-overview";
 
-type MailItem = { id: string; from: string; domain: string; subject: string; at: string; intro: string; body: string; codes: string[]; links: string[] };
-type Service = { domain: string; mails: number; lastAt: string; lastSubject: string; codes: string[]; used: boolean };
-type LogRow = { at: number; kind: string; site: string; text: string };
-type Overview = { enabled: boolean; address: string | null; mails: MailItem[]; services: Service[]; log: LogRow[]; mailError?: string };
+type Overview = IdentityOverview;
 
 const when = (v: string | number) => { const d = new Date(v); return isNaN(d.getTime()) ? "" : d.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
 
@@ -42,6 +44,9 @@ export default function IdentityPanel({
   const [tab, setTab] = useState<"activity" | "access" | "computer" | "routines" | "identity">("activity");
   const [editing, setEditing] = useState(false);
   const [data, setData] = useState<Overview | null>(null);
+  // No server answer we can trust (bundled app fallback, offline, server down):
+  // the profile still shows everything local, email just reads as not set up.
+  const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [openMail, setOpenMail] = useState<string | null>(null);
@@ -56,25 +61,40 @@ export default function IdentityPanel({
   const [savingAv, setSavingAv] = useState(false);
   const [savedAv, setSavedAv] = useState(false);
 
-  const call = useCallback(async (action: string, extra: Record<string, unknown> = {}) => {
+  const call = useCallback(async (action: string, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
     const res = await fetch("/api/identity", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await getToken()) }, body: JSON.stringify({ action, chatId, ...extra }) });
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(d?.error || "Request failed.");
-    return d;
+    // In the bundled app this can be fallback HTML with a 200: never trust the shape.
+    const d: unknown = await res.json().catch(() => null);
+    const rec = (typeof d === "object" && d !== null && !Array.isArray(d) ? d : {}) as Record<string, unknown>;
+    if (!res.ok) throw new Error(typeof rec.error === "string" && rec.error ? rec.error : "Request failed.");
+    return rec;
   }, [chatId, getToken]);
 
   const load = useCallback(async () => {
     setBusy(true); setErr("");
     let d: Overview | null = null;
-    try { d = await call("overview"); } catch (e) { setErr(friendlyErrorText(e, "Could not load.")); }
+    try {
+      const raw = await call("overview");
+      // A real server overview, or the bundled app's fallback ({} / HTML)?
+      // Anything else is "not available here", never a crash and never a
+      // red technical error over the local profile.
+      if (hasIdentityOverviewShape(raw)) d = normalizeIdentityOverview(raw);
+    } catch { /* unreachable server: same calm local state below */ }
+    if (!d) {
+      setUnavailable(true);
+      setData(emptyIdentityOverview());
+      setBusy(false);
+      return;
+    }
+    setUnavailable(false);
     // If the server cannot reach the mailbox service, read the inbox from this browser (works for inboxes created here).
-    if (d && d.mailError) {
+    if (d.mailError) {
       const raw = localStorage.getItem("av:mail:" + chatId);
       if (raw) {
-        try { d = { ...d, ...(await browserOverview(JSON.parse(raw))), mailError: undefined }; } catch { /* keep the server data and its error */ }
+        try { d = normalizeIdentityOverview({ ...d, ...(await browserOverview(JSON.parse(raw))), mailError: undefined }); } catch { /* keep the server data and its error */ }
       }
     }
-    if (d) setData(d);
+    setData(d);
     setBusy(false);
   }, [call, chatId]);
 
@@ -113,10 +133,12 @@ export default function IdentityPanel({
   }
 
   async function enable() {
+    if (unavailable) return; // no server here: the card says so, nothing to create yet
     setBusy(true); setErr("");
     try {
       const d = await call("enable");
-      onEmailCreated(String(d.placeholder));
+      if (typeof d.placeholder !== "string" || !d.placeholder) throw new Error("Email could not be set up just now.");
+      onEmailCreated(d.placeholder);
       await load();
       return;
     } catch (e1) {
@@ -124,8 +146,9 @@ export default function IdentityPanel({
         // The server's network can be blocked by the mailbox services: create the inbox from this browser instead.
         const b = await browserCreate();
         const d = await call("adopt", b);
+        if (typeof d.placeholder !== "string" || !d.placeholder) throw new Error("Email could not be set up just now.");
         localStorage.setItem("av:mail:" + chatId, JSON.stringify(b));
-        onEmailCreated(String(d.placeholder));
+        onEmailCreated(d.placeholder);
         await load();
         return;
       } catch (e2) {
@@ -290,7 +313,7 @@ export default function IdentityPanel({
                 <section>
                   <h3 className="ip-h">Services that used this email</h3>
                   <div className={group}>
-                    {data?.services.map((sv) => (
+                    {(data?.services ?? []).map((sv) => (
                       <div key={sv.domain} className="ip-line">
                         <span className="min-w-0 flex-1"><b>{sv.domain}</b><small>{sv.mails} mail{sv.mails === 1 ? "" : "s"}{sv.used ? ", signed up by the agent" : ""}{sv.lastSubject ? `. Last: ${sv.lastSubject}` : ""}</small></span>
                         {sv.codes.length > 0 && <span className="ip-code">{Array.from(new Set(sv.codes))[0]}</span>}
@@ -339,10 +362,20 @@ export default function IdentityPanel({
 
               <h3 className="ip-h">Email</h3>
               {!data?.address ? (
-                <div className="ip-card">
-                  <p className="text-[15px] leading-relaxed text-muted">{name} has no email of its own yet. It gets a free temporary inbox to sign up for services and read verification codes. Your real email is never used.</p>
-                  <button type="button" onClick={enable} disabled={busy} className="ip-btn ip-btn-main press mt-4 w-full disabled:opacity-50">{busy ? "Creating…" : "Create the agent's email"}</button>
-                </div>
+                unavailable ? (
+                  <div className="ip-card">
+                    <p className="text-[15px] leading-relaxed text-muted">
+                      {isNativeShell()
+                        ? `Email is not set up in the app yet. It is coming in the app — for now ${name} works without an email of its own, and everything else in this profile is ready.`
+                        : `Email is not set up yet, or it could not be checked just now. ${name} keeps working without it; open this profile again in a moment to retry.`}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="ip-card">
+                    <p className="text-[15px] leading-relaxed text-muted">{name} has no email of its own yet. It gets a free temporary inbox to sign up for services and read verification codes. Your real email is never used.</p>
+                    <button type="button" onClick={enable} disabled={busy || !data} className="ip-btn ip-btn-main press mt-4 w-full disabled:opacity-50">{busy ? "Creating…" : "Create the agent's email"}</button>
+                  </div>
+                )
               ) : (
                 <>
                   <div className="ip-card mb-4 flex items-center gap-3">
@@ -350,10 +383,10 @@ export default function IdentityPanel({
                     <span className="min-w-0 flex-1 truncate text-[15px] text-ink">{data.address}</span>
                     <button type="button" onClick={() => copy(data.address as string)} aria-label="Copy email" className="text-muted hover:text-ink">{copied === data.address ? <span className="text-xs">Copied</span> : <Copy size={17} />}</button>
                   </div>
-                  <p className="ip-sub">Inbox ({data.mails.length})</p>
-                  {data.mails.length === 0 && <p className="ip-empty">Nothing has arrived yet.</p>}
+                  <p className="ip-sub">Inbox ({(data.mails ?? []).length})</p>
+                  {(data.mails ?? []).length === 0 && <p className="ip-empty">Nothing has arrived yet.</p>}
                   <div className={group}>
-                    {data.mails.map((m) => (
+                    {(data.mails ?? []).map((m) => (
                       <div key={m.id}>
                         <button type="button" onClick={() => setOpenMail(openMail === m.id ? null : m.id)} className="ip-line ip-tool press w-full">
                           <span className="min-w-0 flex-1 text-left">
@@ -431,7 +464,7 @@ export default function IdentityPanel({
 
               <div className={`${group} mt-6`}>
                 <div className="ip-line"><span className="text-muted">Role</span><span className="ml-auto max-w-[62%] text-right text-ink">{role || presetRole || "Not set yet"}</span></div>
-                <div className="ip-line"><span className="text-muted">Email</span><span className="ml-auto max-w-[62%] truncate text-right text-ink">{data?.address ?? (data ? "Not created" : "…")}</span></div>
+                <div className="ip-line"><span className="text-muted">Email</span><span className="ml-auto max-w-[62%] truncate text-right text-ink">{data?.address ?? (unavailable ? "Not set up yet" : data ? "Not created" : "…")}</span></div>
                 <div className="ip-line"><span className="text-muted">Memory</span><span className="ml-auto text-right text-ink">{memories} notes, {skills} skills</span></div>
               </div>
 

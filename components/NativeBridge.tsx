@@ -65,7 +65,7 @@ export default function NativeBridge() {
   }, [loading, user, router]);
 
   // The app never shows the website: no landing page, ever. Signed in it
-  // lives on the chat (/m); signed out, on its own login page.
+  // lives on the Main agent chat (/dashboard); signed out, on its own login page.
   useEffect(() => {
     if (!isNativeApp() || loading) return;
     const bounce = nativeBounce(path, !!user);

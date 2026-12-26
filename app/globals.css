@@ -832,6 +832,8 @@ html[data-theme="light"] .vw-me { background: #0a84ff !important; }
 .cx-page { min-height: 100dvh; background: rgb(var(--c-bg)); color: rgb(var(--c-ink)); }
 html[data-theme="light"] .cx-page, html[data-theme="light"] .cx-sheet { background: #f2f4f7; }
 .cx-top { display: flex; align-items: center; gap: 10px; padding: calc(var(--sat) + 18px) 16px 6px; }
+/* Dashboard workspace view: the floating menu button (absolute left-3 top-3, md:hidden) sits over this header on mobile, so the title starts after it. */
+@media (max-width: 767px) { .cx-top-menu { padding-left: 64px; } }
 .cx-back { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; border-radius: 999px; color: rgb(var(--c-ink)); }
 .cx-back:hover { background: rgb(var(--c-ink) / 0.08); }
 .cx-title { font-size: 34px; font-weight: 500; letter-spacing: -0.03em; }

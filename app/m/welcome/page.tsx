@@ -88,7 +88,7 @@ export default function Welcome() {
   const [i, setI] = useState(0);
   const x0 = useRef<number | null>(null);
   const last = i === SLIDES.length - 1;
-  const done = () => { try { localStorage.setItem("av:welcomed", "1"); } catch { /* ignore */ } router.replace("/m"); };
+  const done = () => { try { localStorage.setItem("av:welcomed", "1"); } catch { /* ignore */ } router.replace("/dashboard"); };
   const go = (n: number) => setI(Math.max(0, Math.min(SLIDES.length - 1, n)));
 
   return (

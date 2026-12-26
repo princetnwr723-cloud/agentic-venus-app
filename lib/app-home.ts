@@ -1,6 +1,7 @@
 // Where "home" and "sign in" are, inside the phone app versus on the website.
-// The app must never show the website landing page: its home is the chat
-// (/m) and its sign-in page is /app-login. On the website nothing changes.
+// The app must never show the website landing page: its home is the Main
+// agent chat (/dashboard) and its sign-in page is /app-login. The old /m
+// chats-list screen is only a loading redirect now. On the website nothing changes.
 //
 // Detection does not rely only on the Capacitor bridge: the app opens
 // /app-login?app=1, and that flag is remembered, so even if the bridge is
@@ -31,9 +32,9 @@ export function isStandalonePwa(): boolean {
     || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
 
-/** Chat home: /m in the app, the dashboard in the installed PWA, landing on the website. */
+/** Chat home: the Main agent chat in the app and the installed PWA, landing on the website. */
 export function appHomePath(): string {
-  if (isNativeShell()) return "/m";
+  if (isNativeShell()) return "/dashboard";
   return isStandalonePwa() ? "/dashboard" : "/";
 }
 
@@ -54,8 +55,8 @@ export const WEBSITE_ONLY_PATHS = ["/", "/pricing", "/venus-dive", "/login", "/s
 export function nativeBounce(path: string, signedIn: boolean): string | null {
   const clean = path.split(/[?#]/)[0] || "/";
   const websiteOnly = WEBSITE_ONLY_PATHS.some((p) => clean === p || (p !== "/" && clean.startsWith(p + "/")));
-  if (websiteOnly) return signedIn ? "/m" : "/app-login";
-  if (signedIn && clean.startsWith("/app-login")) return "/m";
+  if (websiteOnly) return signedIn ? "/dashboard" : "/app-login";
+  if (signedIn && clean.startsWith("/app-login")) return "/dashboard";
   return null;
 }
 

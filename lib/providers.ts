@@ -75,7 +75,9 @@ export const PROVIDERS: ProviderMeta[] = [
     label: "Google (Gemini)",
     placeholder: "AIza...",
     keysUrl: "https://aistudio.google.com/apikey",
-    models: ["gemini-2.0-flash", "gemini-1.5-pro"],
+    // Fallback only: with a real key the picker lists the key's live models
+    // directly from Google (lib/model-catalog-client.ts).
+    models: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
   },
   {
     id: "grok",

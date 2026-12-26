@@ -28,6 +28,9 @@ se copy karke seedha yahan paste karo:
 - `FIREBASE_PRIVATE_KEY`
 - `OWNER_EMAILS` (tumhara login email)
 - `RESEND_WEBHOOK_SECRET` (baad me, coworker email ke time)
+- `COMPOSIO_API_KEY` (app me Connectors ke liye; ye na ho to Connectors screen setup note dikhayegi, crash nahi hogi)
+
+Connectors ke liye worker ka naya code (`postman/worker.mjs`) dobara Deploy bhi karna hai — sirf secret dalna kaafi nahi, kyunki `/composio` wala hissa naye code me hai.
 Har step par screenshot bhejo, value dikhni nahi chahie, sirf naam.
 
 ## Step 3 — Health check

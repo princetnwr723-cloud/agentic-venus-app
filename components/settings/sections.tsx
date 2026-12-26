@@ -320,8 +320,8 @@ export function DownloadsSection({ onClose }: { onClose: () => void }) {
           <span className="flex items-center gap-3"><Download size={18} className="text-gold" /><span><span className="block text-[15px] text-ink">Mac app</span><span className="block text-[13px] text-muted">Download for Apple silicon. Intel build is on the Venus Dive page.</span></span></span>
           <ChevronRight size={16} className="shrink-0 text-muted" />
         </a>
-        <Link href="/m" onClick={onClose} className="press flex items-center justify-between gap-3 border-b border-line/70 py-3.5">
-          <span className="flex items-center gap-3"><Smartphone size={18} className="text-gold" /><span><span className="block text-[15px] text-ink">Phone app</span><span className="block text-[13px] text-muted">Ask from anywhere. Open it on your phone and add it to the home screen.</span></span></span>
+        <Link href="/dashboard" onClick={onClose} className="press flex items-center justify-between gap-3 border-b border-line/70 py-3.5">
+          <span className="flex items-center gap-3"><Smartphone size={18} className="text-gold" /><span><span className="block text-[15px] text-ink">Open the app</span><span className="block text-[13px] text-muted">Straight to your Main chat, on this device or your phone.</span></span></span>
           <ChevronRight size={16} className="shrink-0 text-muted" />
         </Link>
         <Link href="/docs" onClick={onClose} className="press flex items-center justify-between gap-3 border-b border-line/70 py-3.5">
