@@ -94,6 +94,17 @@ export function openExternalFullPage(): boolean {
  * when a new tab was blocked, so callers can show their fallback link.
  */
 export function openExternalPage(url: string): boolean {
+  // Inside the phone app a relative address opened in Chrome is
+  // https://localhost/... with no server: ERR_CONNECTION_REFUSED. Stay in app.
+  try {
+    const u = new URL(url, window.location.origin);
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    if (cap?.isNativePlatform?.() && u.origin === window.location.origin) {
+      const clean = u.pathname === "/" ? "/index" : u.pathname.replace(/\/+$/, "");
+      window.location.assign((clean.endsWith(".html") ? clean : clean + ".html") + u.search + u.hash);
+      return true;
+    }
+  } catch { /* fall through */ }
   if (openExternalFullPage()) {
     window.location.assign(url);
     return true;

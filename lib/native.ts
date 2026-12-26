@@ -5,6 +5,7 @@ import { signInWithCustomToken } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import type { SocialProviderId } from "@/lib/auth-providers";
 import { isNativeShell } from "@/lib/app-home";
+import { postmanUrl } from "@/lib/postman-client";
 
 export const APP_SCHEME = "agenticvenus";
 const FCM_KEY = "venus_fcm_token";
@@ -93,7 +94,10 @@ export async function nativeProviderLogin(provider: SocialProviderId): Promise<v
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
   localStorage.setItem(PKCE_KEY, verifier);
-  await P().browser.open({ url: `${window.location.origin}/native-login?challenge=${challenge}&provider=${provider}` });
+  // NEVER window.location.origin: in the app that is https://localhost with no
+  // server behind it, and Chrome shows ERR_CONNECTION_REFUSED. The login page
+  // lives on the postman and returns through agenticvenus://auth?code=...
+  await P().browser.open({ url: `${postmanUrl()}/native-login?challenge=${challenge}&provider=${provider}` });
 }
 
 export async function nativeGoogleLogin(): Promise<void> {
@@ -105,11 +109,11 @@ async function handleUrl(url: string) {
   const code = new URL(url).searchParams.get("code");
   const verifier = localStorage.getItem(PKCE_KEY);
   if (!code || !verifier) return;
-  const r = await fetch("/api/native-auth/redeem", {
+  const r = await fetch(`${postmanUrl()}/auth/redeem`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, verifier }),
   });
   const j = (await r.json().catch(() => ({}))) as { token?: string; error?: string };
-  if (!r.ok || !j.token) { window.alert(j.error || "Sign-in failed. Please try again."); return; }
+  if (!r.ok || !j.token) { window.alert(j.error || "Sign-in did not finish. Tap the sign-in button again."); return; }
   localStorage.removeItem(PKCE_KEY);
   await signInWithCustomToken(auth, j.token);
 }

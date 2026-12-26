@@ -22,7 +22,7 @@ async function post(url, body, json = true) {
 
 /** one-time code + verifier  ->  Firebase custom token */
 async function redeem(appUrl, code, verifier) {
-  const j = await post(appUrl + "/api/native-auth/redeem", { code, verifier });
+  const j = await post(appUrl + "/auth/redeem", { code, verifier });
   if (!j.token) throw new Error("Login failed.");
   return j.token;
 }

@@ -6,8 +6,9 @@
 // back to the local /api routes so nothing breaks during the move.
 import { auth } from "@/lib/firebase";
 
+export const DEFAULT_POSTMAN_URL = "https://agenticvenus-postman.agenticvnus.workers.dev";
 export const postmanUrl = (): string =>
-  String(process.env.NEXT_PUBLIC_POSTMAN_URL || "").trim().replace(/\/$/, "");
+  String(process.env.NEXT_PUBLIC_POSTMAN_URL || DEFAULT_POSTMAN_URL).trim().replace(/\/$/, "");
 
 async function billingFetch(postmanPath: string, localPath: string, body: unknown): Promise<Response> {
   const base = postmanUrl();

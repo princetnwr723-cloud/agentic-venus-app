@@ -16,7 +16,8 @@ import { signInPath } from "@/lib/app-home";
 import { isTrialPlan, trialOfferCopy, TRIAL_HOURS, TRIAL_PRICE } from "@/lib/trial-core";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { openExternalPage } from "@/lib/auth-providers";
-import { billingCheckoutFetch, billingStateFetch } from "@/lib/postman-client";
+import { billingCheckoutFetch, billingStateFetch, postmanUrl } from "@/lib/postman-client";
+import { isNativeShell } from "@/lib/app-home";
 
 type Phase = "loading" | "paying" | "confirming" | "done" | "error";
 
@@ -324,7 +325,7 @@ export default function CheckoutPage() {
                         <WhopCheckoutEmbed
                           checkoutConfiguration={embed.checkoutConfiguration}
                           metadata={embed.metadata}
-                          returnUrl={`${window.location.origin}/checkout?plan=${planId}&provider=whop`}
+                          returnUrl={isNativeShell() ? `${postmanUrl()}/checkout-done` : `${window.location.origin}/checkout?plan=${planId}&provider=whop`}
                           environment={embed.environment}
                           buyerEmail={user.email ?? undefined}
                           onComplete={() => { setPhase("confirming"); void check(planId, true); watch(planId); }}

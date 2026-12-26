@@ -12,6 +12,7 @@ import {
   startSocialSignIn, type SocialProviderId,
 } from "@/lib/auth-providers";
 import { friendlySocialSignInError } from "@/lib/social-signin-core";
+import { postmanUrl } from "@/lib/postman-client";
 
 const KEY = "venus_native_challenge";
 const PROVIDER_KEY = "venus_native_provider";
@@ -45,7 +46,7 @@ export default function NativeLogin() {
     setBusy(true);
     try {
       const token = await u.getIdToken();
-      const r = await fetch("/api/native-auth/start", {
+      const r = await fetch(`${postmanUrl()}/auth/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ challenge }),

@@ -33,6 +33,8 @@ let installed = false;
 export function installNativeNavigation(): void {
   if (installed || typeof window === "undefined" || !isNativeShell()) return;
   installed = true;
+  installNativeWindowOpen();
+  installNativeAnchors();
   const orig = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     try {
@@ -52,4 +54,78 @@ export function installNativeNavigation(): void {
     } catch { /* fall through to the plain fetch */ }
     return orig(input, init);
   };
+}
+
+
+// Every other way a page can escape to https://localhost in Chrome
+// (ERR_CONNECTION_REFUSED): window.open("") placeholders that later get a
+// sign-in address, window.open("/relative"), and plain <a href="/relative">
+// or target="_blank" links. External https opens in the real browser;
+// same-origin stays inside the bundled app.
+function openOutside(url: string): void {
+  const cap = (window as unknown as {
+    Capacitor?: { Plugins?: { Browser?: { open: (o: { url: string }) => Promise<void> } } };
+  }).Capacitor;
+  const browser = cap?.Plugins?.Browser;
+  if (browser) { void browser.open({ url }).catch(() => window.location.assign(url)); }
+  else window.location.assign(url);
+}
+
+type FakeWindow = { closed: boolean; close: () => void; location: { href: string } };
+function fakeWindow(): FakeWindow {
+  const w: FakeWindow = {
+    closed: false,
+    close: () => { w.closed = true; },
+    location: {
+      get href() { return ""; },
+      set href(v: string) { routeOpenedUrl(v); },
+    } as { href: string },
+  };
+  return w;
+}
+
+function routeOpenedUrl(raw: string): void {
+  if (!raw || raw === "about:blank") return;
+  try {
+    const u = new URL(raw, window.location.origin);
+    if (u.origin === window.location.origin) {
+      window.location.assign(bundledHref(u.pathname, u.search, u.hash));
+    } else if (u.protocol === "https:" || u.protocol === "http:") {
+      openOutside(u.href);
+    } else {
+      window.location.assign(u.href); // upi:, tel:, mailto: hand to the phone
+    }
+  } catch { /* unparseable: do nothing rather than open localhost in Chrome */ }
+}
+
+function installNativeWindowOpen(): void {
+  window.open = ((url?: string | URL) => {
+    routeOpenedUrl(url ? String(url) : "");
+    return fakeWindow();
+  }) as typeof window.open;
+}
+
+function installNativeAnchors(): void {
+  document.addEventListener("click", (e) => {
+    const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!a || a.hasAttribute("download")) return;
+    const href = a.getAttribute("href") || "";
+    if (!href || href.startsWith("#")) return;
+    let u: URL;
+    try { u = new URL(href, window.location.origin); } catch { return; }
+    if (u.origin === window.location.origin) {
+      // Plain anchors and target="_blank" would load /terms (no such bundled
+      // file) or open localhost in Chrome. Load the bundled page instead.
+      // Next <Link> clicks are left to the router/RSC intercept above.
+      // Normal in-app links are left to the router/RSC intercept above;
+      // only new-tab links would escape to Chrome on localhost.
+      if (a.target === "_blank") {
+        e.preventDefault();
+        window.location.assign(bundledHref(u.pathname, u.search, u.hash));
+      }
+    } else if (a.target === "_blank" && (u.protocol === "https:" || u.protocol === "http:")) {
+      e.preventDefault();
+      openOutside(u.href);
+    }
+  }, true);
 }

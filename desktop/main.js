@@ -17,6 +17,7 @@ const { createExecutor, validateOpenTarget } = require("./lib/dive-executor");
 const APP_URL = String(process.env.VENUS_APP_URL || cfg.appUrl).replace(/\/+$/, "");
 const API_KEY = process.env.VENUS_FIREBASE_API_KEY || cfg.firebaseApiKey;
 const APP_ORIGIN = new URL(APP_URL).origin;
+const POSTMAN_URL = String(process.env.VENUS_POSTMAN_URL || cfg.postmanUrl || "https://agenticvenus-postman.agenticvnus.workers.dev").replace(/\/+$/, "");
 const SCHEME = "agenticvenus";
 // The app opens straight into the chat, never the website landing page.
 // Signed out it opens its own login; login is once (Firebase persistence in
@@ -698,7 +699,7 @@ function registerDiveShortcut() {
 function startLogin(provider) {
   const p = ["google", "apple", "github"].includes(provider) ? provider : "google";
   pending = pkce();
-  void shell.openExternal(`${APP_URL}/native-login?challenge=${pending.challenge}&provider=${p}`);
+  void shell.openExternal(`${POSTMAN_URL}/native-login?challenge=${pending.challenge}&provider=${p}`);
 }
 async function handleAuthUrl(url) {
   if (!url.startsWith(SCHEME + "://auth") || !pending) return;
@@ -706,7 +707,7 @@ async function handleAuthUrl(url) {
   const { verifier } = pending;
   pending = null;
   if (!code) return;
-  const custom = await redeem(APP_URL, code, verifier);
+  const custom = await redeem(POSTMAN_URL, code, verifier);
   sess.set(await signIn(API_KEY, custom));
   await afterLogin(custom);
 }
