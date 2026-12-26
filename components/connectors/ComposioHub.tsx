@@ -68,8 +68,8 @@ export default function ComposioHub({
     const token = await tokenRef.current();
     // Bundled app: there is no /api server inside (it answers with the
     // fallback page, {}), and the Composio owner key cannot ship in the app.
-    // So the app talks to the postman, which holds COMPOSIO_API_KEY as a
-    // Cloudflare secret. Only the connector action/app/chat id is sent —
+    // So the app talks to the postman (Supabase Edge Function), which holds
+    // COMPOSIO_API_KEY as a Supabase secret. Only the action/app/chat id —
     // never a user API key, chat content or agent work. Website: /api as before.
     const payload = { ...body, chatId };
     const res = isNativeShell()
@@ -259,7 +259,7 @@ export default function ComposioHub({
       {!st.configured && (
         <div className="mb-5 rounded-2xl border border-gold/40 bg-goldSoft p-4 text-sm text-ink">
           <p className="font-medium">Connectors are not set up yet</p>
-          <p className="mt-1 text-muted">Owner: add the <code className="rounded bg-panel2 px-1.5 py-0.5 text-xs text-ink">COMPOSIO_API_KEY</code> secret to the postman (Cloudflare Worker) and redeploy it — on the website, add it to the app environment instead. Then every app below can be connected.</p>
+          <p className="mt-1 text-muted">Owner: add the <code className="rounded bg-panel2 px-1.5 py-0.5 text-xs text-ink">COMPOSIO_API_KEY</code> secret in Supabase (Edge Functions → Secrets) — on the website, add it to the app environment instead. Then every app below can be connected.</p>
         </div>
       )}
 

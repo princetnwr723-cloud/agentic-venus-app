@@ -1,24 +1,51 @@
 "use client";
-// App -> postman (Cloudflare Worker) for plan buy/state/portal. The website is
-// landing only; the app never needs Vercel for payments. When
-// NEXT_PUBLIC_POSTMAN_URL is set (app builds), billing calls go to the postman
-// with the user's Firebase ID token. Without it (old website build) they fall
-// back to the local /api routes so nothing breaks during the move.
+// App -> postman (Supabase Edge Function) for plan buy/state/portal and
+// connectors. The website is landing only; the app never needs Vercel or a
+// Cloudflare Worker for payments/connectors. Prince moved the postman to
+// Supabase on 26 Dec 2026: owner keys live in Supabase Edge Function secrets,
+// pasted once in the dashboard.
+//
+// Build-time public values (GitHub Actions variables, same place as the
+// NEXT_PUBLIC_FIREBASE_* values):
+//   NEXT_PUBLIC_SUPABASE_URL       https://<project-ref>.supabase.co
+//   NEXT_PUBLIC_SUPABASE_ANON_KEY  the project's anon/publishable key.
+// The anon key is PUBLIC by design — like the Firebase web apiKey, it only
+// names the project; it cannot read data or spend anything. The real owner
+// keys (Whop, Composio, Firebase service account) never leave Supabase
+// secrets. Every call also carries the user's Firebase ID token, which the
+// function verifies itself.
 import { auth } from "@/lib/firebase";
 
-export const DEFAULT_POSTMAN_URL = "https://agenticvenus-postman.agenticvnus.workers.dev";
-export const postmanUrl = (): string =>
-  String(process.env.NEXT_PUBLIC_POSTMAN_URL || DEFAULT_POSTMAN_URL).trim().replace(/\/$/, "");
+export const supabaseUrl = (): string =>
+  String(process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim().replace(/\/$/, "");
+export const supabaseAnonKey = (): string =>
+  String(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
+/** Base URL of the postman function, or "" when Supabase is not set up yet. */
+export const postmanUrl = (): string => {
+  const base = supabaseUrl();
+  return base ? `${base}/functions/v1/postman` : "";
+};
+export const postmanConfigured = (): boolean => Boolean(supabaseUrl() && supabaseAnonKey());
+
+function postmanHeaders(token: string): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${token}`,
+    apikey: supabaseAnonKey(),
+  };
+}
 
 async function billingFetch(postmanPath: string, localPath: string, body: unknown): Promise<Response> {
   const base = postmanUrl();
   if (!base) {
+    // Supabase not set up in this build yet: old website /api path, so
+    // nothing breaks before Prince finishes the Supabase setup.
     return fetch(localPath, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
   }
   const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
   return fetch(`${base}${postmanPath}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    headers: postmanHeaders(token),
     body: JSON.stringify(body ?? {}),
   });
 }
@@ -32,16 +59,33 @@ export const billingPortalFetch = () =>
 /**
  * Connectors (Composio) from the bundled app. The Composio owner key cannot
  * ship inside the app, so in the native shell these calls go to the postman
- * (POST /composio, Firebase ID token; the postman holds COMPOSIO_API_KEY as
- * a Cloudflare secret). It never receives a user API key, chat or agent work
- * — only the connector action, app slug and chat id. On the website the
- * caller keeps using /api/composio; this helper is only for the app path.
- * The token is passed in because ComposioHub already receives getToken.
+ * (POST /composio on Supabase, Firebase ID token; the function holds
+ * COMPOSIO_API_KEY as a Supabase secret). It never receives a user API key,
+ * chat or agent work — only the connector action, app slug and chat id. On
+ * the website the caller keeps using /api/composio; this helper is only for
+ * the app path. The token is passed in because ComposioHub already receives
+ * getToken.
  */
 export async function composioFetch(body: Record<string, unknown>, token: string): Promise<Response> {
-  return fetch(`${postmanUrl()}/composio`, {
+  const base = postmanUrl();
+  if (!base) {
+    // Honest setup state, never a crash and never fake success: the
+    // Connectors screen shows its setup note from configured:false.
+    const action = String((body as { action?: unknown })?.action ?? "");
+    if (action === "state") {
+      return new Response(
+        JSON.stringify({ configured: false, connected: [], waiting: [], universal: [], chat: [], auto: [], apps: [] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({ error: "Connectors are not set up yet. Owner: finish the Supabase setup, then reopen this screen." }),
+      { status: 503, headers: { "Content-Type": "application/json" } },
+    );
+  }
+  return fetch(`${base}/composio`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    headers: postmanHeaders(token),
     body: JSON.stringify(body ?? {}),
   });
 }
