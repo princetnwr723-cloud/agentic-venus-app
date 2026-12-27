@@ -18,6 +18,13 @@ const http = require("http");
 const { spawn } = require("child_process");
 
 let win = null, tray = null, server = null, quitting = false;
+// Old Windows GPU drivers black-screen Electron when a second window (the
+// Google sign-in popup) opens, then the whole app vanishes to the desktop
+// (Prince's video, 27 Dec night). Software rendering is plenty for chat.
+try { app.disableHardwareAcceleration(); } catch {}
+// A stray error in the main process must never take the app down with it.
+process.on("uncaughtException", (e) => { try { log("uncaught: " + (e && e.stack || e)); } catch {} });
+process.on("unhandledRejection", (e) => { try { log("unhandled rejection: " + (e && e.stack || e)); } catch {} });
 let origin = null, booting = false;
 
 function logFile() {
@@ -187,7 +194,11 @@ function openMain() {
           height: Math.min(680, wa.height),
           autoHideMenuBar: true,
           title: "Sign in — AgenticVenus",
-          parent: win,
+          backgroundColor: "#ffffff",
+          // No parent: a child tied to the main window can take the whole
+          // app down with it when Google closes it. Independent window,
+          // closing it only ever returns focus to the login screen.
+          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
         },
       };
     }
@@ -197,12 +208,28 @@ function openMain() {
   // Google refuses sign-in from an Electron user-agent; present as Chrome.
   // The popup window needs the same treatment or Google closes it.
   const chromeUA = (contents) => {
-    try { contents.setUserAgent(contents.getUserAgent().replace(/\sElectron\/[\d.]+/, "")); } catch {}
+    // A clean Chrome identity: stripping only "Electron/x" left the app
+    // name in the UA, which Google treats as an embedded webview and
+    // refuses/closes (disallowed_useragent).
+    try {
+      const v = process.versions.chrome || "131.0.0.0";
+      const os = process.platform === "win32" ? "Windows NT 10.0; Win64; x64"
+        : process.platform === "darwin" ? "Macintosh; Intel Mac OS X 10_15_7" : "X11; Linux x86_64";
+      contents.setUserAgent(`Mozilla/5.0 (${os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v} Safari/537.36`);
+    } catch {}
   };
   chromeUA(win.webContents);
   win.webContents.on("did-create-window", (child) => {
     chromeUA(child.webContents);
     try { child.center(); child.focus(); } catch {}
+    // Popup dies, is cancelled or finishes: login screen comes back to
+    // the front, app stays open. Never the desktop.
+    child.on("closed", () => { log("sign-in popup closed"); if (win && !win.isDestroyed()) { win.show(); win.focus(); } });
+    child.webContents.on("render-process-gone", (_e, d) => {
+      log(`sign-in popup renderer gone: ${d && d.reason}`);
+      try { if (!child.isDestroyed()) child.close(); } catch {}
+      if (win && !win.isDestroyed()) { win.show(); win.focus(); }
+    });
     child.webContents.setWindowOpenHandler(({ url }) => {
       if (AUTH_POPUP.test(url) || (origin && url.startsWith(origin))) return { action: "allow" };
       if (/^https:\/\//i.test(url)) void shell.openExternal(url);
@@ -223,6 +250,18 @@ function openMain() {
     log(`page failed to load code=${code} ${desc} url=${url}`);
     if (origin && url.startsWith(origin)) void boot();
   });
+  // Renderer crash/GPU death: reload the login screen, never vanish.
+  win.webContents.on("render-process-gone", (_e, d) => {
+    log(`main renderer gone: ${d && d.reason}`);
+    if (quitting) return;
+    setTimeout(() => {
+      if (!win || win.isDestroyed()) { openMain(); void boot(); return; }
+      win.show();
+      if (origin) void win.loadURL(origin + "/app-login?app=1").catch(() => boot());
+      else void boot();
+    }, 400);
+  });
+  win.on("unresponsive", () => log("main window unresponsive"));
   if (bounds.maximize) win.maximize();
   showStart("loading");
 }
@@ -250,4 +289,12 @@ if (!gotLock) {
   });
 }
 app.on("before-quit", () => { quitting = true; try { server && server.kill(); } catch {} });
-app.on("window-all-closed", () => { if (process.platform !== "darwin") { /* tray keeps app alive */ } });
+app.on("child-process-gone", (_e, d) => log(`child process gone: ${d && d.type} ${d && d.reason}`));
+app.on("window-all-closed", () => {
+  // Never quit silently to the desktop. Only the tray Quit (quitting)
+  // closes the app; anything else brings the login screen back.
+  if (quitting) return;
+  log("all windows closed without quit — reopening");
+  openMain();
+  if (!origin) void boot();
+});
