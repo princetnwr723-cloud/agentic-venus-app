@@ -3,16 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, CornerDownLeft, Delete, Loader2 } from "lucide-react";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { pcPost } from "@/components/dashboard/pc/api";
 
 export const LOCAL_VIEW_PREFIX = "venus-view://";
 export const isLocalView = (url: string | null | undefined): url is string => typeof url === "string" && url.startsWith(LOCAL_VIEW_PREFIX);
 export const localViewSandbox = (url: string) => url.slice(LOCAL_VIEW_PREFIX.length);
 
 async function call(body: Record<string, unknown>) {
-  const res = await fetch("/api/e2b/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const d = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(d?.error || "Could not read the computer's screen.");
-  return d;
+  return pcPost("/api/e2b/view", body);
 }
 
 /**

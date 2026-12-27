@@ -2,9 +2,14 @@
 import { kindOf, MAX_INLINE_TEXT, type Attachment } from "@/lib/attachments";
 import { uploadMaxBytes, uploadTooBigMessage } from "@/lib/plan-limits";
 import { isNativeShell } from "@/lib/app-home";
+import { postmanFetch } from "@/lib/postman-client";
 
 const post = async (body: Record<string, unknown>) => {
-  const res = await fetch("/api/attachments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  // App: postman signs the upload (plan limit 10/25/50/100 MB checked there);
+  // the file then goes phone -> private storage directly with progress.
+  const res = isNativeShell()
+    ? await postmanFetch("/attachments", body)
+    : await fetch("/api/attachments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error || `Request failed (${res.status}).`);
   return data;
@@ -50,16 +55,8 @@ export async function localAttachment(file: File, planId = "free"): Promise<Atta
   const vision = base.kind === "image" ? await visionCopy(file) : undefined;
   let preview: string | undefined;
   if (base.kind === "image" && /^image\/(png|jpe?g|webp|gif|bmp|avif|svg\+xml)$/i.test(file.type)) { try { preview = URL.createObjectURL(file); } catch { /* no preview */ } }
-  if (isNativeShell()) {
-    // Bundled app has no upload server: a photo travels inline to the model
-    // (vision copy above), small text already returned ready. Anything else
-    // gets a clear reason — never a fake upload that fails later.
-    if (vision) return { ...base, vision, ...(preview ? { preview } : {}), status: "ready", progress: 1 };
-    return { ...base, ...(preview ? { preview } : {}), status: "error",
-      error: base.kind === "image"
-        ? "This photo could not be prepared in the app. Try a JPG or PNG photo."
-        : "Files like this cannot be uploaded in the phone app yet. Photos and small text files work here; send other files from a computer." };
-  }
+  // App included: every file kind uploads (signed direct upload, progress
+  // bar, plan size limit). A photo also carries its vision copy for the model.
   return { ...base, ...(vision ? { vision } : {}), ...(preview ? { preview } : {}), status: "uploading" };
 }
 
@@ -71,8 +68,10 @@ export async function uploadAttachment(file: File, chatId: string, onProgress: (
     x.open("PUT", String(sig.uploadUrl));
     x.setRequestHeader("Content-Type", file.type || "application/octet-stream");
     x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
-    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve() : reject(new Error(`Upload failed (${x.status}): ${String(x.responseText).slice(0, 140)}`)));
-    x.onerror = () => reject(new Error("Upload failed: network error."));
+    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve()
+      : reject(new Error(x.status === 413 ? "That file is too big for your plan. A bigger plan allows 25 / 50 / 100 MB."
+        : "The upload did not finish. Check your connection and try again.")));
+    x.onerror = () => reject(new Error("The upload stopped — check your connection and try again."));
     x.onabort = () => reject(new Error("Upload cancelled."));
     x.send(file);
   });
@@ -82,6 +81,11 @@ export async function uploadAttachment(file: File, chatId: string, onProgress: (
 
 /** Fresh private download links for the computer / Venus Apps (never stored in the chat). */
 export async function attachmentLinks(chatId: string, ids: string[]): Promise<Array<{ id: string; name: string; url: string }>> {
-  if (!ids.length || isNativeShell()) return [];
-  try { return (await post({ action: "links", chatId, ids })).files ?? []; } catch { return []; }
+  if (!ids.length) return [];
+  try {
+    const d = await post({ action: "links", chatId, ids });
+    if (Array.isArray(d.files)) return d.files;
+    return Object.entries((d.links ?? {}) as Record<string, string>)
+      .filter(([, url]) => url).map(([id, url]) => ({ id, name: id, url }));
+  } catch { return []; }
 }

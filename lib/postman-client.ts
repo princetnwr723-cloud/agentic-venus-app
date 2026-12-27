@@ -102,3 +102,29 @@ export async function cloudFetch(body: Record<string, unknown>): Promise<Respons
   const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
   return fetch(`${base}/cloud`, { method: "POST", headers: postmanHeaders(token), body: JSON.stringify(body ?? {}) });
 }
+
+/** Generic app -> postman call (tools/meetings/channels/mcp/sites/email/account/marketplace).
+ *  Native shell only path: the caller decides; on the website /api stays. */
+export async function postmanFetch(path: string, body: Record<string, unknown>): Promise<Response> {
+  const base = postmanUrl();
+  if (!base) {
+    return new Response(JSON.stringify({ error: "This is not set up yet. Owner: finish the Supabase postman setup, then reopen the app." }),
+      { status: 503, headers: { "Content-Type": "application/json" } });
+  }
+  const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
+  return fetch(`${base}${path}`, { method: "POST", headers: postmanHeaders(token), body: JSON.stringify(body ?? {}) });
+}
+
+/** GET/DELETE variants for the Part 3 routes (status, devices, MCP page). */
+export async function postmanGet(path: string): Promise<Response> {
+  const base = postmanUrl();
+  if (!base) return new Response(JSON.stringify({ error: "This is not set up yet. Owner: finish the Supabase postman setup, then reopen the app." }), { status: 503, headers: { "Content-Type": "application/json" } });
+  const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
+  return fetch(`${base}${path}`, { headers: postmanHeaders(token) });
+}
+export async function postmanDelete(path: string, body: Record<string, unknown>): Promise<Response> {
+  const base = postmanUrl();
+  if (!base) return new Response(JSON.stringify({ error: "This is not set up yet." }), { status: 503, headers: { "Content-Type": "application/json" } });
+  const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
+  return fetch(`${base}${path}`, { method: "DELETE", headers: postmanHeaders(token), body: JSON.stringify(body ?? {}) });
+}

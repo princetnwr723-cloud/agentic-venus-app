@@ -27,6 +27,8 @@ import VHandoffCard from "@/components/rich/VHandoffCard";
 import { hasHandoff, splitHandoff, type HandoffPiece } from "@/lib/handoff-core";
 import { hasRich, splitRich, type Seg } from "@/lib/rich-feed";
 import ConnectCard, { extractConnectCards } from "@/components/dashboard/ConnectCard";
+import JobCard from "@/components/dashboard/JobCard";
+import { extractJobCards } from "@/lib/always-on-jobs-core";
 import { fallbackReply } from "@/lib/reply-guard-core";
 import PayCards from "@/components/dashboard/PayCard";
 import { FixItButton } from "@/components/autorepair/AutoRepair";
@@ -398,7 +400,8 @@ export default function ChatThread({
         const active = replyingAt != null && replyingAt === m.at;
         // Connect cards: proper ```composio blocks AND composio.connect({...}) written as text by
         // the model (also in old saved messages) become real cards; the raw code never shows.
-        const extracted = isAssistant ? extractConnectCards(body, chatId ?? "") : { text: body, cards: [] };
+        const jobExtract = isAssistant ? extractJobCards(body) : { text: body, jobIds: [] as string[] };
+        const extracted = isAssistant ? extractConnectCards(jobExtract.text, chatId ?? "") : { text: body, cards: [] };
         const cards = extracted.cards;
         const card = cards[0] ?? null;
         // Finished work and files: the text is cleaned and the files / video / replay / code preview become cards of their own.
@@ -532,6 +535,11 @@ export default function ChatThread({
                   <div className={`${showBubble ? "mt-2.5" : ""} space-y-2.5`}>
                     {work.replay && <ReplayCard path={work.replay.path} />}
                     {work.files.map((f) => <FileCard key={f.path} file={f} />)}
+                  </div>
+                )}
+                {jobExtract.jobIds.length > 0 && (
+                  <div className={`${showBubble || cardCount > 0 ? "mt-2.5" : ""} space-y-2.5`}>
+                    {jobExtract.jobIds.map((id) => <JobCard key={id} jobId={id} />)}
                   </div>
                 )}
                 {cards.length > 0 && (

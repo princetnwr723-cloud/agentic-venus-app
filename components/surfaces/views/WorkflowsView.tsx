@@ -15,6 +15,8 @@ import { effectiveSchedule } from "@/lib/routines-core";
 import { describeSchedule } from "@/lib/schedule";
 import type { Routine } from "@/lib/routines";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { pcPost } from "@/components/dashboard/pc/api";
+import { isNativeShell } from "@/lib/app-home";
 
 export default function WorkflowsView() {
   const router = useRouter();
@@ -43,12 +45,8 @@ export default function WorkflowsView() {
         token: () => user.getIdToken(), recipe: r,
         onLine: (l) => setLog((p) => ({ ...p, [r.id]: [...(p[r.id] ?? []), l] })),
         shell: async (command) => {
-          if (!e2bKey || !pcSandboxId) return { ok: false, text: "This step needs the cloud computer, which is not started yet. Open chat and give the coworker a computer task first." };
-          const res = await fetch("/api/e2b/shell", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ e2bKey, sandboxId: pcSandboxId, command }),
-          });
-          const d = await res.json().catch(() => ({}));
+          if (!(e2bKey || isNativeShell()) || !pcSandboxId) return { ok: false, text: "This step needs the cloud computer, which is not started yet. Open chat and give the coworker a computer task first." };
+          const d = await pcPost<any>("/api/e2b/shell", { e2bKey, sandboxId: pcSandboxId, command, waitMs: 8000 }).catch((e) => ({ error: e instanceof Error ? e.message : "Shell failed." }));
           return { ok: !d.error && (d.done ? d.exitCode === 0 : true), text: String(d.error ?? d.output ?? "") };
         },
         approve: async (summary) => window.confirm(`Approve this recipe action?\n\n${summary}`),

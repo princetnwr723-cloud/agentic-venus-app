@@ -11,6 +11,7 @@ import { getActiveChat } from "@/lib/avatar-activity";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { isNativeShell } from "@/lib/app-home";
 import { useMounted } from "@/lib/use-mounted";
+import { postmanFetch } from "@/lib/postman-client";
 
 type Proposal = { id: string; title: string; why: string; urgency: string; status: string; source: string };
 type Settings = { enabled: boolean; dailyCap: number; quietStart: number; quietEnd: number };
@@ -62,7 +63,11 @@ export default function AutopilotPanel() {
 
   const call = useCallback(async (path: string, body: Record<string, unknown>) => {
     if (!user) throw new Error("Sign in first.");
-    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await user.getIdToken()) }, body: JSON.stringify({ uid: user.uid, tzOffsetMin: -new Date().getTimezoneOffset(), name: user.displayName || (user.email ?? "").split("@")[0], ...(path === "/api/meetings" ? { chatId: getActiveChat() ?? undefined } : {}), ...body }) });
+    const payload = { uid: user.uid, tzOffsetMin: -new Date().getTimezoneOffset(), name: user.displayName || (user.email ?? "").split("@")[0], ...(path === "/api/meetings" ? { chatId: getActiveChat() ?? undefined } : {}), ...body };
+    // App: same panels through the postman (proposals/meetings/workspace).
+    const postmanPath = path === "/api/watchers" ? "/proactive" : path === "/api/meetings" ? "/meetings" : "/orgs";
+    const res = isNativeShell() ? await postmanFetch(postmanPath, payload)
+      : await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await user.getIdToken()) }, body: JSON.stringify(payload) });
     const d = await res.json().catch(() => ({}));
     if (!res.ok || d.ok === false) throw new Error(d.error || `Request failed (${res.status}).`);
     return d;
@@ -115,7 +120,7 @@ export default function AutopilotPanel() {
     window.addEventListener("venus:open-autopilot", onOpen);
     return () => window.removeEventListener("venus:open-autopilot", onOpen);
   }, []);
-  if (!user || (mounted && isNativeShell())) return null; // proposals/meetings/workspace need the server
+  if (!user) return null; void mounted; // proposals/meetings/workspace work in the app via postman
   const org = orgs[0];
 
   return (

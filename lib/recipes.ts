@@ -1,6 +1,8 @@
 import { collection, deleteDoc, doc, getDoc, getDocs, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { bm25 } from "@/lib/bm25";
+import { isNativeShell } from "@/lib/app-home";
+import { cloudFetch, postmanFetch } from "@/lib/postman-client";
 
 type Target = { label: string; tag?: string; nth?: number };
 export type LabeledOp =
@@ -103,7 +105,9 @@ export async function replayRecipe(a: {
 
     if (step.kind === "tool") {
       const call = async (approved: boolean) =>
-        (await fetch("/api/tools", { method: "POST", headers, body: JSON.stringify({ action: "call", uid: a.uid, chatId: a.chatId, connectors: a.connectors, name: step.name, args: step.args, approved }) })).json().catch(() => ({ ok: false, text: "Bad response" }));
+        (await (isNativeShell()
+          ? postmanFetch("/tools", { action: "call", chatId: a.chatId, name: step.name, args: step.args, approved })
+          : fetch("/api/tools", { method: "POST", headers, body: JSON.stringify({ action: "call", uid: a.uid, chatId: a.chatId, connectors: a.connectors, name: step.name, args: step.args, approved }) }))).json().catch(() => ({ ok: false, text: "Bad response" }));
       let r = await call(false);
       if (r.needsApproval) {
         if (!a.approve || !(await a.approve(r.needsApproval.summary))) return fail(i, "You declined this action.");
@@ -116,6 +120,35 @@ export async function replayRecipe(a: {
       const r = await a.shell(step.command);
       if (!r.ok) return fail(i, r.text);
       snapshot = r.text;
+    } else if (isNativeShell()) {
+      // App replay on the cloud computer: open the page, then click/type by
+      // visible label through the postman. Saved-secret fields are never
+      // typed by a recipe in the app — that step fails honestly and the
+      // agent relearns it with the login card.
+      const cloud = async (body: Record<string, unknown>) => {
+        const r = await cloudFetch(body);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || d.ok === false) throw new Error(String(d.error || "The computer could not do that step."));
+        return d;
+      };
+      try {
+        await cloud({ action: "wake" });
+        if (step.url) await cloud({ action: "open", url: step.url });
+        for (const op of step.ops) {
+          if (op.op === "click_label") await cloud({ action: "clickLabel", label: op.label });
+          else if (op.op === "type_label") await cloud({ action: "typeLabel", label: op.label, text: op.text });
+          else if (op.op === "secret_label") return fail(i, "This step needs a saved login. The agent will ask you with the login card instead.");
+          else if (op.op === "press") await cloud({ action: "key", keys: op.key });
+          else if (op.op === "scroll") await cloud({ action: "scroll", direction: op.dir ?? "down" });
+          else if (op.op === "wait") await new Promise((r) => setTimeout(r, Math.min(10000, op.ms ?? 1000)));
+          await new Promise((r) => setTimeout(r, 900));
+        }
+        const page = await cloud({ action: "page" }).catch(() => null);
+        snapshot = String(page?.text ?? "");
+        session = { url: String(page?.url ?? step.url ?? "") };
+      } catch (e) {
+        return fail(i, e instanceof Error ? e.message : "Recipe step failed.");
+      }
     } else {
       const res = await fetch("/api/browser", { method: "POST", headers, body: JSON.stringify({ uid: a.uid, chatId: a.chatId, persistProfile: true, url: step.url, ops: step.ops, session, creds: a.creds }) });
       const d = await res.json().catch(() => ({ error: "Bad response" }));

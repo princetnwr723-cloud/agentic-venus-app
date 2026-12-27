@@ -2,20 +2,13 @@
 
 import { useRef, useState } from "react";
 import { Download, FolderOpen, Keyboard, Loader2, Upload } from "lucide-react";
-import { downloadInChunks, saveBlob, uploadFileInChunks } from "./pc/api";
+import { downloadInChunks, pcPost, saveBlob, uploadFileInChunks } from "./pc/api";
 import { friendlyErrorText } from "@/lib/friendly-error";
 
 type BoxFile = { dir: "Downloads" | "Documents"; name: string; size: number; at: number };
 
 async function call(apiKey: string, sandboxId: string, body: Record<string, unknown>) {
-  const res = await fetch("/api/e2b/files", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ apiKey, sandboxId, ...body }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error || "Something went wrong.");
-  return data;
+  return pcPost("/api/e2b/files", { apiKey, sandboxId, ...body });
 }
 
 const kb = (n: number) => (n > 1_000_000 ? (n / 1_000_000).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1000)) + " KB");

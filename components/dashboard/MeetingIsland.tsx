@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth-context";
 import { getActiveChat } from "@/lib/avatar-activity";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { isNativeShell } from "@/lib/app-home";
+import { postmanFetch } from "@/lib/postman-client";
 import { useMounted } from "@/lib/use-mounted";
 
 type Status = "joining" | "waiting" | "in_call" | "ended" | "processing" | "done" | "failed";
@@ -82,7 +83,9 @@ export default function MeetingIsland() {
 
   const call = useCallback(async (body: Record<string, unknown>) => {
     if (!user) throw new Error("Sign in first.");
-    const res = await fetch("/api/meetings", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await user.getIdToken()) }, body: JSON.stringify({ uid: user.uid, chatId: getActiveChat() ?? undefined, ...body }) });
+    const res = isNativeShell()
+      ? await postmanFetch("/meetings", { chatId: getActiveChat() ?? undefined, ...body })
+      : await fetch("/api/meetings", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await user.getIdToken()) }, body: JSON.stringify({ uid: user.uid, chatId: getActiveChat() ?? undefined, ...body }) });
     const d = await res.json().catch(() => ({}));
     if (!res.ok || d.ok === false) throw new Error(d.error || `Request failed (${res.status}).`);
     return d;
@@ -100,7 +103,7 @@ export default function MeetingIsland() {
   // polls every few seconds while the agent is in a meeting, every 12 s otherwise (and not at all while the tab is hidden).
   // The chat also fires "venus-meeting" the moment a meeting tool ran, so the bar shows up at once instead of up to a minute later.
   useEffect(() => {
-    if (!user || isNativeShell()) return;
+    if (!user) return;
     let stop = false;
     let timer: number | undefined;
     let burstUntil = 0;
@@ -144,7 +147,7 @@ export default function MeetingIsland() {
     return () => document.documentElement.classList.remove("meeting-panel-open");
   }, [m, open]);
 
-  if (!user || !m || (mounted && isNativeShell())) return null; // meetings need the server
+  if (!user || !m) return null;
 
   const platform = PLATFORM[m.platform] || "Meeting";
   const step = stepOf(m.status);

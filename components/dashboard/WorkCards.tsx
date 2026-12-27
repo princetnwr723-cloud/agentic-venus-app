@@ -12,6 +12,8 @@ import { touch } from "@/lib/computers";
 import LocalScreen, { isLocalView } from "@/components/dashboard/LocalScreen";
 import { freshLink, startDownload } from "@/lib/chat-files";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { pcPost } from "@/components/dashboard/pc/api";
+import { isNativeShell } from "@/lib/app-home";
 
 /* ------------------------------------------------------------------ */
 /* small shared pieces                                                 */
@@ -106,14 +108,13 @@ export function LiveComputerCard({ chatId, agentName }: { chatId: string; agentN
   }, [active]);
 
   useEffect(() => {
-    if (!active || !e2bKey || !sandboxId) { setScreen(""); return; }
+    if (!active || !(e2bKey || isNativeShell()) || !sandboxId) { setScreen(""); return; }
     let dead = false;
     setErr("");
     (async () => {
       try {
-        const res = await fetch("/api/e2b/screen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId }) });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok || !d?.url) throw new Error(d?.error || "Could not open the computer's screen.");
+        const d = await pcPost<any>("/api/e2b/screen", { apiKey: e2bKey, sandboxId });
+        if (!d?.url) throw new Error(d?.error || "Could not open the computer's screen.");
         if (!dead) setScreen(String(d.url));
       } catch (e) { if (!dead) setErr(friendlyErrorText(e, "Could not open the computer's screen.")); }
     })();

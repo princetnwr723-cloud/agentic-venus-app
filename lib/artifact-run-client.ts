@@ -3,8 +3,74 @@
 // progress (the phases the run bar shows). The computer's id is remembered in this browser so the next run is instant.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ArtifactFile } from "@/lib/artifacts";
+import { isNativeShell } from "@/lib/app-home";
+import { cloudFetch } from "@/lib/postman-client";
 
-export type CloudMode = "web" | "cli" | "video";
+/**
+ * Native app cloud run: no /api/artifacts-run in the app, so the project is
+ * written to the cloud computer (postman /cloud fs) and started as a shell
+ * job there. Web projects get a preview URL on the sandbox port; programs
+ * that print run as CLI. Video render needs the server's render setup, so
+ * the app says that plainly instead of faking it.
+ */
+async function cloudCall(body: Record<string, unknown>): Promise<Record<string, any>> {
+  const res = await cloudFetch(body);
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(d?.error || "The cloud computer could not do that. Please try again."), { status: res.status });
+  return d;
+}
+
+async function nativeApi<T = Record<string, any>>(body: Record<string, unknown>): Promise<T> {
+  const action = String(body.action ?? "");
+  if (action === "render")
+    throw new Error("Video rendering runs on a computer for now. Open AgenticVenus on a computer to render this video.");
+  if (action === "start") {
+    const files = (Array.isArray(body.files) ? body.files : []) as ArtifactFile[];
+    if (!files.length) throw new Error("This project has no files to run.");
+    const wake = await cloudCall({ action: "wake", sandboxId: body.sandboxId });
+    const sandboxId = String(wake.sandboxId ?? body.sandboxId ?? "");
+    const dir = `venus-artifacts/${String(body.id ?? "project").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60) || "project"}`;
+    for (const f of files.slice(0, 80)) {
+      const rel = f.path.replace(/^\.\//, "").split("/").filter((p) => p && p !== ".." && !p.startsWith("."));
+      if (!rel.length) continue;
+      const name = rel.pop() as string;
+      const bytes = new TextEncoder().encode(String(f.content ?? ""));
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      await cloudCall({ action: "fs", op: "put", sandboxId, path: [dir, ...rel].join("/"), name, data: btoa(bin) });
+    }
+    const plan = artifactRunPlan(files);
+    const job = await cloudCall({ action: "shell", op: "start", sandboxId, command: `cd ~/${dir} && ${plan.command}`, waitMs: 500 });
+    return { sandboxId, jobId: job.jobId, port: plan.port, mode: plan.mode, label: plan.label, command: plan.command } as T;
+  }
+  if (action === "status") {
+    const sandboxId = String(body.sandboxId ?? "");
+    const job = await cloudCall({ action: "shell", op: "check", sandboxId, jobId: body.jobId, waitMs: 500 });
+    const mode = String(body.mode ?? "web");
+    const port = Number(body.port) || 3000;
+    let up = false;
+    if (mode === "web" && !job.done) {
+      const probe = await cloudCall({ action: "command", sandboxId, command: `curl -fsS -m 3 -o /dev/null http://127.0.0.1:${port}/ && echo up || echo down`, timeoutMs: 8000 }).catch(() => null);
+      up = /up/.test(String(probe?.stdout ?? ""));
+    }
+    const exit = job.done ? String(job.exitCode ?? 0) : "";
+    const phase = job.done && !(mode === "web" && up) ? (exit === "0" && mode === "cli" ? "ready" : "failed") : up ? "ready" : "tools";
+    return {
+      phase, exit, log: String(job.output ?? ""), appLog: String(job.output ?? ""), progress: "",
+      url: mode === "web" && sandboxId ? `https://${port}-${sandboxId}.e2b.app` : "", up,
+    } as T;
+  }
+  if (action === "stop") {
+    await cloudCall({ action: "shell", op: "stop", sandboxId: body.sandboxId, jobId: body.jobId }).catch(() => {});
+    return { ok: true } as T;
+  }
+  throw new Error("Unknown action.");
+}
+
+
+export type { CloudMode } from "@/lib/artifact-run-plan";
+import { artifactRunPlan, type CloudMode } from "@/lib/artifact-run-plan";
+export { artifactRunPlan } from "@/lib/artifact-run-plan";
 export type CloudState = {
   status: "idle" | "running" | "ready" | "done" | "failed" | "stopped";
   phase: string;
@@ -30,6 +96,7 @@ const saveBox = (id: string) => { try { localStorage.setItem(BOX_KEY, id); } cat
 const dropBox = () => { try { localStorage.removeItem(BOX_KEY); } catch { /* private mode */ } };
 
 async function api<T = Record<string, any>>(body: Record<string, unknown>): Promise<T> {
+  if (isNativeShell()) return nativeApi<T>(body);
   const res = await fetch("/api/artifacts-run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const d = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(d?.error || `The cloud computer failed (HTTP ${res.status}).`), { status: res.status });

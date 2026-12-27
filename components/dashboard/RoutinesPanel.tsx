@@ -10,6 +10,8 @@ import { friendlyErrorText } from "@/lib/friendly-error";
 import { isNativeShell } from "@/lib/app-home";
 import { useMounted } from "@/lib/use-mounted";
 import { ROUTINE_APP_NOTE } from "@/lib/native-scheduler";
+import AlwaysOnCard from "@/components/dashboard/AlwaysOnCard";
+import { syncAlwaysOnSchedule } from "@/lib/always-on-client";
 
 export type CreateInput = {
   name: string;
@@ -170,8 +172,7 @@ export default function RoutinesPanel({
     setDocs((prev) => { const n = { ...prev }; fresh.forEach((d) => { if (d) n[d.id] = d; }); return n; });
   }, [user]);
 
-  const loadRuns = useCallback(async (id: string) => {
-    if (isNativeShell()) { setRuns((p) => ({ ...p, [id]: [] })); return; }
+  const loadRuns = useCallback(async (id: string) => { // app: history via postman /routines
     try { const d = await api({ action: "runs", id }); setRuns((p) => ({ ...p, [id]: d.runs ?? [] })); } catch { /* shown on retry */ }
   }, [api]);
 
@@ -196,6 +197,9 @@ export default function RoutinesPanel({
       setView("form");
     }
   }, [open, prefillInstructions]);
+
+  // Always-on runner: keep its next-due hint fresh when routines change.
+  useEffect(() => { if (open && ids) void syncAlwaysOnSchedule(); }, [open, ids]);
 
   if (!open) return null;
 
@@ -257,7 +261,7 @@ export default function RoutinesPanel({
     } catch (err) { setNote({ kind: "error", text: friendlyErrorText(err, "Could not change the link.") }); }
   }
 
-  const toggle = (r: Routine) => { onToggle(r.id, !r.enabled); setTimeout(refreshDocs, 900); };
+  const toggle = (r: Routine) => { onToggle(r.id, !r.enabled); setTimeout(refreshDocs, 900); setTimeout(() => void syncAlwaysOnSchedule(), 1200); };
 
   return (
     <div className="fixed inset-0 z-50 dock-root flex justify-end bg-black/50 sm:p-3" onClick={close}>
@@ -267,7 +271,16 @@ export default function RoutinesPanel({
           <button onClick={close} className="rounded-full p-1.5 text-muted hover:bg-panel2 hover:text-ink"><X size={18} /></button>
         </div>
         <p className="mb-3 text-xs leading-relaxed text-muted">Teach this agent something once, then let it repeat on a schedule: exact times in your timezone, retries, history, and approvals for anything risky.</p>
-        {nativeApp && <p className="mb-3 rounded-lg border border-line bg-bg px-3 py-2 text-xs leading-relaxed text-muted">{ROUTINE_APP_NOTE} Channel delivery (Telegram, WhatsApp, SMS, Slack, email, webhook) and Run now are not available in the phone app yet.</p>}
+        {nativeApp && <p className="mb-3 rounded-lg border border-line bg-bg px-3 py-2 text-xs leading-relaxed text-muted">{ROUTINE_APP_NOTE}</p>}
+        {list.length > 0 && (
+          <div className="mb-3">
+            <AlwaysOnCard compact />
+            <p className="mt-1.5 px-1 text-[11px] leading-relaxed text-faint">
+              With always-on, routines finish in the background even when the app is closed.
+              Without it, they run when you open the app — your choice, nothing changes until you switch it on.
+            </p>
+          </div>
+        )}
         {note && <p className={`mb-3 rounded-lg border px-3 py-2 text-xs ${note.kind === "ok" ? "border-emerald-500/30 text-emerald-500" : "border-red-400/30 text-red-400"}`}>{note.text}</p>}
 
         {view === "list" ? (
@@ -300,13 +313,13 @@ export default function RoutinesPanel({
                       {r.lastResult && <p className="mt-1 line-clamp-2 text-[11px] text-faint">↳ {r.lastResult}</p>}
 
                       <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px]">
-                        <button onClick={() => runNow(r)} disabled={nativeApp || running.has(r.id) || busyId === r.id || active} title={nativeApp ? "Run now is not available in the phone app yet. A due routine runs when you open the app." : undefined} className="flex items-center gap-1 text-ink hover:underline disabled:opacity-50">
-                          {running.has(r.id) ? <LoaderCircle size={12} className="animate-spin" /> : <Play size={12} />} Run now{nativeApp ? " (app: on open)" : ""}
+                        <button onClick={() => runNow(r)} disabled={running.has(r.id) || busyId === r.id || active} className="flex items-center gap-1 text-ink hover:underline disabled:opacity-50">
+                          {running.has(r.id) ? <LoaderCircle size={12} className="animate-spin" /> : <Play size={12} />} Run now
                         </button>
                         {active && <button onClick={() => stop(r)} className="flex items-center gap-1 text-orange-400 hover:underline"><Square size={12} /> Stop</button>}
                         <button onClick={() => setOpenRuns(openRuns === r.id ? null : r.id)} className="flex items-center gap-1 text-ink hover:underline"><History size={12} /> History {openRuns === r.id ? <ChevronUp size={12} /> : <ChevronDown size={12} />}</button>
                         <button onClick={() => startEdit(r)} className="flex items-center gap-1 text-ink hover:underline"><Pencil size={12} /> Edit</button>
-                        <button onClick={() => hook(r)} disabled={nativeApp} title={nativeApp ? "Webhooks are not available in the phone app yet." : undefined} className="flex items-center gap-1 text-ink hover:underline disabled:opacity-50"><Link2 size={12} /> {r.hook ? "Webhook" : "Add webhook"}</button>
+                        <button onClick={() => hook(r)} className="flex items-center gap-1 text-ink hover:underline disabled:opacity-50"><Link2 size={12} /> {r.hook ? "Webhook" : "Add webhook"}</button>
                         <button onClick={() => onDelete(r.id)} className="ml-auto text-faint hover:text-red-400" aria-label="Delete routine"><Trash2 size={13} /></button>
                       </div>
 
@@ -398,9 +411,9 @@ export default function RoutinesPanel({
                   <p className="mb-1.5 text-xs text-muted">Send the result to</p>
                   <div className="flex flex-wrap gap-1.5">
                     <button type="button" onClick={() => set("toChat", !f.toChat)} className={chip(f.toChat)}>This chat</button>
-                    {CHANNELS.map(([k, l]) => <button type="button" key={k} disabled={nativeApp} title={nativeApp ? "Channel delivery is not available in the phone app yet." : undefined} onClick={() => toggleIn("channels", k)} className={`${chip(f.channels.includes(k))} disabled:opacity-50`}>{l}</button>)}
+                    {CHANNELS.map(([k, l]) => <button type="button" key={k} onClick={() => toggleIn("channels", k)} className={`${chip(f.channels.includes(k))} disabled:opacity-50`}>{l}</button>)}
                   </div>
-                  <p className="mt-1 text-[11px] text-faint">{nativeApp ? "Telegram, WhatsApp, SMS, Slack, email and webhook delivery are not available in the phone app yet. The result comes to this chat." : "Apps only receive it if they are connected to this chat."}</p>
+                  <p className="mt-1 text-[11px] text-faint">Apps only receive it if they are connected to this chat. The result also comes to this chat.</p>
                 </div>
                 <div>
                   <label className="flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={f.qOn} onChange={(e) => set("qOn", e.target.checked)} /> Quiet hours (skip runs in this window)</label>

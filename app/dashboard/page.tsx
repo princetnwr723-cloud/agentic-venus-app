@@ -106,10 +106,12 @@ import { ensureReply, fallbackReply, isBlankReply } from "@/lib/reply-guard-core
 import { embedConnectCards } from "@/lib/connect-card-core";
 import { isNativeShell, signInPath } from "@/lib/app-home";
 import { directChat, directChatStream } from "@/lib/direct-chat";
-import { composioFetch, cloudFetch } from "@/lib/postman-client";
+import { composioFetch, cloudFetch, postmanFetch } from "@/lib/postman-client";
 import CloudJobDock from "@/components/dashboard/CloudJobDock";
 import { bridgeConfigured, enqueueJob, stopJob, CloudAgentUnavailable } from "@/lib/cloud-agent/client";
 import { shouldUseCloudJob } from "@/lib/cloud-agent/job-core";
+import { runBrowserTask, runnerFinalText } from "@/lib/browser-runner";
+import { pcPost } from "@/components/dashboard/pc/api";
 
 /** The same buddy as in the chat, as plain SVG markup, for the browser's new-tab page. */
 function buddyForBrowser(chat: { id: string; agentName: string; agentColor: AvatarColor } | undefined) {
@@ -149,6 +151,13 @@ type Work = WorkEntry;
 export default function DashboardPage() {
   const { user, loading: authLoading } = useAuth();
   const { apiKeys, e2bKey, pcCredentials, savePcCredential, loading: keysLoading } = useKeys();
+  // Cloud computer availability: on the web it needs the user's own E2B key;
+  // in the phone/PC app the owner key lives in the postman (plan-gated there),
+  // so the app always has the cloud computer. Routing rule stays: simple chat
+  // and Composio tools never wake it — only browser/click/file work does.
+  const hasCloud = () => isNativeShell() || Boolean(e2bKey);
+  const [nativeApp, setNativeApp] = useState(false);
+  useEffect(() => { setNativeApp(isNativeShell()); }, []);
   const router = useRouter();
   const drawerOpen = useDrawer();
   const workspaceView = useWorkspaceView();
@@ -557,24 +566,35 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (!user || !activeChat) { setRoutines([]); return; }
-    listRoutinesForChat(user.uid, activeChat.id).then(setRoutines);
+    const load = () => listRoutinesForChat(user.uid, activeChat.id).then(setRoutines).catch(() => {});
+    load();
+    // App: a routine claimed on time (alarm/Run now/webhook) is picked up
+    // within a minute while the app is open, and on open. Visible-only.
+    if (!isNativeShell()) return;
+    const iv = setInterval(() => { if (document.visibilityState === "visible") load(); }, 60_000);
+    const onFocus = () => load();
+    window.addEventListener("focus", onFocus);
+    return () => { clearInterval(iv); window.removeEventListener("focus", onFocus); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, activeChat?.id]);
 
-  // Phone app: a due routine runs when the app is opened (no background
-  // server/alarm run here). One run per due time, then it moves to its next
-  // time so it never fires twice for the same slot.
+  // App: a due routine runs when the app is opened; a routine claimed on
+  // time by the phone alarm runs on tap/open. One run per due slot.
   const dueRunRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!isNativeShell() || !user || !activeChat || !routines.length) return;
-    const due = dueRoutines(routines).filter((r) => !dueRunRef.current.has(`${r.id}:${r.nextRunAt}`));
+    // Due now, OR claimed on time by the phone alarm / Run now / webhook
+    // (waitingApp) and waiting for the app to really run it with the user key.
+    const due = routines.filter((r) =>
+      (dueRoutines([r]).length > 0 || (r as { waitingApp?: boolean }).waitingApp === true) &&
+      !dueRunRef.current.has(`${r.id}:${r.nextRunAt}:${r.lastRunAt ?? 0}`));
     if (!due.length) return;
     if (!apiKeys[activeChat.provider]) {
       toast("A routine is due. Add your API key in Settings and it will run here.");
       return;
     }
     for (const r of due) {
-      dueRunRef.current.add(`${r.id}:${r.nextRunAt}`);
+      dueRunRef.current.add(`${r.id}:${r.nextRunAt}:${r.lastRunAt ?? 0}`);
       void (async () => {
         await advanceRoutineAfterAppRun(user.uid, r).catch(() => undefined);
         toast(`Running due routine: ${r.name}`);
@@ -948,13 +968,13 @@ export default function DashboardPage() {
   // ---- This chat's computer (for computer tasks). ----
 
   async function backupPc(chatId: string, force = false): Promise<string | null> {
-    if (!user || !e2bKey || isNativeShell()) return null;
+    if (!user || !hasCloud()) return null;
     const chat = chatsRef.current.find((c) => c.id === chatId);
     const sandboxId = sandboxRef.current[chatId] ?? chat?.pcSandboxId ?? null;
     if (!sandboxId) return null;
     if (!force && chat?.pcLastBackupAt && Date.now() - chat.pcLastBackupAt < 45_000) return chat.pcRecoveryPath ?? null;
     try {
-      const res = await fetch("/api/e2b/backup", {
+      const res = isNativeShell() ? await cloudFetch({ action: "backup", sandboxId }) : await fetch("/api/e2b/backup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ apiKey: e2bKey, sandboxId, uid: user.uid, chatId }),
@@ -973,7 +993,7 @@ export default function DashboardPage() {
   }
 
   async function loadScreen(chatId: string, sandboxId: string): Promise<"ok" | "gone" | "error"> {
-    if (!e2bKey) { openSettings("keys"); return "error"; }
+    if (!hasCloud()) { openSettings("keys"); return "error"; }
     const wasPaused = sessionsRef.current[chatId]?.status === "paused";
     patchSession(chatId, { status: "loading", error: null });
     try {
@@ -1001,7 +1021,7 @@ export default function DashboardPage() {
 
   async function createPc(chatId: string): Promise<string | null> {
     if (!user) return null;
-    if (!e2bKey) { openSettings("keys"); return null; }
+    if (!hasCloud()) { openSettings("keys"); return null; }
     if (sessionsRef.current[chatId]?.status === "creating") return null;
     if (activeIdRef.current === chatId) setPcOpen(true);
     patchSession(chatId, { status: "creating", error: null, screenUrl: null });
@@ -1025,7 +1045,7 @@ export default function DashboardPage() {
   }
 
   async function startOrResumePc(chatId: string): Promise<string | null> {
-    if (!e2bKey) { openSettings("keys"); return null; }
+    if (!hasCloud()) { openSettings("keys"); return null; }
     const id = sandboxRef.current[chatId] ?? null;
     if (!id) return createPc(chatId);
     if (sessionsRef.current[chatId]?.status === "ready") return id;
@@ -1042,7 +1062,7 @@ export default function DashboardPage() {
 
   async function pausePc(chatId: string): Promise<{ ok: boolean; error?: string }> {
     const id = sandboxRef.current[chatId] ?? null;
-    if (!user || !e2bKey || !id) return { ok: false, error: "This chat has no computer yet." };
+    if (!user || !hasCloud() || !id) return { ok: false, error: "This chat has no computer yet." };
     if (runningRef.current[chatId]) { const error = "Stop the running task first, then turn the computer off."; setPcMessage(error, chatId); return { ok: false, error }; }
     const prev = sessionsRef.current[chatId]?.status ?? "idle";
     patchSession(chatId, { status: "loading", error: null });
@@ -1066,7 +1086,7 @@ export default function DashboardPage() {
 
   /** The agent switches the computer off as soon as its work is finished (saves your E2B credits). */
   async function autoOff(chatId: string) {
-    if (!user || !e2bKey || !sandboxRef.current[chatId]) return;
+    if (!user || !hasCloud() || !sandboxRef.current[chatId]) return;
     const busy = () => runningRef.current[chatId] || groupBusyRef.current.size > 0 && chatsRef.current.some((g) => isGroupChat(g) && groupBusyRef.current.has(g.id) && (g.groupMembers ?? []).includes(chatId));
     if (busy() || sessionsRef.current[chatId]?.status === "paused") return;
     await new Promise((r) => setTimeout(r, 4000)); // let you see the final screen
@@ -1077,7 +1097,7 @@ export default function DashboardPage() {
 
   async function deletePc(chatId: string) {
     const id = sandboxRef.current[chatId] ?? null;
-    if (!user || !e2bKey || !id) return;
+    if (!user || !hasCloud() || !id) return;
     if (!window.confirm("Delete this chat's computer for good? Everything saved on it will be lost.")) return;
     patchSession(chatId, { status: "loading", error: null });
     try {
@@ -1095,12 +1115,12 @@ export default function DashboardPage() {
   function handlePcClick() {
     setPcMessage(null);
     if (pcOpen) { setPcOpen(false); setPcFullscreen(false); return; }
-    if (!e2bKey) { setPcMessage("Add an E2B API key first — opening settings."); openSettings("keys"); return; }
+    if (!hasCloud()) { setPcMessage("Add an E2B API key first — opening settings."); openSettings("keys"); return; }
     setPcOpen(true); setArtDock(null);
   }
 
   useEffect(() => {
-    if (!pcOpen || !activeChat || !e2bKey) return;
+    if (!pcOpen || !activeChat || !hasCloud()) return;
     const id = activeChat.pcSandboxId ?? null;
     const s = sessionsRef.current[activeChat.id] ?? EMPTY_SESSION;
     if (id && s.status === "idle" && !activeChat.pcPaused) void loadScreen(activeChat.id, id);
@@ -1111,16 +1131,16 @@ export default function DashboardPage() {
   // task or screen open skips the resume wait. Fire-and-forget; no stream is started (see /api/e2b/warm).
   useEffect(() => {
     const sandboxId = activeChat?.pcSandboxId;
-    if (!sandboxId || !e2bKey || warmedRef.current.has(sandboxId)) return;
+    if (!sandboxId || !hasCloud() || warmedRef.current.has(sandboxId)) return;
     warmedRef.current.add(sandboxId);
-    void fetch("/api/e2b/warm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId }) })
+    void (isNativeShell() ? cloudFetch({ action: "warm", sandboxId }) : fetch("/api/e2b/warm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId }) }))
       .then((r) => { if (!r.ok) warmedRef.current.delete(sandboxId); })
       .catch(() => { warmedRef.current.delete(sandboxId); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChat?.id, activeChat?.pcSandboxId, e2bKey]);
 
   useEffect(() => {
-    if (!user || !e2bKey) return;
+    if (!user || !hasCloud()) return;
     const iv = setInterval(() => {
       busyChats.current.forEach((id) => beat(id));
       for (const [chatId, s] of Object.entries(sessionsRef.current)) {
@@ -1386,9 +1406,14 @@ export default function DashboardPage() {
 
   async function loadTools(chat: Chat): Promise<ToolSpec[]> {
     if (!user) return [];
-    // Bundled app: server tools do not run here yet. Empty list + the honest
-    // note in the system prompt; chat itself must never stop for this.
-    if (isNativeShell()) return [];
+    // Bundled app: tools run through the postman (Composio/meetings/channels/MCP,
+    // no cloud PC for connected apps). Chat itself must never stop for this.
+    if (isNativeShell()) {
+      try {
+        const r = await readJson(await postmanFetch("/tools", { action: "list", chatId: chat.id }));
+        return Array.isArray(r.specs) ? (r.specs as ToolSpec[]) : [];
+      } catch { return []; }
+    }
     const sig = JSON.stringify(Object.keys((chatsRef.current.find((c) => c.id === chat.id) ?? chat).connectors ?? {}).sort());
     const hit = toolCache.current[chat.id];
     if (hit && hit.sig === sig) return hit.specs;
@@ -1402,9 +1427,10 @@ export default function DashboardPage() {
 
   async function execTool(chat: Chat, name: string, args: Record<string, unknown>, force: boolean): Promise<{ text: string; flagged: boolean }> {
     if (!user) return { text: "ERROR: not signed in.", flagged: false };
-    if (isNativeShell()) return { text: "ERROR: Tools do not run inside the phone app yet. Tell the owner plainly, and offer what you can do in chat, or on a computer.", flagged: false };
     const post = async (approved: boolean) =>
-      readJson(await fetch("/api/tools", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "call", chatId: chat.id, name, args, approved, force }) }));
+      readJson(isNativeShell()
+        ? await postmanFetch("/tools", { action: "call", chatId: chat.id, name, args, approved, force })
+        : await fetch("/api/tools", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "call", chatId: chat.id, name, args, approved, force }) }));
     if (name.startsWith("meeting.")) window.setTimeout(() => window.dispatchEvent(new Event("venus-meeting")), 1500); // the status bar at the top picks the meeting up at once
     let r = await post(false);
     if (r.needsApproval) {
@@ -1486,12 +1512,97 @@ export default function DashboardPage() {
     return text;
   }
 
+  /**
+   * Phone/PC app browser task: no /api/runner exists in the app, so the loop
+   * runs here (lib/browser-runner) — model on the user's own key, computer
+   * through the postman /cloud route, live screen in the panel, every step in
+   * the chat, approval card before send/delete, Open & pay handoff instead of
+   * ever paying. Stop button = stopRef, checked between every step.
+   */
+  async function runNativePcTask(
+    chat: Chat, task: string, logTask: boolean,
+    opts?: { quiet?: boolean; showPanel?: boolean; onLine?: (line: string) => void },
+  ): Promise<string> {
+    const chatId = chat.id;
+    if (!user) return "";
+    if (runningRef.current[chatId]) { const m = "This chat's computer is already running a task — one at a time."; setPcMessage(m, chatId); return m; }
+    const key = apiKeys[chat.provider];
+    if (!key) { openSettings("keys"); return "No API key for this chat's model. Add your key in Settings, then try again."; }
+    runningRef.current[chatId] = true;
+    stopRef.current[chatId] = false;
+    stopGateRef.current[chatId] = newStopGate();
+    busyChats.current.add(chatId);
+    patchSession(chatId, { running: true, steps: [`▶ ${task.slice(0, 300)}`], request: null });
+    const showWork = !opts?.quiet;
+    if (showWork) workStart(chatId, "Working in the browser…", "pc");
+    if (!opts?.quiet || opts?.showPanel) {
+      const active = chatsRef.current.find((c) => c.id === activeIdRef.current);
+      if (activeIdRef.current === chatId) setPcOpen(true);
+      else if (active && isGroupChat(active) && (active.groupMembers ?? []).includes(chatId)) { setPcMemberId(chatId); setPcOpen(true); }
+    }
+    let finalText = "";
+    try {
+      const out = await runBrowserTask(task, {
+        model: async (system, prompt, imageB64) => {
+          const reply = await directChat({
+            provider: chat.provider, apiKey: key, model: powerModel(power, chat.provider, chat.model),
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content: prompt, ...(imageB64 ? { image: { mediaType: "image/png", data: imageB64 } } : {}) },
+            ],
+          });
+          addUsage(chatId, chat.model, system.length + prompt.length, reply.length);
+          return reply;
+        },
+        cloud: async (body) => {
+          const res = await cloudFetch({ ...body, sandboxId: sandboxRef.current[chatId] ?? undefined });
+          const data = await readJson(res);
+          if (data?.sandboxId && data.sandboxId !== sandboxRef.current[chatId]) {
+            setSandboxId(chatId, data.sandboxId);
+            if (user) updateChatPc(user.uid, chatId, data.sandboxId as string, false, {}).catch(() => {});
+            void loadScreen(chatId, data.sandboxId as string);
+          }
+          if (!res.ok) throw new Error(String(data?.error || "The cloud computer could not do that. Please try again in a moment."));
+          return data;
+        },
+        onStep: (line) => { pushStep(chatId, line); opts?.onLine?.(line); touch(chatId); },
+        approve: (summary) => new Promise<boolean>((resolve) =>
+          setApprovalQueue((q) => [...q, { id: ++approvalSeq.current, chatId, chatName: chat.agentName, summary, warn: "", resolve }])),
+        ask: async (question) => {
+          const reply = await askUser(chatId, { kind: "text", question });
+          return reply.type === "answer" ? reply.text : "";
+        },
+        cancelled: () => Boolean(stopRef.current[chatId]),
+      });
+      finalText = runnerFinalText(out);
+      pushStep(chatId, out.status === "done" ? "✓ Done" : out.status === "pay_handoff" ? "🛒 Ready for you to pay" : out.status === "stopped" ? "■ Stopped." : "⚠️ Stopped — see the chat message.");
+    } catch (err) {
+      finalText = `⚠️ ${friendlyErrorText(err, "The task could not finish. Please try again.")}`;
+      pushStep(chatId, finalText);
+    } finally {
+      runningRef.current[chatId] = false;
+      busyChats.current.delete(chatId);
+      patchSession(chatId, { running: false, request: null });
+      if (showWork) workEnd(chatId, "pc");
+    }
+    if (!opts?.quiet) {
+      const at = Date.now();
+      appendMessages(chatId, logTask
+        ? [{ role: "user", content: `🌐 Browser task: ${task.slice(0, 600)}`, at }, { role: "assistant", content: finalText || "Finished.", at }]
+        : [{ role: "assistant", content: finalText || "Finished.", at }]);
+    }
+    void autoOff(chatId);
+    return finalText;
+  }
+
   async function runPcTask(
     chat: Chat, task: string, logTask: boolean,
     opts?: { quiet?: boolean; showPanel?: boolean; heal?: HealCtx; resume?: { jobId: string; sandboxId: string }; onLine?: (line: string) => void }
   ): Promise<string> {
     const chatId = chat.id;
-    if (!user || !e2bKey) return "";
+    if (!user) return "";
+    if (isNativeShell()) return runNativePcTask(chat, task, logTask, opts);
+    if (!e2bKey) return "";
     if (runningRef.current[chatId]) { const m = "This chat's computer is already running a task — one at a time."; setPcMessage(m, chatId); return m; }
     const key = apiKeys[chat.provider];
     if (!key) { openSettings("keys"); return "No API key for this chat's model."; }
@@ -1621,10 +1732,10 @@ export default function DashboardPage() {
         recipe: hit, creds: undefined,
         onLine: (l) => workSet(chat.id, l, "recipe"),
         shell: async (command) => {
-          if (!e2bKey) return { ok: false, text: "Add an E2B key first." };
+          if (!hasCloud()) return { ok: false, text: "Add an E2B key first." };
           const id = await startOrResumePc(chat.id);
           if (!id) return { ok: false, text: "The computer could not be started." };
-          const res = await readJson(await fetch("/api/e2b/shell", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ e2bKey, sandboxId: id, command }) }));
+          const res = await pcPost<any>("/api/e2b/shell", { e2bKey, sandboxId: id, command, waitMs: 8000 }).catch((e) => ({ error: e instanceof Error ? e.message : "Shell failed." }));
           return { ok: !res.error && (res.done ? res.exitCode === 0 : true), text: String(res.error ?? res.output ?? "") };
         },
         approve: async (summary) => window.confirm(`Approve this recipe action?\n\n${summary}`),
@@ -1743,7 +1854,7 @@ export default function DashboardPage() {
     setMemberStatus(group.id, member.id, "working");
     const task = `${step.task}\n\n(Group: ${group.agentName}${group.groupGoal ? ` · Shared goal: ${group.groupGoal}` : ""}. You are ${member.agentName} in this group. Do ONLY your part, completely, with proof/evidence. ${context})${history ? `\n\nRECENT GROUP CHAT (context — "the same / that / it" may refer to this):\n${history}` : ""}`;
     try {
-      if (step.browser && e2bKey) {
+      if (step.browser && hasCloud()) {
         // OWN browser: the member's own chat computer — its tabs/logins, nobody else's.
         // Do not flip the panel away from another member who is mid-browser-work.
         setPcMemberId((cur) => (cur && cur !== member.id && runningRef.current[cur] ? cur : member.id));
@@ -1763,7 +1874,7 @@ export default function DashboardPage() {
         brainPrompt(brainOf(member.id), step.task) + MEMORY_PROMPT + toolPrompt(specs) +
         `\n\nYOUR CONNECTED APPS (via Composio, 2,500 tools reachable): ${liveSvc.length ? liveSvc.join(", ") : "none switched on for you yet"}. ` +
         `Not connected for you: ${["gmail", "googlecalendar", "googlesheets", "googledrive", "github", "slack", "notion"].filter((a) => !liveSvc.includes(a)).join(", ")} — need one, CALL composio.connect for it.` +
-        (step.browser && !e2bKey ? `\nNOTE: the cloud browser is not set up on this account yet, so do this part with your tools/web search and say plainly in your result that the browser was not available.` : "") +
+        (step.browser && !hasCloud() ? `\nNOTE: the cloud browser is not set up on this account yet, so do this part with your tools/web search and say plainly in your result that the browser was not available.` : "") +
         ARTIFACT_PROMPT + powerPrompt(power);
       let reply = await callLLM(member, system, task);
       const convo: Array<{ role: "user" | "assistant"; content: string }> = [{ role: "user", content: task }];
@@ -1909,7 +2020,7 @@ export default function DashboardPage() {
         const activeNames = [...new Set(steps.filter((_, k) => !done[k]).map((x) => members.find((m) => m.id === x.memberId)?.agentName))].join(", ");
         workSet(group.id, `Group working: ${activeNames}`, "group");
         let gotBrowser = false;
-        if (step.browser && e2bKey) {
+        if (step.browser && hasCloud()) {
           setMemberStatus(group.id, member.id, "queued");
           gotBrowser = await gate.acquire(() => groupStopRef.current[group.id]);
           if (!gotBrowser) { results[i] = "Stopped by the owner."; done[i] = true; setMemberStatus(group.id, member.id, "idle"); return; }
@@ -2043,7 +2154,9 @@ export default function DashboardPage() {
     if (!user) return;
     workStart(chat.id, "Sending the meeting bot…", "chat");
     try {
-      const res = await fetch("/api/meetings", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await user.getIdToken()) }, body: JSON.stringify({ uid: user.uid, chatId: chat.id, action: "join", url }) });
+      const res = isNativeShell()
+        ? await postmanFetch("/meetings", { chatId: chat.id, action: "join", url })
+        : await fetch("/api/meetings", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await user.getIdToken()) }, body: JSON.stringify({ uid: user.uid, chatId: chat.id, action: "join", url }) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || d.ok === false) say(chat.id, `⚠️ The meeting bot could not be sent. ${friendlyErrorText(d.error ?? "", "Please try again in a moment.")}`);
     } catch (err) { say(chat.id, `⚠️ The meeting bot could not be sent: ${friendlyErrorText(err, "no connection")}`); }
@@ -2066,11 +2179,11 @@ export default function DashboardPage() {
       case "remember": await applyMemoryCommand(chat, `add|${task}`); return ack("Noted — I will remember that.");
       case "forget": return void (await applyMemoryCommand(chat, `forget|${task}`));
       case "pc":
-        if (!e2bKey) return say(chat.id, "That needs a computer you can watch. Add your E2B key under API keys first.");
+        if (!hasCloud()) return say(chat.id, "That needs a computer you can watch. Add your E2B key under API keys first.");
         ack("On it — opening the computer. You can watch it work in the panel."); void runPcTask(chat, task, false); return;
       case "team":
         // no auto-team: the agent plans and does the steps itself (computer when live sites are needed)
-        if (e2bKey && needsBrowser(task)) { ack("On it — planning the steps and doing it on the computer."); void runPcTask(chat, task, false); return; }
+        if (hasCloud() && needsBrowser(task)) { ack("On it — planning the steps and doing it on the computer."); void runPcTask(chat, task, false); return; }
         ack("On it — planning the steps and doing it myself."); return;
     }
   }
@@ -2178,7 +2291,7 @@ export default function DashboardPage() {
     const remember = /^\/remember\s+([\s\S]+)/i.exec(text) ?? /^(?:please\s+)?remember(?:\s+that)?[:\s]+([\s\S]{3,})/i.exec(text);
     const cIntent = connectIntent(text); // "connect canva": handled by code (below), works in the middle of other work
     const slash = Boolean(team || recipe);
-    const analysis = e2bKey && !slash ? analyzePcMessage(text) : { pureCommand: null, compound: false, stopAfter: false };
+    const analysis = hasCloud() && !slash ? analyzePcMessage(text) : { pureCommand: null, compound: false, stopAfter: false };
     const key = apiKeys[chat.provider];
     if (!analysis.pureCommand && !forget && !remember && !recipe && !cIntent && !key && !bridgeConfigured()) { openSettings("keys"); return; }
 
@@ -2239,7 +2352,6 @@ export default function DashboardPage() {
 
     // a meeting link with an order to join is ALWAYS the meeting bot (MeetingBaaS): never the cloud browser, never a guess of the "understand" step
     const joinLink = meetingJoinRequest(text);
-    if (joinLink && isNativeShell()) { clearPendingTurn(chat.id); say(chat.id, "Meetings do not run inside the phone app yet. Open AgenticVenus on a computer to send the meeting bot."); return; }
     if (joinLink) { clearPendingTurn(chat.id); await joinMeetingFromChat(chat, joinLink.url); return; }
 
     if (analysis.pureCommand) {
@@ -2275,7 +2387,7 @@ export default function DashboardPage() {
     if (liveSvc.length) extraSystem += `\n\nCONNECTED APPS (chosen by the owner, via Composio): ${liveSvc.join(", ")}. When a task fits one of them, use ITS tools (the composio_* groups in your tool list, or composio.search then composio.run) before web.read or the cloud browser.`;
 
     // the user switched on Computer mode: that is an explicit order
-    if (e2bKey && computerMode) {
+    if (hasCloud() && computerMode) {
       say(chat.id, "On it — opening the computer. You can watch it work in the panel.");
       void runPcTask(chat, text + taskExtra, false);
       return;
@@ -2333,10 +2445,10 @@ export default function DashboardPage() {
         const u = await understand((s, p) => callLLM(chat, s, p, [], "act"), {
           text,
           recent: reply ? [...recent, { role: "assistant" as const, content: `(The owner is replying to THIS exact message of yours: "${reply.preview}")` }] : recent,
-          role: roleOf(chat.id), tools: specs.map((s) => s.name), hasComputer: Boolean(e2bKey),
+          role: roleOf(chat.id), tools: specs.map((s) => s.name), hasComputer: hasCloud(),
         });
         // 1b) STRATEGY: compare every route (tools, connected services, computer ...) and pick the best, most checkable one
-        const plan = strategize(text, specs, { hasComputer: Boolean(e2bKey) });
+        const plan = strategize(text, specs, { hasComputer: hasCloud() });
         if (u.intent === "pc" && !forcePc(text, specs.map((s) => s.name)) && preferLighter(plan, "pc")) { u.intent = "chat"; u.why = `strategy: ${plan.primary.label} is better than the computer`; }
         if (u.intent === "chat") strategyNote = strategyPrompt(plan);
         traceOf(chat.id)?.add("intent", `${u.intent}: ${u.why}`);
@@ -2364,7 +2476,7 @@ export default function DashboardPage() {
       const system =
         `You are ${chat.agentName}, an AI teammate working inside AgenticVenus. Be direct and useful, and focus on getting real work done for the person you're talking to.` +
         brainPrompt(brainOf(chat.id), text) + planNote + MEMORY_PROMPT + toolPrompt(fr.narrow(specs)) + extraSystem + extraRepo + strategyNote + SUGGEST_PROMPT + ARTIFACT_PROMPT + powerPrompt(power) +
-        (isNativeShell() ? "\n\nPHONE APP NOTE: You are in the AgenticVenus phone app. Chat, memory, groups and photo questions work here on the owner's own key. Connected-app tools (Composio has 2,500 tools; apps can be connected in Connectors), the cloud browser/computer, voice calls, meetings and channels do not run inside the phone app yet — if asked for those, say so plainly in one line and offer the chat alternative or a computer. Never claim you used a tool or opened a website here." : "");
+        (isNativeShell() ? "\n\nPHONE APP NOTE: You are in the AgenticVenus phone app, on the owner's own key. Connected-app tools (Composio, 2,500 tools), meetings, channels and MCP tools in your tool list really run from here through the postman — use them, and never claim a result before the tool returns it. Browser/click/file work uses the cloud computer. Venus Dive does not run on the phone; if asked, say so plainly in one line." : "");
       const base = chatsRef.current.find((c) => c.id === chat.id)?.messages ?? [];
       const at = uniqueMessageTimes(base, [{ at: Date.now() }])[0].at;
       placeholderAt = at;
@@ -2627,7 +2739,7 @@ export default function DashboardPage() {
                       variant="hero"
                       draft={draft} setDraft={setDraft} onSubmit={handleSend} sending={sending} agentName={activeChat.agentName}
                       working={composerWorking} onStop={handleComposerStop}
-                      hasComputerKey={Boolean(e2bKey)} computerMode={computerMode} onToggleComputer={() => setComputerMode((v) => !v)}
+                      hasComputerKey={Boolean(e2bKey) || nativeApp} computerMode={computerMode} onToggleComputer={() => setComputerMode((v) => !v)}
                       attach={attach} onPickFiles={(f) => void handleAttachFiles(f)} onRemoveAttach={(id) => setAttach((cur) => { cur.filter((x) => x.id === id).forEach(revokePreview); return cur.filter((x) => x.id !== id); })}
                       mentionables={mentionables} onMention={(token, id) => { pickedRef.current[token] = id; }}
                       replyTo={replyTo} onClearReply={() => setReplyTo(null)}
@@ -2709,7 +2821,7 @@ export default function DashboardPage() {
                   <ChatComposer
                     draft={draft} setDraft={setDraft} onSubmit={handleSend} sending={sending} agentName={activeChat.agentName}
                     working={composerWorking} onStop={handleComposerStop}
-                    hasComputerKey={Boolean(e2bKey)} computerMode={computerMode} onToggleComputer={() => setComputerMode((v) => !v)}
+                    hasComputerKey={Boolean(e2bKey) || nativeApp} computerMode={computerMode} onToggleComputer={() => setComputerMode((v) => !v)}
                     attach={attach} onPickFiles={(f) => void handleAttachFiles(f)} onRemoveAttach={(id) => setAttach((cur) => { cur.filter((x) => x.id === id).forEach(revokePreview); return cur.filter((x) => x.id !== id); })}
                     mentionables={mentionables} onMention={(token, id) => { pickedRef.current[token] = id; }}
                     replyTo={replyTo} onClearReply={() => setReplyTo(null)}
@@ -2748,7 +2860,7 @@ export default function DashboardPage() {
                 })}
               </div>
             ) : undefined}
-              key={pcChat.id} chatId={pcChat.id} hasComputer={Boolean(activeSandboxId)} agentName={pcChat.agentName} agentColor={pcChat.agentColor} apiKey={e2bKey ?? undefined} sandboxId={activeSandboxId ?? undefined} status={session.status} error={session.error} screenUrl={session.screenUrl} viewKey={e2bKey}
+              key={pcChat.id} chatId={pcChat.id} hasComputer={Boolean(activeSandboxId)} agentName={pcChat.agentName} agentColor={pcChat.agentColor} apiKey={e2bKey ?? (nativeApp ? "" : undefined)} sandboxId={activeSandboxId ?? undefined} status={session.status} error={session.error} screenUrl={session.screenUrl} viewKey={e2bKey}
               steps={session.steps} running={session.running} speed={pcSpeed[pcChat.id] ?? null} request={session.request} fullscreen={pcFullscreen} wide={focusMode}
               onClose={() => { setPcOpen(false); setPcFullscreen(false); }}
               onStart={() => void createPc(pcChat.id)}

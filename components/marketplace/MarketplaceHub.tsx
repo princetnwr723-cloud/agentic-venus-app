@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { isNativeShell, signInPath } from "@/lib/app-home";
+import { postmanFetch } from "@/lib/postman-client";
 import { saveSkill, setRole } from "@/lib/brain";
 import { db } from "@/lib/firebase";
 import { doc, updateDoc } from "firebase/firestore";
@@ -37,7 +38,9 @@ const LOGO_SLUG: Record<string, string> = { google: "gmail", microsoft: "outlook
 const logoOf = (id: string) => `https://logos.composio.dev/api/${LOGO_SLUG[id] ?? id}`;
 
 async function api<T = any>(uid: string, body: Record<string, unknown>): Promise<T> {
-  const res = await fetch("/api/marketplace", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, ...body }) });
+  const res = isNativeShell()
+    ? await postmanFetch("/marketplace", { ...body })
+    : await fetch("/api/marketplace", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, ...body }) });
   const d = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(d?.error || `Request failed (HTTP ${res.status}).`);
   return d as T;
@@ -67,9 +70,10 @@ export default function MarketplaceHub() {
   const say = (text: string, ok = true) => { setToast({ ok, text }); window.setTimeout(() => setToast(null), 5000); };
 
   async function refreshCommunity() {
-    if (isNativeShell()) { setCommunity([]); return; } // community listings need the server; official catalog ships in the app
     try {
-      const d = await (await fetch("/api/marketplace")).json();
+      const d = isNativeShell()
+        ? await (await postmanFetch("/marketplace", { action: "list" })).json()
+        : await (await fetch("/api/marketplace")).json();
       setCommunity(Array.isArray(d.items) ? d.items : []);
     } catch { setCommunity([]); }
   }
@@ -189,7 +193,7 @@ export default function MarketplaceHub() {
       if (l.kind === "agent") {
         const p = pickModel();
         made = await createChat(user.uid, { agentName: l.name, agentColor: (l.color as AvatarColor) || "teal", provider: p.provider, model: p.model });
-        await api(user.uid, { action: "install", id: l.id, chatId: made.id });
+        await api(user.uid, { action: "install", id: l.id, chatId: made.id, ...(l.official ? { listing: l } : {}) });
         // Day-one recipe: the new coworker opens with its first task already prepared
         // (tappable in the chat), instead of a blank box. Best-effort: never fail the install.
         const recipe = coworkerRecipe(l);
@@ -202,7 +206,7 @@ export default function MarketplaceHub() {
         return;
       }
       const chatId = await ensureChat();
-      const d = await api<{ routine?: RoutineSpec & { name: string }; names?: string[] }>(user.uid, { action: "install", id: l.id, chatId, fields: vals });
+      const d = await api<{ routine?: RoutineSpec & { name: string }; names?: string[] }>(user.uid, { action: "install", id: l.id, chatId, fields: vals, ...(l.official ? { listing: l } : {}) });
       if (l.kind === "automation" && d.routine) {
         const r = d.routine;
         const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -223,7 +227,6 @@ export default function MarketplaceHub() {
   }
 
   async function report(l: Listing) {
-    if (native) { say("Reporting community listings is not available in the phone app yet.", false); return; }
     if (!user) { router.push(signInPath()); return; }
     try { await api(user.uid, { action: "report", id: l.id }); say("Thanks. Your report was sent."); }
     catch (e) { say(friendlyErrorText(e, "Could not send the report."), false); }

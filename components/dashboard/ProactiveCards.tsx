@@ -8,6 +8,7 @@ import { track } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-context";
 import { useMounted } from "@/lib/use-mounted";
 import { isNativeShell } from "@/lib/app-home";
+import { postmanFetch } from "@/lib/postman-client";
 
 type Card = { id: string; title: string; why: string; urgency: string; status: string; score?: number };
 
@@ -31,16 +32,16 @@ export default function ProactiveCards() {
 
   const call = useCallback(async (body: Record<string, unknown>) => {
     if (!user) throw new Error("Sign in first.");
-    const res = await fetch("/api/watchers", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await user.getIdToken()) },
-      body: JSON.stringify({ uid: user.uid, tzOffsetMin: -new Date().getTimezoneOffset(), ...body }),
-    });
+    const payload = { uid: user.uid, tzOffsetMin: -new Date().getTimezoneOffset(), ...body };
+    const res = isNativeShell() ? await postmanFetch("/proactive", payload)
+      : await fetch("/api/watchers", { method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await user.getIdToken()) },
+          body: JSON.stringify(payload) });
     return res.json().catch(() => ({}));
   }, [user]);
 
   const load = useCallback(async () => {
-    if (!user || isNativeShell()) return; // proactive proposals need the server
+    if (!user) return; // app: postman scan on open + push when a card is created
     try {
       const d = await call({ action: "get" });
       const pending = (Array.isArray(d.proposals) ? d.proposals : [])
@@ -81,7 +82,7 @@ export default function ProactiveCards() {
     }
   };
 
-  if (!user || (mounted && isNativeShell()) || keyboardOpen || (!cards.length && !note)) return null;
+  if (!user || keyboardOpen || (!cards.length && !note)) return null;
   // Phone shows ONE card at a time (the rest wait their turn); PC shows up to three.
   const visible = mounted && window.innerWidth < 768 ? cards.slice(0, 1) : cards; // mounted guard: window width never shapes the first render
   const queued = cards.length - visible.length;

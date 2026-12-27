@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Check, Clock, Globe, Plus, ShieldCheck, Sparkles } from "lucide-react";
 import BotAvatar from "@/components/BotAvatar";
 import { useAuth } from "@/lib/auth-context";
+import { isNativeShell } from "@/lib/app-home";
+import { postmanFetch } from "@/lib/postman-client";
 import { BUILTIN } from "@/lib/marketplace-data";
 import { CONNECTORS, KIND_LABEL, permsOf, scheduleText, type Listing } from "@/lib/marketplace-core";
 import { gradientArt } from "@/lib/gradient-art";
@@ -54,7 +56,7 @@ export default function ListingPage({ id }: { id: string }) {
   useEffect(() => {
     if (builtin) return;
     let alive = true;
-    fetch("/api/marketplace").then((r) => r.json()).then((d) => { if (alive) setCommunity(Array.isArray(d.items) ? d.items : []); }).catch(() => { if (alive) setCommunity([]); });
+    (isNativeShell() ? postmanFetch("/marketplace", { action: "list" }) : fetch("/api/marketplace")).then((r) => r.json()).then((d) => { if (alive) setCommunity(Array.isArray(d.items) ? d.items : []); }).catch(() => { if (alive) setCommunity([]); });
     return () => { alive = false; };
   }, [builtin]);
 

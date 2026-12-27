@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { isNativeShell } from "@/lib/app-home";
+import { postmanFetch } from "@/lib/postman-client";
 
 // Remote images are only shown from these hosts (a model-written image URL can otherwise leak data in its query string).
 const IMG_HOSTS = [
@@ -38,11 +40,13 @@ export function useImageUrl(src: string | undefined): { url: string | null; fail
           if (path.includes("..")) throw new Error("bad path");
           const hit = urlCache.get(path);
           if (hit) { if (!dead) setUrl(hit); return; }
-          const res = await fetch("/api/media", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "url", path }),
-          });
+          const res = isNativeShell()
+            ? await postmanFetch("/media", { action: "url", path })
+            : await fetch("/api/media", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "url", path }),
+              });
           const d = await res.json().catch(() => ({}));
           if (!res.ok || !d.url) throw new Error("no url");
           urlCache.set(path, String(d.url));

@@ -115,6 +115,12 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // always-on background jobs: written ONLY by the postman runner (service
+    // account bypasses rules); the owner watches live and decides through the
+    // postman. The sealed always-on key lives in vault (unlisted = server only).
+    match /users/{uid}/alwaysJobs/{document=**} { allow read: if isOwner(uid); allow write: if false; }
+    match /users/{uid}/alwaysOn/{document=**}   { allow read: if isOwner(uid); allow write: if false; }
+
     match /users/{uid}/billing/plan {
       allow read: if isOwner(uid);
       allow write: if false;

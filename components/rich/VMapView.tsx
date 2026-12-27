@@ -6,6 +6,8 @@
 // Tiles come from OUR server (/api/vmaps/tiles), so the map works on a VM / local network with no outside map host, key or billing.
 import "leaflet/dist/leaflet.css";
 import "./vmaps.css";
+import { isNativeShell } from "@/lib/app-home";
+import { postmanUrl } from "@/lib/postman-client";
 import L from "leaflet";
 import { useEffect, useRef, useState } from "react";
 import { LocateFixed, Maximize2, Minimize2 } from "lucide-react";
@@ -82,7 +84,7 @@ export default function VMapView({ spec, active = null, onPick, height = 288 }: 
     // on a phone one finger scrolls the chat; two fingers move / zoom the map
     const map = L.map(el, { scrollWheelZoom: false, dragging: !touch, zoomControl: true, attributionControl: true, worldCopyJump: true });
     mapRef.current = map;
-    L.tileLayer("/api/vmaps/tiles/{z}/{x}/{y}", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
+    L.tileLayer(isNativeShell() && postmanUrl() ? `${postmanUrl()}/vmaps/tiles/{z}/{x}/{y}` : "/api/vmaps/tiles/{z}/{x}/{y}", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
 
     const timers: number[] = [];
     let raf = 0;

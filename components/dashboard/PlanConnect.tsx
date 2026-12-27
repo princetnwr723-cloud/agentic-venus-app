@@ -99,7 +99,7 @@ export default function PlanConnect({ engine, onConnected }: { engine: "claude-p
           <Logo name={isClaude ? "claude" : "chatgpt"} />
           <div>
             <div className="flex items-center gap-1.5 text-[15px] font-semibold"><Check size={16} className="text-emerald-500" /> {isClaude ? "Claude plan connected" : "ChatGPT plan connected"}</div>
-            <p className="text-[12.5px] text-muted">Coworkers now run on your {isClaude ? "Claude Pro/Max" : "ChatGPT Plus/Pro"} plan, through the official tool on your cloud computer. Plan limits apply.</p>
+            <p className="text-[12.5px] text-muted">Connected (beta — live test pending). Coworkers run on your {isClaude ? "Claude Pro/Max" : "ChatGPT Plus/Pro"} plan through the official tool on your cloud computer. Plan limits apply.</p>
           </div>
         </div>
         {onConnected && (
@@ -151,6 +151,7 @@ export default function PlanConnect({ engine, onConnected }: { engine: "claude-p
         </>
       )}
       <p className="flex items-center gap-1.5 text-[12px] text-muted"><ShieldCheck size={14} className="text-emerald-500" /> Your login stays in your own cloud computer. Nothing sends, posts or pays without your approval.</p>
+      <p className="rounded-2xl border border-gold/40 bg-goldSoft px-3 py-2 text-[12px] leading-relaxed text-muted"><b className="text-ink">Beta:</b> connecting works, but a real {isClaude ? "Claude Pro/Max" : "ChatGPT Plus/Pro"} live test is still pending. Until it passes, do not rely on this as your only AI — an API key stays the proven path.</p>
     </div>
   );
 }

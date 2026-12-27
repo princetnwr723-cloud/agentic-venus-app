@@ -1,14 +1,16 @@
 "use client";
-// The phone's own alarm clock. HONEST STATE (bundled app): there is no server
-// inside the app, so an alarm cannot run a routine by itself — the old code
-// handed the plugin location.origin ("https://localhost" in Capacitor) and
-// its HTTP calls went nowhere. Now: no fake configure, no refresh token given
-// to the plugin for a dead address. A due routine runs when the app is opened
-// (dashboard due check); exact-time background runs need a computer/server.
-// iPhone: same app-open rule.
+// The phone's own alarm clock (Part 3). The Android plugin is configured
+// with the POSTMAN address (real https), arms an alarm-clock alarm per
+// routine, and at the exact second calls postman /api/device/run, which
+// claims the run and pushes this phone. The agent work itself runs in the
+// app with the user's key when the app opens (tap the notification) —
+// postman never holds the user key, so a closed-app completion is never
+// faked. PC app open: the dashboard due timer runs it in the background.
+// iPhone: app-open + push (no exact-alarm plugin).
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { auth } from "@/lib/firebase";
 import { isBundledOrigin } from "@/lib/routine-due-core";
+import { postmanUrl } from "@/lib/postman-client";
 export { dueRoutines, isBundledOrigin } from "@/lib/routine-due-core";
 
 export type SchedulerLog = { t: number; name: string; status: string; lateMs: number };
@@ -51,27 +53,28 @@ const isAndroid = () => { try { return Capacitor.isNativePlatform() && Capacitor
 
 
 export const ROUTINE_APP_NOTE =
-  "In the phone app, a routine runs when you open the app after its time. It does not run by itself in the background here; exact-time runs need AgenticVenus on a computer.";
+  "Exact time: your phone alarm fires on the second, the run is claimed and you get a notification — tap it and the routine runs in the app with your key. If the app is already open (phone or PC), it runs by itself. A fully closed app cannot finish agent work alone, so nothing is faked.";
 
 /** Bundled app: never configure the plugin with a dead localhost address.
  *  Clear any old arming/login the plugin holds, then stop. A real https
  *  origin (website-served app) keeps the old exact-alarm behaviour. */
 export async function setupScheduler(): Promise<number> {
   if (!isAndroid()) return 0;
-  if (isBundledOrigin(location.origin)) {
-    await plugin().clear().catch(() => undefined);
-    return 0;
-  }
   const user = auth.currentUser;
   const apiKey = auth.app.options.apiKey;
   if (!user || !apiKey) return 0;
-  const r = await plugin().configure({ appUrl: location.origin, apiKey, refreshToken: user.refreshToken });
+  // Bundled app: the plugin talks to the postman (real https), which serves
+  // /api/device/plan and /api/device/run. Website-served app: same origin.
+  const appUrl = isBundledOrigin(location.origin) ? postmanUrl() : location.origin;
+  if (!appUrl) { await plugin().clear().catch(() => undefined); return 0; }
+  const r = await plugin().configure({ appUrl, apiKey, refreshToken: user.refreshToken });
   return r.armed;
 }
 
 /** Re-arm alarms after a routine change. Bundled app: nothing to arm. */
 export async function resyncScheduler(): Promise<number> {
-  if (!isAndroid() || isBundledOrigin(location.origin)) return 0;
+  if (!isAndroid()) return 0;
+  if (isBundledOrigin(location.origin) && !postmanUrl()) return 0;
   try { return (await plugin().sync()).armed; } catch { return 0; }
 }
 
@@ -82,7 +85,7 @@ export async function schedulerStatus(): Promise<SchedulerStatus> {
   }
   try {
     const s = await plugin().status();
-    return { ...s, log: s.log ?? [], appOpenOnly: isBundledOrigin(location.origin) };
+    return { ...s, log: s.log ?? [], appOpenOnly: isBundledOrigin(location.origin) && !postmanUrl() };
   } catch {
     // an older APK does not contain the scheduler: say so instead of failing
     return { platform: "android", configured: false, exactAlarm: false, batteryUnrestricted: false, notifications: true, needsAutostart: false, armed: 0, nextAt: 0, lastSync: 0, log: [], unavailable: true };

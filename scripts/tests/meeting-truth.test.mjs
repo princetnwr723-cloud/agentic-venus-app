@@ -90,7 +90,7 @@ test("a meeting link with an order to join is always the meeting bot (the bug: t
 });
 test("wiring: the chat sends a meeting link to the meeting bot BEFORE computer mode and the 'understand' step; the cloud browser refuses meeting links", () => {
   const page = read("app/dashboard/page.tsx"), mission = read("lib/tools/mission.ts");
-  const iJoin = page.indexOf("meetingJoinRequest(text)"), iPure = page.indexOf("if (analysis.pureCommand)"), iComputer = page.indexOf("if (e2bKey && computerMode)"), iUnderstand = page.indexOf("await understand(");
+  const iJoin = page.indexOf("meetingJoinRequest(text)"), iPure = page.indexOf("if (analysis.pureCommand)"), iComputer = page.indexOf("if (hasCloud() && computerMode)"), iUnderstand = page.indexOf("await understand(");
   assert.ok(iJoin > 0 && iJoin < iPure && iJoin < iComputer && iJoin < iUnderstand, "the meeting route comes first");
   assert.match(page, /action: "join", url/);
   assert.match(mission, /The cloud browser was NOT used/);

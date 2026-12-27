@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { ChevronLeft } from "lucide-react";
 import ComposioHub from "./ComposioHub";
+import McpServers from "./McpServers";
 
 /** The Connectors window inside a chat: apps for THIS coworker, or shared with every chat. */
 export default function ConnectorsModal({
@@ -34,6 +35,7 @@ export default function ConnectorsModal({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <ComposioHub mode="chat" chatId={chatId} chatName={chatName} getToken={getToken} onChanged={onChanged} />
+          <McpServers />
         </div>
       </div>
     </div>

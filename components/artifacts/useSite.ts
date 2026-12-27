@@ -3,6 +3,8 @@
 // the custom domain (Pro) and Supabase. One hook, so the windows never disagree.
 import { useCallback, useEffect, useState } from "react";
 import type { Artifact } from "@/lib/artifacts";
+import { isNativeShell } from "@/lib/app-home";
+import { postmanFetch } from "@/lib/postman-client";
 
 export type SiteSettings = { title: string; description: string; emoji: string; supabaseUrl: string; supabaseKey: string; trackVisits: boolean; customDomain: string };
 export type Site = { slug: string; url: string; title: string; views: number; updatedAt: number; settings: SiteSettings };
@@ -10,7 +12,9 @@ export type Stats = { totals: { views: number; uniques: number; today: number; w
 export type DnsRecord = { type: string; name: string; value: string; note: string };
 
 export async function siteApi<T = any>(body: Record<string, unknown>): Promise<T> {
-  const r = await fetch("/api/sites", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = isNativeShell()
+    ? await postmanFetch("/sites", body)
+    : await fetch("/api/sites", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(d?.error || `Failed (HTTP ${r.status}).`), { status: r.status });
   return d as T;

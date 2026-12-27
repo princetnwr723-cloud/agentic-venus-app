@@ -3,6 +3,8 @@
 // A download link is only a short-lived key to that path, so the chat never keeps a link: every card asks the
 // server for a fresh one when it needs it. That is why a file shown in the chat keeps opening, also months later.
 import { extOf, kindOf, type AttachKind } from "@/lib/attachments";
+import { isNativeShell } from "@/lib/app-home";
+import { postmanFetch } from "@/lib/postman-client";
 
 export type ChatFile = { path: string; name: string; ext: string; kind: AttachKind; size?: string };
 
@@ -76,10 +78,12 @@ export async function freshLink(uid: string, path: string, download?: string): P
   const key = `${path}|${download ?? ""}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.t < 40 * 60_000) return hit.url;
-  const res = await fetch("/api/media", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "url", uid, path, download }),
-  });
+  const res = isNativeShell()
+    ? await postmanFetch("/media", { action: "url", path, download })
+    : await fetch("/api/media", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "url", uid, path, download }),
+      });
   const d = await res.json().catch(() => ({}));
   if (!res.ok || !d?.url) throw new Error(d?.error || "Could not open the file.");
   cache.set(key, { url: String(d.url), t: Date.now() });

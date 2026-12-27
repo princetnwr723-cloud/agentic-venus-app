@@ -103,7 +103,7 @@ export async function setRoutineEnabled(uid: string, id: string, enabled: boolea
 }
 
 export async function recordManualRun(uid: string, id: string, result: string) {
-  await updateDoc(routineDoc(uid, id), { lastRunAt: Date.now(), lastResult: result.slice(0, 200) });
+  await updateDoc(routineDoc(uid, id), { lastRunAt: Date.now(), lastResult: result.slice(0, 200), waitingApp: false, leaseUntil: 0, activeRunId: "" });
 }
 
 export async function deleteRoutine(uid: string, id: string) {

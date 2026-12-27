@@ -7,8 +7,9 @@ import { Check, Copy, Mail } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { isNativeShell } from "@/lib/app-home";
+import { postmanFetch } from "@/lib/postman-client";
 
-type Status = {
+type Status = { note?: string;
   configured: boolean;
   address: string | null;
   coworkers: Array<{ name: string; address: string }>;
@@ -22,16 +23,17 @@ export default function CoworkerEmailCard({ chatId, compact = false }: { chatId?
   const [copied, setCopied] = useState("");
 
   useEffect(() => {
-    if (isNativeShell()) { setNote("Coworker email is not set up yet. It needs the email setup on a computer first; nothing is lost."); return; }
     if (!user) return;
     let live = true;
     (async () => {
       try {
-        const res = await fetch("/api/coworker-email", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await user.getIdToken()) },
-          body: JSON.stringify({ action: "status", chatId: chatId ?? "" }),
-        });
+        const res = isNativeShell()
+          ? await postmanFetch("/coworker-email", { action: "status", chatId: chatId ?? "" })
+          : await fetch("/api/coworker-email", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await user.getIdToken()) },
+              body: JSON.stringify({ action: "status", chatId: chatId ?? "" }),
+            });
         // Bundled app: this can be fallback HTML with a 200. Only a real
         // status shape is trusted; anything else is the calm not-set-up card.
         const d = await res.json().catch(() => null);
@@ -45,6 +47,7 @@ export default function CoworkerEmailCard({ chatId, compact = false }: { chatId?
                   .map((c: { name?: unknown; address?: unknown }) => ({ name: String(c.name ?? ""), address: String(c.address ?? "") }))
                   .filter((c: { address: string }) => c.address)
               : [],
+            note: typeof d.note === "string" ? d.note : undefined,
             usage: d.usage && typeof d.usage === "object"
               ? { dayCount: Number(d.usage.dayCount) || 0, monthCount: Number(d.usage.monthCount) || 0, warn: d.usage.warn === true, text: String(d.usage.text ?? "") }
               : null,
@@ -83,7 +86,7 @@ export default function CoworkerEmailCard({ chatId, compact = false }: { chatId?
             {st.address ? <> — this one will be <span className="font-medium text-ink">{st.address}</span></> : null}.
             Mail to that address lands in the chat, and replies always need your approval.
           </p>
-          <p className="mt-2 text-[13px] text-muted">Setup takes about 10 minutes: follow <span className="font-medium text-ink">docs/RESEND_SETUP.md</span> in the project.</p>
+          <p className="mt-2 text-[13px] text-muted">{st.note ?? "Setup takes about 10 minutes: follow docs/RESEND_SETUP.md in the project."}</p>
         </>
       )}
       {st?.configured && (

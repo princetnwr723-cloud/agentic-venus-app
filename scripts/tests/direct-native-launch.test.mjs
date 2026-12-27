@@ -148,13 +148,14 @@ test("scheduler: bundled origin detected, due routines only", () => {
   assert.match(sched, /isBundledOrigin\(location\.origin\)/);
 });
 
-test("native wiring: dashboard direct chat, no server run, tools honest empty", () => {
+test("native wiring: dashboard direct chat, no server run, tools via postman", () => {
   const dash = read("app/dashboard/page.tsx");
   assert.match(dash, /directChat\(/);
   assert.match(dash, /directChatStream\(/);
   assert.match(dash, /if \(isNativeShell\(\)\) return false; \/\/ no server in the bundled app/);
-  assert.match(dash, /Tools do not run inside the phone app yet/);
-  assert.match(dash, /Composio has 2,500 tools/);
+  assert.match(dash, /postmanFetch\("\/tools"/); // Composio/meeting/channel/MCP tools run via postman
+  assert.ok(!dash.includes("Tools do not run inside the phone app yet"));
+  assert.match(dash, /Composio, 2,500 tools/);
   assert.match(read("lib/local-keys.ts"), /testDirectKey/);
   assert.match(read("lib/billing-client.ts"), /billingStateFetch/);
   assert.match(read("components/dashboard/TrialBanner.tsx"), /billingPortalFetch/);
@@ -169,8 +170,8 @@ test("native honest surfaces: marketplace dialog, email, dive, voice, routines, 
   assert.ok(!read("components/dashboard/CoworkerEmailCard.tsx").includes("coming in the app"));
   assert.match(read("components/dashboard/Sidebar.tsx"), /!nativeApp/);
   assert.match(read("components/dashboard/SettingsModal.tsx"), /Venus Dive is for Windows and Mac/);
-  assert.match(read("components/dashboard/CallButton.tsx"), /voice calls need the server/);
-  assert.match(read("components/dashboard/RoutinesPanel.tsx"), /Channel delivery is not available in the phone app yet/);
+  assert.match(read("components/dashboard/CallButton.tsx"), /voiceTurn/); // Part 3: voice runs in the app (mic + user key / device speech), no fake server call
+  assert.ok(!read("components/dashboard/RoutinesPanel.tsx").includes("Channel delivery is not available in the phone app yet")); // channels deliver via postman
   assert.match(read("lib/tools/visual.ts"), /no house\/env key fallback/);
   assert.ok(!read("lib/tools/visual.ts").includes("process.env.OPENAI_API_KEY"));
   assert.ok(!read("lib/tools/visual.ts").includes("process.env.GEMINI_API_KEY"));

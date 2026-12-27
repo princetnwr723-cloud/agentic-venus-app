@@ -8,12 +8,13 @@ import { useRouter } from "next/navigation";
 import {
   Activity, Archive, Bell, ChevronLeft, ChevronRight, CreditCard, Hand, HelpCircle, Keyboard,
   KeyRound, Layers, LayoutGrid, LogOut, MessageCircle, Paintbrush, Plug, Search,
-  Mail, SlidersHorizontal, Smartphone, Trash2, User, Video, Wallet, X,
+  Mail, Moon, SlidersHorizontal, Smartphone, Trash2, User, Video, Wallet, X,
 } from "lucide-react";
 import AboutModal from "@/components/dashboard/AboutModal";
 import VenusDiveLogo from "@/components/VenusDiveLogo";
 import KeysSection from "@/components/settings/KeysSection";
 import CoworkerEmailCard from "@/components/dashboard/CoworkerEmailCard";
+import AlwaysOnCard from "@/components/dashboard/AlwaysOnCard";
 import { AccountSection, AppearanceSection, DownloadsSection, GeneralSection, PlansSection, ToolsSection, UsageSection } from "@/components/settings/sections";
 import { ArchivedSection, NotificationsSection, ShortcutsSection, WalletSection, WorkspacesSection } from "@/components/settings/sections2";
 import { useAccess } from "@/lib/billing-client";
@@ -22,13 +23,13 @@ import type { Chat } from "@/lib/chats";
 import { isNativeShell } from "@/lib/app-home";
 import { toast } from "@/lib/toast";
 
-export type SettingsSection = "general" | "notifications" | "account" | "appearance" | "usage" | "plans" | "wallet" | "keys" | "workspaces" | "tools" | "shortcuts" | "downloads" | "archived" | "email";
+export type SettingsSection = "general" | "notifications" | "account" | "appearance" | "usage" | "plans" | "wallet" | "keys" | "workspaces" | "tools" | "shortcuts" | "downloads" | "archived" | "email" | "alwayson";
 
 const TITLES: Record<SettingsSection, string> = {
   general: "General", notifications: "Notifications", account: "Account", appearance: "Appearance",
   usage: "Usage", plans: "Plans", wallet: "Wallet", keys: "Secure credentials store",
   workspaces: "Workspaces", tools: "Skills & apps", shortcuts: "Keyboard shortcuts",
-  downloads: "Devices", archived: "Archived", email: "Coworker email",
+  downloads: "Devices", archived: "Archived", email: "Coworker email", alwayson: "Always-on agent",
 };
 
 type RowDef = {
@@ -52,6 +53,7 @@ const GROUPS: RowDef[][] = [
     { label: "Permissions", icon: icon(Hand), words: "approval rules safety autopilot proposals ask yes no", href: "/control#rules" },
     { label: "Messaging channels", icon: icon(MessageCircle), words: "whatsapp telegram slack discord channels message", href: "/control#channels" },
     { label: "Coworker email", icon: icon(Mail), words: "email address inbox resend forward coworker mail", section: "email" },
+    { label: "Always-on agent", icon: icon(Moon), words: "background closed app routine night always on jobs finish", section: "alwayson" },
   ],
   [
     { label: "Notifications", icon: icon(Bell), words: "alerts sound push phone browser reply buddy", section: "notifications" },
@@ -296,6 +298,7 @@ export default function SettingsModal({
               {view === "tools" && <ToolsSection onClose={onClose} />}
               {view === "downloads" && <DownloadsSection onClose={onClose} />}
               {view === "email" && <CoworkerEmailCard />}
+              {view === "alwayson" && <AlwaysOnCard />}
             </div>
           )}
         </div>

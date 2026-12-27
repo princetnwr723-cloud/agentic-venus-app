@@ -1,6 +1,13 @@
+import { isNativeShell } from "../../../lib/app-home.ts";
+import { cloudBodyFor } from "../../../lib/cloud-route.ts";
+export { cloudBodyFor } from "../../../lib/cloud-route.ts";
+
 /** One small POST helper for the PC panel's routes (the secure fetch adds the sign-in token). */
 export async function pcPost<T = any>(url: string, body: Record<string, unknown>): Promise<T> {
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const cloud = isNativeShell() ? cloudBodyFor(url, body) : null;
+  const res = cloud
+    ? await (await import("@/lib/postman-client")).cloudFetch(cloud)
+    : await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((data as { error?: string })?.error || "Something went wrong.");
   return data as T;

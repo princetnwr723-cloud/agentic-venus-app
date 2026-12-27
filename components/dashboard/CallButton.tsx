@@ -8,6 +8,9 @@ import { listChats } from "@/lib/chats";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { isNativeShell } from "@/lib/app-home";
 import { useMounted } from "@/lib/use-mounted";
+import { useKeys } from "@/lib/keys-context";
+import { postmanFetch } from "@/lib/postman-client";
+import { recordAndTranscribe, voiceMode, voiceTurn } from "@/lib/voice-app";
 
 type Line = { role: "user" | "assistant"; content: string; at: number };
 type Pending = { name: string; args: Record<string, unknown>; summary: string };
@@ -52,6 +55,8 @@ const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAA
 export default function CallButton({ agentName, chatId, variant = "plain" }: { agentName: string; chatId?: string; /** "voice" = the white round waveform button at the end of the message box */ variant?: "plain" | "voice" }) {
   const mounted = useMounted();
   const { user } = useAuth();
+  const { apiKeys } = useKeys();
+  const keysRef = useRef(apiKeys); keysRef.current = apiKeys;
   const t = useStrings();
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("thinking");
@@ -101,6 +106,16 @@ export default function CallButton({ agentName, chatId, variant = "plain" }: { a
 
   const call = useCallback(async (payload: Record<string, unknown>) => {
     if (!user) throw new Error(t.signIn);
+    if (isNativeShell()) {
+      // App voice: mic + user's own key / device speech (lib/voice-app.ts).
+      // Only the finished transcript is recorded, through the postman.
+      if (payload.end) {
+        const res = await postmanFetch("/voice", { action: "end", chatId: chatRef.current, ...payload });
+        return res.json().catch(() => ({ ok: true }));
+      }
+      return voiceTurn({ uid: user.uid, chatId: chatRef.current, agentName, apiKeys: keysRef.current,
+        payload, history: (payload.history as Array<{ role: string; content: string }>) ?? [] });
+    }
     const res = await fetch("/api/voice/web", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${await user.getIdToken()}` },
@@ -126,6 +141,19 @@ export default function CallButton({ agentName, chatId, variant = "plain" }: { a
 
   const listen = useCallback(() => {
     if (!openRef.current || mutedRef.current || phaseRef.current !== "listening" || recRef.current) return;
+    // App + OpenAI key: record the mic and hear with Whisper (user's key).
+    if (isNativeShell() && keysRef.current.openai) {
+      recRef.current = { whisper: true };
+      void recordAndTranscribe(String(keysRef.current.openai), lang())
+        .then((text) => {
+          recRef.current = null;
+          if (!openRef.current || mutedRef.current || phaseRef.current !== "listening") return;
+          if (text.trim()) void handleText(text.trim());
+          else setTimeout(listen, 300);
+        })
+        .catch((e) => { recRef.current = null; setErr(friendlyErrorText(e, t.micDenied)); setCanListen(false); });
+      return;
+    }
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) return;
     const rec = new SR();
@@ -277,7 +305,8 @@ export default function CallButton({ agentName, chatId, variant = "plain" }: { a
     unlockSound(); // must happen before any await
     histRef.current = []; followRef.current = []; setLines([]); setErr(""); setPending(null); pendingRef.current = null;
     startedRef.current = Date.now(); openRef.current = true; mutedRef.current = false; setMuted(false); endingRef.current = false;
-    setCanListen(Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition));
+    setCanListen(isNativeShell() ? voiceMode(keysRef.current).hear !== "type" : Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition));
+    if (isNativeShell()) setErr(voiceMode(keysRef.current).note);
     setOpen(true);
     // the call goes to the agent of THIS chat: the id is given, or found by the agent's name
     let id = chatId || "";
@@ -311,7 +340,7 @@ export default function CallButton({ agentName, chatId, variant = "plain" }: { a
 
   const label = phase === "thinking" ? t.thinking : phase === "speaking" ? t.speaking : muted ? t.muted : t.listening;
 
-  if (mounted && isNativeShell()) return null; // voice calls need the server: no fake button in the phone app
+  void mounted; // voice runs in the app too (mic + user key / device speech); Venus Dive stays PC-only
   return (
     <>
       {variant === "voice" ? (

@@ -15,6 +15,7 @@ import { useChats } from "@/components/surfaces/data";
 import BotAvatar from "@/components/BotAvatar";
 import { useAuth } from "@/lib/auth-context";
 import { useKeys } from "@/lib/keys-context";
+import { pcPost } from "@/components/dashboard/pc/api";
 import { collectArtifacts, type ChatArtifact } from "@/lib/all-artifacts";
 import { KIND_LABEL, extOf } from "@/lib/artifacts";
 import { filesOf } from "@/components/artifacts/CodePanel";
@@ -62,15 +63,9 @@ export default function LibraryView() {
   const [path, setPath] = useState("");
   const [items, setItems] = useState<FsItem[] | null>(null);
   const [fsError, setFsError] = useState("");
-  const fsCall = useCallback(async (body: Record<string, unknown>) => {
-    const res = await fetch("/api/e2b/fs", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ apiKey: e2bKey ?? "", sandboxId: pcSandboxId, ...body }),
-    });
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(d?.error || `Request failed (HTTP ${res.status}).`);
-    return d;
-  }, [e2bKey, pcSandboxId]);
+  const fsCall = useCallback(async (body: Record<string, unknown>) =>
+    pcPost<any>("/api/e2b/fs", { apiKey: e2bKey ?? "", sandboxId: pcSandboxId, ...body }),
+  [e2bKey, pcSandboxId]);
 
   const loadFs = useCallback(async (p: string, query: string) => {
     if (!pcSandboxId) return;

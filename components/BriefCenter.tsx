@@ -5,6 +5,7 @@ import { useAuth } from "@/lib/auth-context";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { isNativeShell } from "@/lib/app-home";
 import { useMounted } from "@/lib/use-mounted";
+import { postmanFetch } from "@/lib/postman-client";
 
 type State = {
   settings: { enabled: boolean; hour: number; minute: number; tz: string };
@@ -22,10 +23,12 @@ export function useBrief() {
   const [seen, setSeen] = useState(0);
 
   const send = useCallback(async (action: string, extra: Record<string, unknown> = {}) => {
-    if (!user || isNativeShell()) return; // morning brief needs the server
+    if (!user) return; // app: postman composes the brief from real stored data on open
     setBusy(true); setError("");
     try {
-      const res = await fetch("/api/brief", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid: user.uid, action, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, locale: navigator.language, ...extra }) });
+      const body = { uid: user.uid, action, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, locale: navigator.language, ...extra };
+      const res = isNativeShell() ? await postmanFetch("/brief", body)
+        : await fetch("/api/brief", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const d = await res.json();
       if (!res.ok || !d.ok) throw new Error(d.error || "Request failed.");
       setData(d);
@@ -58,7 +61,7 @@ export type Brief = ReturnType<typeof useBrief>;
 export default function BriefCard({ brief }: { brief: Brief }) {
   const mounted = useMounted();
   const { data, busy, error, send } = brief;
-  if (mounted && isNativeShell()) return null; // honest empty: no brief in the phone app yet
+  void mounted; // brief works in the app (app-open sync + Send now; exact-time background needs the app open or a push tap)
   const s = data?.settings;
   return (
     <section aria-label="Daily brief" className="mb-2 rounded-2xl border border-line p-3 text-[13px] text-ink">

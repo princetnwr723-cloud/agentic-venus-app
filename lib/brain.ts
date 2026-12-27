@@ -36,36 +36,96 @@ export type Verdict = "pass" | "partial" | "fail";
 async function nativeBrain<T = any>(s: Scope, action: string, extra: Record<string, unknown>): Promise<T> {
   const base = doc(db, "users", s.uid, "chats", s.chatId);
   const memRef = doc(base, "brain", "memories");
+  const ownerRef = doc(db, "users", s.uid, "brain", "owner");
+  const settingsRef = doc(db, "users", s.uid, "brain", "settings");
   const readItems = async (): Promise<Memory[]> => ((await getDoc(memRef)).data()?.items ?? []) as Memory[];
   const writeItems = async (items: Memory[]) => { await setDoc(memRef, { items: JSON.parse(JSON.stringify(items.slice(0, 200))) }); };
+  const readOwner = async (): Promise<Memory[]> => ((await getDoc(ownerRef).catch(() => null))?.data()?.items ?? []) as Memory[];
+  const writeOwner = async (items: Memory[]) => { await setDoc(ownerRef, { items: JSON.parse(JSON.stringify(items.slice(0, 120))) }); };
+  const shareOn = async () => (await getDoc(settingsRef).catch(() => null))?.data()?.shareOwnerProfile !== false;
+  const cleanText = (v: unknown, n = 400) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+  const secretish = (t: string) => /(api[_ ]?key|password|secret|token)\s*[:=]/i.test(t) || /sk-[A-Za-z0-9_-]{16,}/.test(t);
+  const skillRef = async (nameOrId: string) => {
+    const snap = await getDocs(collection(base, "skills"));
+    const hit = snap.docs.find((d) => d.id === nameOrId || String((d.data() as Skill).name).toLowerCase() === nameOrId.toLowerCase());
+    return hit ? { ref: hit.ref, skill: hit.data() as Skill } : null;
+  };
   switch (action) {
     case "load": {
-      const [items, skillsSnap, filesSnap] = await Promise.all([
+      const [items, skillsSnap, filesSnap, owner, share] = await Promise.all([
         readItems().catch(() => [] as Memory[]),
         getDocs(collection(base, "skills")).catch(() => null),
         getDoc(doc(base, "brain", "files")).catch(() => null),
+        readOwner().catch(() => [] as Memory[]),
+        shareOn().catch(() => true),
       ]);
       const f = filesSnap?.data() as { soul?: string; memory?: string } | undefined;
       return {
         memories: items,
         skills: skillsSnap ? skillsSnap.docs.map((d) => d.data()) : [],
         files: f?.soul || f?.memory ? { soul: String(f.soul ?? ""), memory: String(f.memory ?? "") } : null,
-        owner: [], shareOwner: true,
+        owner: share ? owner : [], shareOwner: share,
       } as T;
     }
     case "mem_get": return { items: await readItems() } as T;
+    case "owner_get": return { items: await readOwner(), shareOwnerProfile: await shareOn() } as T;
+    case "owner_settings":
+      await setDoc(settingsRef, { shareOwnerProfile: extra.shareOwnerProfile !== false, updatedAt: Date.now() }, { merge: true });
+      return { ok: true, shareOwnerProfile: extra.shareOwnerProfile !== false } as T;
+    case "owner_add": {
+      const text = cleanText(extra.text, 600);
+      if (text.length < 3 || secretish(text)) throw new Error("Write the fact first (secrets are never saved in memory).");
+      const items = await readOwner();
+      const mem: Memory = { id: "m" + Date.now().toString(36), text, at: Date.now(), kind: "profile", weight: 3 };
+      await writeOwner([...items.filter((i) => i.text.toLowerCase() !== text.toLowerCase()), mem]);
+      return { mem, item: mem } as T;
+    }
+    case "owner_remove": {
+      const items = await readOwner();
+      const left = items.filter((i) => i.id !== String(extra.id ?? ""));
+      await writeOwner(left);
+      return { ok: true, removed: left.length !== items.length } as T;
+    }
+    case "owner_update": case "mem_update": {
+      const text = cleanText(extra.text, 600);
+      if (text.length < 3 || secretish(text)) throw new Error("Write the fact first (secrets are never saved in memory).");
+      const isOwner = action === "owner_update";
+      const items = isOwner ? await readOwner() : await readItems();
+      const next = items.map((i) => i.id === String(extra.id ?? "") ? { ...i, text, at: Date.now() } : i);
+      if (isOwner) await writeOwner(next); else await writeItems(next);
+      return { ok: true, items: next } as T;
+    }
     case "mem_add": {
-      const text = String(extra.text ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
-      if (text.length < 3) return { mem: null } as T;
+      const text = cleanText(extra.text);
+      if (text.length < 3 || secretish(text)) return { mem: null } as T;
+      const kind = (extra.kind as MemoryKind) ?? "fact";
+      if (kind === "profile" && await shareOn().catch(() => true)) {
+        const items = await readOwner();
+        const hit = items.find((i) => i.text.toLowerCase() === text.toLowerCase());
+        if (hit) return { mem: hit, scope: "owner" } as T;
+        const mem: Memory = { id: "m" + Date.now().toString(36), text, at: Date.now(), auto: Boolean(extra.auto), kind, weight: Number(extra.weight) || 3 };
+        await writeOwner([...items, mem]);
+        return { mem, scope: "owner" } as T;
+      }
       const items = await readItems();
       const hit = items.find((i) => i.text.toLowerCase() === text.toLowerCase());
       if (hit) return { mem: hit } as T;
-      const mem: Memory = { id: "m" + Date.now().toString(36), text, at: Date.now(), auto: Boolean(extra.auto), kind: (extra.kind as MemoryKind) ?? "fact", weight: Number(extra.weight) || 1 };
+      const mem: Memory = { id: "m" + Date.now().toString(36), text, at: Date.now(), auto: Boolean(extra.auto), kind, weight: Number(extra.weight) || 1 };
       await writeItems([mem, ...items]);
       return { mem } as T;
     }
+    case "mem_merge": {
+      const remove = new Set((Array.isArray(extra.removeIds) ? extra.removeIds : []).map(String));
+      const merged = (Array.isArray(extra.merged) ? extra.merged : []).slice(0, 60)
+        .map((m: any, i: number) => ({ id: "mm" + Date.now().toString(36) + i, text: cleanText(m?.text),
+          at: Date.now(), auto: true, kind: (m?.kind as MemoryKind) ?? "fact", weight: Number(m?.weight) || 1 }))
+        .filter((m: Memory) => m.text.length >= 3 && !secretish(m.text));
+      const items = await readItems();
+      await writeItems([...merged, ...items.filter((i) => !remove.has(i.id))]);
+      return { ok: true, merged: merged.length } as T;
+    }
     case "role_set": {
-      const text = String(extra.text ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
+      const text = cleanText(extra.text);
       const rest = (await readItems()).filter((i) => i.kind !== "role");
       const role: Memory | null = text ? { id: "role", text, at: Date.now(), kind: "role", weight: 3 } : null;
       await writeItems(role ? [role, ...rest] : rest);
@@ -82,7 +142,20 @@ async function nativeBrain<T = any>(s: Scope, action: string, extra: Record<stri
       const items = await readItems();
       const left = items.filter((i) => i.kind === "role" || !i.text.toLowerCase().includes(q));
       await writeItems(left);
-      return { removed: items.length - left.length } as T;
+      const owner = await readOwner().catch(() => [] as Memory[]);
+      const ownerLeft = owner.filter((i) => !i.text.toLowerCase().includes(q));
+      if (ownerLeft.length !== owner.length) await writeOwner(ownerLeft).catch(() => {});
+      return { removed: (items.length - left.length) + (owner.length - ownerLeft.length) } as T;
+    }
+    case "files_log": {
+      const line = cleanText(extra.line, 320);
+      if (line.length < 3 || secretish(line)) return { ok: true } as T;
+      const ref = doc(base, "brain", "files");
+      const cur = (await getDoc(ref).catch(() => null))?.data() as { soul?: string; memory?: string } | undefined;
+      const stamp = new Date().toISOString().slice(0, 10);
+      const memory = `${String(cur?.memory ?? "").trim()}\n- ${stamp}: ${line}`.trim().slice(-20000);
+      await setDoc(ref, { memory, updatedAt: Date.now() }, { merge: true });
+      return { ok: true } as T;
     }
     case "skill_put": {
       const k = (extra.skill ?? {}) as Record<string, any>;
@@ -97,9 +170,13 @@ async function nativeBrain<T = any>(s: Scope, action: string, extra: Record<stri
           ...old, id, name,
           description: String(k.description ?? "").trim().slice(0, 300) || old?.description || name,
           instructions,
+          ...(old?.instructions && old.instructions !== instructions ? { prev: old.instructions } : {}),
           ...(k.source ? { source: String(k.source).slice(0, 300) } : {}),
           ...(Array.isArray(k.tags) && k.tags.length ? { tags: k.tags.map(String).slice(0, 6) } : {}),
           ...(k.auto ? { auto: true } : {}),
+          ...(typeof k.trial === "boolean" ? { trial: k.trial } : {}),
+          ...(k.files && typeof k.files === "object" ? { files: k.files } : {}),
+          ...(k.resetStats ? { uses: 0, wins: 0, fails: 0 } : {}),
           version: (old?.version ?? 0) + 1, updatedAt: Date.now(),
         };
         tx.set(ref, JSON.parse(JSON.stringify(next)));
@@ -110,14 +187,88 @@ async function nativeBrain<T = any>(s: Scope, action: string, extra: Record<stri
     case "skill_del": await deleteDoc(doc(base, "skills", String(extra.id ?? ""))); return { ok: true } as T;
     case "skill_patch": {
       const patch = (extra.patch ?? {}) as Record<string, unknown>;
-      const upd: Record<string, unknown> = {};
+      const ref = doc(base, "skills", String(extra.id ?? ""));
+      const upd: Record<string, unknown> = { updatedAt: Date.now() };
       if (typeof patch.disabled === "boolean") upd.disabled = patch.disabled;
       if (typeof patch.trial === "boolean") upd.trial = patch.trial;
-      if (Object.keys(upd).length) await setDoc(doc(base, "skills", String(extra.id ?? "")), upd, { merge: true });
+      if (patch.incUses === true) {
+        const cur = (await getDoc(ref).catch(() => null))?.data() as Skill | undefined;
+        upd.uses = Number(cur?.uses ?? 0) + 1;
+      }
+      await setDoc(ref, upd, { merge: true });
       return { ok: true } as T;
     }
+    case "skill_edit": {
+      const found = await skillRef(String(extra.name ?? ""));
+      if (!found) throw new Error("That skill was not found.");
+      const oldStr = String(extra.oldStr ?? ""), newStr = String(extra.newStr ?? "");
+      if (!oldStr) throw new Error("Tell me the exact text to replace.");
+      const file = String(extra.file ?? "");
+      const apply = (text: string) => {
+        if (!text.includes(oldStr)) throw new Error("That exact text is not in the skill. Copy it exactly, then try again.");
+        return extra.replaceAll ? text.split(oldStr).join(newStr) : text.replace(oldStr, newStr);
+      };
+      const next: Skill = file
+        ? { ...found.skill, files: { ...(found.skill.files ?? {}), [file]: apply(String(found.skill.files?.[file] ?? "")) } }
+        : { ...found.skill, prev: found.skill.instructions, instructions: apply(found.skill.instructions) };
+      next.version = (found.skill.version ?? 1) + 1; next.updatedAt = Date.now();
+      await setDoc(found.ref, JSON.parse(JSON.stringify(next)));
+      return { skill: next } as T;
+    }
+    case "skill_rollback": {
+      const found = await skillRef(String(extra.name ?? ""));
+      if (!found?.skill.prev) throw new Error("There is no earlier version to go back to.");
+      const next: Skill = { ...found.skill, instructions: found.skill.prev, prev: found.skill.instructions,
+        version: (found.skill.version ?? 1) + 1, updatedAt: Date.now() };
+      await setDoc(found.ref, JSON.parse(JSON.stringify(next)));
+      return { skill: next } as T;
+    }
+    case "skill_file_put": {
+      const found = await skillRef(String(extra.name ?? ""));
+      if (!found) throw new Error("That skill was not found.");
+      const path = String(extra.path ?? "").slice(0, 120);
+      if (!/^[A-Za-z0-9._/-]+$/.test(path)) throw new Error("That file name looks wrong.");
+      const next: Skill = { ...found.skill, files: { ...(found.skill.files ?? {}), [path]: String(extra.content ?? "").slice(0, 60000) },
+        version: (found.skill.version ?? 1) + 1, updatedAt: Date.now() };
+      await setDoc(found.ref, JSON.parse(JSON.stringify(next)));
+      return { skill: next } as T;
+    }
+    case "skill_file_del": {
+      const found = await skillRef(String(extra.name ?? ""));
+      if (!found) return { ok: true } as T;
+      const files = { ...(found.skill.files ?? {}) };
+      delete files[String(extra.path ?? "")];
+      await setDoc(found.ref, { files, updatedAt: Date.now() }, { merge: true });
+      return { ok: true } as T;
+    }
+    case "skill_outcome": case "skill_feedback": {
+      const events: string[] = [];
+      const pass = action === "skill_feedback" ? Number(extra.thumbs) > 0 : String(extra.verdict) === "pass";
+      const ids = action === "skill_feedback"
+        ? (await Promise.all((Array.isArray(extra.names) ? extra.names : []).map(async (n) => (await skillRef(String(n)))?.skill.id))).filter(Boolean) as string[]
+        : (Array.isArray(extra.ids) ? extra.ids.map(String) : []);
+      for (const id of ids.slice(0, 10)) {
+        const ref = doc(base, "skills", id);
+        const cur = (await getDoc(ref).catch(() => null))?.data() as Skill | undefined;
+        if (!cur) continue;
+        const wins = Number(cur.wins ?? 0) + (pass ? 1 : 0);
+        const fails = Number(cur.fails ?? 0) + (pass ? 0 : 1);
+        const upd: Record<string, unknown> = { wins, fails, updatedAt: Date.now() };
+        if (cur.trial && wins >= 3 && fails === 0) { upd.trial = false; events.push(`promoted skill: ${cur.name}`); }
+        if (!cur.trial && fails >= 3 && fails > wins * 2) { upd.disabled = true; events.push(`paused skill: ${cur.name}`); }
+        await setDoc(ref, upd, { merge: true });
+      }
+      return { events } as T;
+    }
+    case "legacy": {
+      const [m, k] = await Promise.all([
+        getDoc(doc(db, "users", s.uid, "brain", "memories")).catch(() => null),
+        getDocs(collection(db, "users", s.uid, "skills")).catch(() => null),
+      ]);
+      return { memories: m?.data()?.items ?? [], skills: k ? k.docs.map((d) => d.data()) : [] } as T;
+    }
     default:
-      throw new Error("This memory action is not available in the phone app yet. Your chats and saved memory are safe.");
+      throw new Error("That memory action is not available here. Your chats and saved memory are safe.");
   }
 }
 

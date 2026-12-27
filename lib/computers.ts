@@ -1,4 +1,6 @@
 import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { isNativeShell } from "@/lib/app-home";
+import { cloudFetch } from "@/lib/postman-client";
 import { db } from "@/lib/firebase";
 
 type Env = { uid: string; e2bKey: string };
@@ -8,6 +10,15 @@ const seen = new Map<string, { t: number; key: string }>();
 let timer: ReturnType<typeof setInterval> | null = null;
 
 async function post(url: string, body: Record<string, unknown>) {
+  // App: cloud-PC calls go to the postman (owner key there); computer-setup
+  // ping becomes a warm, create becomes a wake.
+  if (isNativeShell()) {
+    const action = url.endsWith("/pause") ? "pause" : url.endsWith("/create") ? "wake" : "warm";
+    const res = await cloudFetch({ action, sandboxId: body.sandboxId });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || "Request failed.");
+    return data;
+  }
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const text = await res.text();
   let data: any = {};
@@ -32,7 +43,7 @@ function ensureTimer() {
 
 /** Call whenever a computer is used. 2 minutes without use → it is paused automatically (saves money). */
 export function touch(sandboxId: string | null | undefined, e2bKey: string) {
-  if (!sandboxId || !e2bKey) return;
+  if (!sandboxId || !(e2bKey || isNativeShell())) return;
   seen.set(sandboxId, { t: Date.now(), key: e2bKey });
   ensureTimer();
 }

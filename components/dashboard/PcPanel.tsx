@@ -46,6 +46,8 @@ import type { AvatarColor } from "@/lib/bots";
 import { friendlyErrorText, pcCalmStatus } from "@/lib/friendly-error";
 import { frameVerdict, initialLiveView, liveViewStep, type LiveViewMachine } from "@/lib/black-frame-core";
 import { browserFillGeometry, isRealBoxChange } from "@/lib/login-flow-core";
+import { isNativeShell } from "@/lib/app-home";
+import { pcPost } from "@/components/dashboard/pc/api";
 
 /** Live clock in the person's own time zone (the browser's, so it matches the sandbox, which is created with the same zone). */
 function useClock() {
@@ -553,17 +555,13 @@ export default function PcPanel({
   const liveRef = useRef(liveView);
   liveRef.current = liveView;
   useEffect(() => {
-    if (!src || !apiKey || !sandboxId || status !== "ready") return;
+    if (!src || !(apiKey || isNativeShell()) || !sandboxId || status !== "ready") return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const probe = async () => {
       if (stopped) return;
       try {
-        const res = await fetch("/api/e2b/view", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ apiKey, sandboxId }),
-        });
-        const shot = await res.json().catch(() => null);
+        const shot = await pcPost<any>("/api/e2b/view", { apiKey, sandboxId }).catch(() => null);
         if (!stopped && shot?.data) {
           const img = new Image();
           img.onload = () => {
@@ -581,7 +579,7 @@ export default function PcPanel({
               if (verdict === "picture") setFallbackShot(`data:${shot.mediaType};base64,${shot.data}`);
               if (after.state === "fallback" && before.state !== "fallback") {
                 // wake the display and reconnect the stream once per fallback entry
-                void fetch("/api/e2b/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey, sandboxId, action: "wake" }) }).catch(() => {});
+                void pcPost("/api/e2b/view", { apiKey, sandboxId, action: "wake" }).catch(() => {});
                 setFrameKey((k) => k + 1);
               }
             } catch { /* sampling failed: keep the current view */ }
@@ -596,7 +594,11 @@ export default function PcPanel({
   }, [src, apiKey, sandboxId, status]);
 
   const busy = status === "creating" || status === "loading";
-  const ready = hasComputer && status === "ready" && Boolean(apiKey && sandboxId);
+  const [nativeApp, setNativeApp] = useState(false);
+  useEffect(() => { setNativeApp(isNativeShell()); }, []);
+  // Phone/PC app: the owner E2B key lives in the postman, so no user key is
+  // needed here — sandbox + ready status is enough for Files/Terminal/Changes.
+  const ready = hasComputer && status === "ready" && Boolean(sandboxId && (apiKey || nativeApp));
 
   // Split view ONLY at >=1280px, where sidebar (356px) + chat (>=460px) + panel
   // truly fit. Below that (every tablet incl. landscape, and phone) the panel is a
@@ -831,10 +833,10 @@ export default function PcPanel({
 
             {status === "ready" && src && (
               <div className="absolute inset-0 flex flex-col p-2 sm:p-3">
-                {apiKey && sandboxId && (
+                {(apiKey || nativeApp) && sandboxId && (
                   <BrowserBar
                     key={sandboxId}
-                    apiKey={apiKey}
+                    apiKey={apiKey ?? ""}
                     sandboxId={sandboxId}
                     agentName={agentName}
                     cleanView={cleanView}
@@ -936,21 +938,21 @@ export default function PcPanel({
         {/* ---------- Terminal: the person and the agent can run commands; not connected to the browser ---------- */}
         {visited.has("terminal") && (
           <div className={show("terminal") ? "min-h-0 flex-1" : "hidden"}>
-            <TerminalSwitch key={chatId} chatId={chatId} apiKey={ready ? apiKey : undefined} sandboxId={ready ? sandboxId : undefined} onBusyChange={setTerminalBusy} />
+            <TerminalSwitch key={chatId} chatId={chatId} apiKey={ready ? (apiKey ?? "") : undefined} sandboxId={ready ? sandboxId : undefined} onBusyChange={setTerminalBusy} />
           </div>
         )}
 
         {/* ---------- Files ---------- */}
         {visited.has("files") && (
           <div className={show("files") ? "min-h-0 flex-1" : "hidden"}>
-            {ready ? <FilesTab key={sandboxId} apiKey={apiKey as string} sandboxId={sandboxId as string} onBusyChange={setFilesBusy} /> : <NotReady busy={busy} onStart={onStart} what="Files" />}
+            {ready ? <FilesTab key={sandboxId} apiKey={(apiKey ?? "") as string} sandboxId={sandboxId as string} onBusyChange={setFilesBusy} /> : <NotReady busy={busy} onStart={onStart} what="Files" />}
           </div>
         )}
 
         {/* ---------- Changes ---------- */}
         {visited.has("changes") && (
           <div className={show("changes") ? "min-h-0 flex-1" : "hidden"}>
-            {ready ? <ChangesTab key={sandboxId} apiKey={apiKey as string} sandboxId={sandboxId as string} /> : <NotReady busy={busy} onStart={onStart} what="Changes" />}
+            {ready ? <ChangesTab key={sandboxId} apiKey={(apiKey ?? "") as string} sandboxId={sandboxId as string} /> : <NotReady busy={busy} onStart={onStart} what="Changes" />}
           </div>
         )}
       </div>

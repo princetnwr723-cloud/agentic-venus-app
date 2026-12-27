@@ -123,7 +123,7 @@ export default function ChatGptSignIn() {
         </button>
       ) : !status.enabled ? (
         <button disabled className="w-full cursor-not-allowed rounded-md border border-line px-3 py-2 text-xs text-faint">
-          Sign in with ChatGPT is not enabled on this server yet
+          Beta, off for now: OpenAI approval is needed before a hosted paid app can use Sign in with ChatGPT. Use an API key or the ChatGPT plan (Codex) meanwhile.
         </button>
       ) : step === "waiting" ? (
         <div className="space-y-2">

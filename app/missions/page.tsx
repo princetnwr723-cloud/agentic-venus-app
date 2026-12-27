@@ -70,7 +70,7 @@ export default function MissionsPage() {
         <div>
           <Link href="/dashboard" className="mb-2 inline-flex items-center gap-2 text-sm text-muted hover:text-ink"><ArrowLeft size={15} /> Dashboard</Link>
           <h1 className="flex items-center gap-2 text-2xl font-semibold"><Rocket size={22} /> Missions</h1>
-          <p className="mt-1 text-sm text-muted">Long multi-step jobs that run on the server, even after you close the tab. For example: find leads → call each one → update a Google Sheet → send a summary on WhatsApp.</p>
+          <p className="mt-1 text-sm text-muted">Long multi-step jobs. In the app they run with your own AI key while the app is open; progress and approvals land here and in the chat. For example: find leads → call each one → update a Google Sheet → send a summary on WhatsApp.</p>
         </div>
 
         {note && <div className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-sm ${note.kind === "error" ? "border-red-500/30 bg-red-500/5 text-red-500" : "border-emerald-500/30 bg-emerald-500/5 text-emerald-500"}`}>{note.kind === "error" ? <CircleAlert size={17} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={17} className="mt-0.5 shrink-0" />}<span>{note.text}</span></div>}
