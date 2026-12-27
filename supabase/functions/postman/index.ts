@@ -269,10 +269,7 @@ async function googleToken(env) {
   const body = b64url(enc.encode(JSON.stringify({
     iss: env.FIREBASE_CLIENT_EMAIL, scope: "https://www.googleapis.com/auth/datastore",
     aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 })));
-  const pem = str(env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, "\n");
-  const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, "").replace(/\s/g, "")), (c) => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-  const sig = b64url(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, enc.encode(`${head}.${body}`)));
+  const sig = await signRs256(env, `${head}.${body}`);
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${head}.${body}.${sig}` });
@@ -2291,14 +2288,17 @@ async function mcpCallTool(env, uid, server, tool, args, approved, force, chatId
   return { ok: !r?.isError, risk, text: (parts.join("\n") || JSON.stringify(r?.structuredContent ?? r ?? {})).slice(0, 12000) };
 }
 // ---- Published sites from the app (same Firestore shape as lib/sites-server.ts) ----
-// The page is stored in Firestore `sites/{slug}`. It opens at
-// https://<slug>.agenticvnus.xyz ONLY while the wildcard DNS + a host that
-// serves app/site/[slug] are live (today: Vercel). The postman can publish,
-// list, edit and unpublish; it cannot serve the wildcard itself.
+// The page is stored in Firestore `sites/{slug}`. The link handed out is
+// APP_PUBLIC_URL/site/<slug>: it works on any host, even static-only, with
+// no wildcard DNS and no website server (the page reads /site-public from
+// this postman). https://<slug>.agenticvnus.xyz is kept as subdomainUrl for
+// while a wildcard host serves it; nothing depends on that host.
 export const siteSlugClean = (s) => str(s).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 const SITE_RESERVED = new Set(["www", "app", "api", "admin", "mail", "ftp", "static", "assets", "cdn", "dashboard", "login", "account", "support", "help", "blog", "docs", "status"]);
 const sitesDomain = (env) => str(env.SITES_DOMAIN || "agenticvnus.xyz").replace(/^\.+|\.+$/g, "").toLowerCase();
-const sitePublic = (env, id, x) => ({ slug: id, url: `https://${id}.${sitesDomain(env)}`, title: str(x.title), kind: str(x.kind),
+const sitePublic = (env, id, x) => ({ slug: id,
+  url: `${str(env.APP_PUBLIC_URL || "https://www.agenticvnus.xyz").replace(/\/+$/, "")}/site/${id}`,
+  subdomainUrl: `https://${id}.${sitesDomain(env)}`, title: str(x.title), kind: str(x.kind),
   updatedAt: Number(x.updatedAt) || 0, views: Number(x.views) || 0,
   settings: { title: "", description: "", emoji: "🌐", supabaseUrl: "", supabaseKey: "", trackVisits: true, customDomain: "", ...obj(x.settings) } });
 async function handleSites(env, req) {
@@ -2339,7 +2339,7 @@ async function handleSites(env, req) {
       await setDoc(env, `sites/${slug}`, doc);
       if (same && same.id !== slug) await deleteDocPath(env, `sites/${same.id}`);
       return json({ site: sitePublic(env, slug, doc), domain,
-        note: `Saved. It opens at https://${slug}.${domain} while the wildcard domain host is live.` });
+        note: `Saved. It opens at ${str(env.APP_PUBLIC_URL || "https://www.agenticvnus.xyz").replace(/\/+$/, "")}/site/${slug} — that link works on any host.` });
     }
     const slug = siteSlugClean(b.slug);
     if (action === "for") {
@@ -2810,10 +2810,7 @@ async function googleTokenScope(env, scope) {
   const head = b64url(enc.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
   const body = b64url(enc.encode(JSON.stringify({ iss: env.FIREBASE_CLIENT_EMAIL, scope,
     aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 })));
-  const pem = str(env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, "\n");
-  const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, "").replace(/\s/g, "")), (c) => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-  const sig = b64url(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, enc.encode(`${head}.${body}`)));
+  const sig = await signRs256(env, `${head}.${body}`);
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${head}.${body}.${sig}` });
@@ -2822,23 +2819,154 @@ async function googleTokenScope(env, scope) {
   gTokCache[scope] = { token: j.access_token, exp: Date.now() + Number(j.expires_in || 3600) * 1000 };
   return j.access_token;
 }
-async function pushToPhones(env, uid, title, bodyText, url = "/dashboard", channel = "venus_alerts") {
+
+// ---- Web Push sender (iPhone/iPad home-screen PWA + desktop browsers) ----
+// This is what makes notifications work on an iPhone with no Mac and no
+// App Store build: the installed PWA subscribes (public/sw.js shows the
+// notification), the subscription is saved by /web-push below, and this
+// postman signs + encrypts the push itself (RFC 8292 VAPID + RFC 8291
+// aes128gcm, WebCrypto only — Deno and Node both run it). No website
+// server is involved in sending any more.
+//
+// VAPID keys provision themselves: env VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY
+// win when set; otherwise the pair is generated once and stored in
+// Firestore ops/vapid (firestore.rules denies every client read/write
+// there; only this service account touches it, and the private key is
+// never sent to a client or logged). Same doc shape the website server
+// used, so existing subscriptions keep working.
+export const b64urlBytes = (v) => {
+  const t = str(v).replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(t + "=".repeat((4 - (t.length % 4)) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+};
+const vapidShapeOk = (pub, priv) => {
   try {
-    const devices = await listDocs(env, `users/${uid}/devices`, 10);
-    const tokens = devices.map((d) => str(d.data.token)).filter((t) => t.length >= 40);
-    if (!tokens.length) return 0;
-    const tok = await googleTokenScope(env, "https://www.googleapis.com/auth/firebase.messaging");
+    const p = b64urlBytes(pub), k = b64urlBytes(priv);
+    return p.length === 65 && p[0] === 4 && k.length === 32;
+  } catch { return false; }
+};
+export async function generateVapidKeysWeb() {
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  return { publicKey: b64url(raw), privateKey: str(jwk.d) };
+}
+let vapidCache = null;
+export async function vapidKeys(env) {
+  const ep = str(env.VAPID_PUBLIC_KEY).trim(), ek = str(env.VAPID_PRIVATE_KEY).trim();
+  if (ep && ek && vapidShapeOk(ep, ek)) return { publicKey: ep, privateKey: ek };
+  if (vapidCache) return vapidCache;
+  const stored = await getDoc(env, "ops/vapid").catch(() => null);
+  if (stored && vapidShapeOk(stored.publicKey, stored.privateKey)) {
+    vapidCache = { publicKey: str(stored.publicKey), privateKey: str(stored.privateKey) };
+    return vapidCache;
+  }
+  const fresh = await generateVapidKeysWeb();
+  // createDoc 409s if another instance minted first: re-read and use the
+  // stored pair either way, so subscriptions are never orphaned by a race.
+  await createDoc(env, "ops", "vapid", { ...fresh, createdAt: Date.now() }).catch(() => null);
+  const after = await getDoc(env, "ops/vapid").catch(() => null);
+  vapidCache = after && vapidShapeOk(after.publicKey, after.privateKey)
+    ? { publicKey: str(after.publicKey), privateKey: str(after.privateKey) }
+    : fresh;
+  return vapidCache;
+}
+export async function vapidJwt(endpoint, keys, subject) {
+  const pub = b64urlBytes(keys.publicKey);
+  const key = await crypto.subtle.importKey("jwk",
+    { kty: "EC", crv: "P-256", d: keys.privateKey, x: b64url(pub.slice(1, 33)), y: b64url(pub.slice(33, 65)) },
+    { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const head = b64url(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const body = b64url(enc.encode(JSON.stringify({
+    aud: new URL(endpoint).origin,
+    exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+    sub: subject || "mailto:support@agenticvnus.xyz",
+  })));
+  const sig = b64url(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(`${head}.${body}`)));
+  return `${head}.${body}.${sig}`;
+}
+const hkdf = async (ikm, salt, info, bytes) => new Uint8Array(await crypto.subtle.deriveBits(
+  { name: "HKDF", hash: "SHA-256", salt, info },
+  await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]), bytes * 8));
+/** RFC 8291 aes128gcm body for one subscription. Exported for tests. */
+export async function webPushEncrypt(sub, plaintext) {
+  const uaPublic = b64urlBytes(sub.keys.p256dh);
+  const authSecret = b64urlBytes(sub.keys.auth);
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const secret = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, pair.privateKey, 256));
+  const keyInfo = new Uint8Array([...enc.encode("WebPush: info\0"), ...uaPublic, ...asPublic]);
+  const ikm = await hkdf(secret, authSecret, keyInfo, 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(ikm, salt, enc.encode("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdf(ikm, salt, enc.encode("Content-Encoding: nonce\0"), 12);
+  const aes = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const padded = new Uint8Array([...enc.encode(plaintext), 2]); // final-record delimiter
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aes, padded));
+  const head = new Uint8Array(16 + 4 + 1 + asPublic.length);
+  head.set(salt, 0);
+  new DataView(head.buffer).setUint32(16, 4096);
+  head[20] = asPublic.length;
+  head.set(asPublic, 21);
+  return new Uint8Array([...head, ...cipher]);
+}
+/** Sends one push; returns the push service status (404/410 = dead sub). */
+export async function sendWebPush(env, sub, payload) {
+  const keys = await vapidKeys(env);
+  const jwt = await vapidJwt(sub.endpoint, keys, str(env.VAPID_SUBJECT).trim() || undefined);
+  const body = await webPushEncrypt(sub, JSON.stringify(payload));
+  const r = await fetch(sub.endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `vapid t=${jwt}, k=${keys.publicKey}`,
+      "Content-Encoding": "aes128gcm",
+      "Content-Type": "application/octet-stream",
+      TTL: "86400",
+      Urgency: "normal",
+    },
+    body,
+  });
+  return r.status;
+}
+/** Push to every installed-PWA/browser subscription of the user. */
+async function pushToWeb(env, uid, title, bodyText, url = "/dashboard") {
+  try {
+    const subs = await listDocs(env, `users/${uid}/webPush`, 10);
     let sent = 0;
-    for (const token of tokens.slice(0, 5)) {
-      const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, {
-        method: "POST", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ message: { token,
-          notification: { title: clipS(title, 80), body: clipS(bodyText, 240) },
-          data: { url }, android: { priority: "high", notification: { channel_id: channel } } } }) });
-      if (r.ok) sent++;
+    for (const d of subs.slice(0, 5)) {
+      const sub = { endpoint: str(d.data.endpoint), keys: obj(d.data.keys) };
+      if (!sub.endpoint.startsWith("https://") || !sub.keys.p256dh || !sub.keys.auth) continue;
+      const status = await sendWebPush(env, sub,
+        { title: clipS(title, 80), body: clipS(bodyText, 240), url }).catch(() => 0);
+      if (status >= 200 && status < 300) sent++;
+      else if (status === 404 || status === 410) await deleteDocPath(env, `users/${uid}/webPush/${d.id}`).catch(() => {});
     }
     return sent;
   } catch { return 0; }
+}
+async function pushToPhones(env, uid, title, bodyText, url = "/dashboard", channel = "venus_alerts") {
+  // Both channels, always: FCM for the Android app, Web Push for the
+  // installed iPhone/iPad PWA and desktop browsers. Either one missing
+  // (no devices, no subscriptions) never blocks the other.
+  let sent = 0;
+  try {
+    const devices = await listDocs(env, `users/${uid}/devices`, 10);
+    const tokens = devices.map((d) => str(d.data.token)).filter((t) => t.length >= 40);
+    if (tokens.length) {
+      const tok = await googleTokenScope(env, "https://www.googleapis.com/auth/firebase.messaging");
+      for (const token of tokens.slice(0, 5)) {
+        const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, {
+          method: "POST", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ message: { token,
+            notification: { title: clipS(title, 80), body: clipS(bodyText, 240) },
+            data: { url }, android: { priority: "high", notification: { channel_id: channel } } } }) });
+        if (r.ok) sent++;
+      }
+    }
+  } catch { /* web push below still runs */ }
+  sent += await pushToWeb(env, uid, title, bodyText, url);
+  return sent;
 }
 // ---- /voice: the call itself runs in the app (mic + user's own key / device
 // speech). Postman only records the finished call + says the honest mode. ----
@@ -4167,8 +4295,11 @@ async function handleArtifactsPublic(env, req) {
   if (!d) return errJson("This page does not exist or was removed.", 404);
   if (u.searchParams.get("view") === "1")
     await patchDoc(env, `publishedArtifacts/${id}`, { views: Number(d.views || 0) + 1 }).catch(() => {});
-  return json({ ok: true, artifact: { kind: str(d.kind), title: str(d.title), content: str(d.content),
-    files: obj(d.files), updatedAt: Number(d.updatedAt || 0) } });
+  const artifact = { kind: str(d.kind), title: str(d.title), content: str(d.content),
+    files: obj(d.files), updatedAt: Number(d.updatedAt || 0) };
+  // Same shape as the website /api/artifacts-public (fields at the top),
+  // so the public page works unchanged from either source.
+  return json({ ok: true, ...artifact, artifact });
 }
 // ---- /skills: fetch a public SKILL.md safely + install into a chat ----
 export function skillRawUrl(url) {
@@ -5490,15 +5621,18 @@ async function handleSiteTrack(env, req) {
   await patchDoc(env, `sites/${found.id}`, { views: Number(found.data.views || 0) + 1 }).catch(() => {});
   return json({ ok: true });
 }
-// ---- /web-push: browser push subscriptions; phone push is FCM /devices ----
+// ---- /web-push: installed-PWA/browser subscriptions (sender: pushToWeb above); Android app push is FCM /devices ----
 async function handleWebPush(env, req) {
   const { uid } = await authUid(env, req);
   const b = req.method === "GET" ? {} : await readJson(req);
   const action = str(b.action || (req.method === "DELETE" ? "unsubscribe" : req.method === "GET" ? "vapid" : "subscribe"));
   if (action === "vapid" || action === "key") {
-    const pub = str(env.VAPID_PUBLIC_KEY).trim();
-    return json({ ok: Boolean(pub), publicKey: pub || null,
-      note: pub ? "" : "Browser push is not set up yet. Phone notifications work through the app." });
+    // Auto-provisioned pair (env override or Firestore ops/vapid): the
+    // public half only ever leaves here. This is what lets the installed
+    // iPhone PWA subscribe with no manual key setup anywhere.
+    const keys = await vapidKeys(env).catch(() => null);
+    return json({ ok: Boolean(keys), publicKey: keys ? keys.publicKey : null,
+      note: keys ? "" : "Notifications are not set up yet." });
   }
   const sub = obj(b.subscription ?? b);
   const endpoint = str(sub.endpoint);
@@ -5509,7 +5643,7 @@ async function handleWebPush(env, req) {
     return json({ ok: true });
   }
   await setDoc(env, `users/${uid}/webPush/${id}`, { endpoint, keys: obj(sub.keys), at: Date.now() });
-  return json({ ok: true, note: "Saved. Phone alerts use the app notification channel." });
+  return json({ ok: true, note: "Saved. Notifications will reach this device." });
 }
 // ---- /agent: run control docs (the app runs the agent with the user key) ----
 async function handleAgent(env, req) {
@@ -5564,6 +5698,56 @@ async function handleAgent(env, req) {
   else return errJson("Unknown action.");
   await patchDoc(env, `users/${uid}/runs/${runId}`, patch);
   return json({ ok: true, run: view({ id: runId, data: { ...run, ...patch } }) });
+}
+
+
+// RS256 with the Firebase service-account key (Supabase secret only).
+async function signRs256(env, input) {
+  const pem = str(env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, "\n");
+  const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, "").replace(/\s/g, "")), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  return b64url(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, enc.encode(input)));
+}
+// Firebase custom token for the PC app after browser sign-in. Same shape
+// the Admin SDK mints; the app trades it via signInWithCustomToken and the
+// session then persists in the app profile (reopen = straight to chats).
+export async function mintCustomToken(env, uid, now = Math.floor(Date.now() / 1000)) {
+  const head = b64url(enc.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const body = b64url(enc.encode(JSON.stringify({
+    iss: env.FIREBASE_CLIENT_EMAIL, sub: env.FIREBASE_CLIENT_EMAIL,
+    aud: "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit",
+    iat: now, exp: now + 3600, uid })));
+  return `${head}.${body}.${await signRs256(env, `${head}.${body}`)}`;
+}
+// ---- /native-auth: PC app sign-in through the real system browser ----
+// The browser tab (already signed in with Google) calls /start with its ID
+// token + the app's PKCE challenge and gets a one-time code; the app
+// redeems code + verifier for a custom token. A stolen code is useless
+// without the verifier, which never leaves the app. Mirrors the website's
+// app/api/native-auth routes so both paths share the nativeAuth docs.
+const sha256b64url = async (v) => b64url(await crypto.subtle.digest("SHA-256", enc.encode(str(v))));
+async function handleNativeAuthStart(env, req) {
+  const { uid } = await authUid(env, req);
+  const b = await readJson(req);
+  const challenge = str(b.challenge);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) return errJson("Bad challenge.");
+  const code = randTok("", 32);
+  const exp = Date.now() + 120_000;
+  await setDoc(env, `nativeAuth/${await sha256hex(code)}`, { uid, challenge, exp });
+  return json({ ok: true, code });
+}
+async function handleNativeAuthRedeem(env, req) {
+  const b = await readJson(req);
+  const code = str(b.code), verifier = str(b.verifier);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code) || !/^[A-Za-z0-9_-]{43,128}$/.test(verifier)) {
+    return errJson("Login code is invalid. Try again.");
+  }
+  const path = `nativeAuth/${await sha256hex(code)}`;
+  const d = await getDoc(env, path).catch(() => null);
+  if (!d?.uid || !d.challenge || Number(d.exp ?? 0) < Date.now()) return errJson("Login code is invalid or expired. Try again.");
+  if (!safeEq(await sha256b64url(verifier), str(d.challenge))) return errJson("Login code is invalid. Try again.");
+  await deleteDocPath(env, path); // single use
+  return json({ ok: true, token: await mintCustomToken(env, str(d.uid)) });
 }
 
 const SECRET_NAMES = ["WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_PLAN_PRO", "WHOP_PLAN_PLUS",
@@ -5660,6 +5844,8 @@ export async function handleRequest(req, env) {
     if (path === "/web-push") return await handleWebPush(env, req);
     if (path === "/agent" && req.method === "POST") return await handleAgent(env, req);
     if (path === "/jobs" && req.method === "POST") return await handleJobs(env, req);
+    if (path === "/native-auth/start" && req.method === "POST") return await handleNativeAuthStart(env, req);
+    if (path === "/native-auth/redeem" && req.method === "POST") return await handleNativeAuthRedeem(env, req);
     return json({ ok: false, note: "not found" }, 404);
   } catch (e) {
     const msg = e instanceof Error ? e.message : "failed";

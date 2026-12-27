@@ -21,6 +21,10 @@ import {
 } from "@/lib/auth-providers";
 import { friendlySocialSignInError } from "@/lib/social-signin-core";
 import { isNativeApp, nativeProviderLogin } from "@/lib/native";
+import {
+  desktopBrowserLoginAvailable, desktopBrowserSignIn,
+  finishDesktopCallback, readDesktopCallback, type DesktopCallback,
+} from "@/lib/desktop-login";
 
 
 function friendly(code: string, provider = "Email") {
@@ -69,6 +73,11 @@ export default function LoginScreen() {
   // On touch screens the user taps the password box themselves: programmatic
   // focus on iOS can raise only the Done bar with no keyboard.
   const [touch, setTouch] = useState(false);
+  // Opened in the real browser by the PC app: sign in here, then hand a
+  // one-time code back to the app. Never go to the dashboard in this tab.
+  const [desktopCb, setDesktopCb] = useState<DesktopCallback | null>(null);
+  const [desktopDone, setDesktopDone] = useState<string | null>(null);
+  const desktopStarted = useRef(false);
   useEffect(() => { try { setTouch(window.matchMedia("(pointer: coarse)").matches); } catch { /* keep desktop behaviour */ } }, []);
   const scrollIntoView = (e: React.FocusEvent<HTMLInputElement>) => {
     const el = e.currentTarget;
@@ -81,17 +90,37 @@ export default function LoginScreen() {
     // Back from full-page Google/Apple/GitHub sign-in (iPad/iPhone): the
     // buddy stays until it settles, the form never flashes.
     setWasSignedIn(h || isNativeApp() || socialRedirectPending());
+    if (readDesktopCallback(window.location.search)) setWasSignedIn(false);
     void consumeSocialRedirectResult(auth).then((r) => {
       if (r.kind === "error") { setNote({ text: r.message, bad: true }); setWasSignedIn(false); }
       if (r.kind === "cancelled") setWasSignedIn(false);
     });
   }, []);
 
-  useEffect(() => { setSignup(new URLSearchParams(window.location.search).get("mode") === "signup"); }, []);
   useEffect(() => {
+    setSignup(new URLSearchParams(window.location.search).get("mode") === "signup");
+    setDesktopCb(readDesktopCallback(window.location.search));
+  }, []);
+  useEffect(() => {
+    if (loading || !user) return;
+    if (desktopCb) {
+      if (desktopDone) return;
+      finishDesktopCallback(user, desktopCb)
+        .then((url) => { setDesktopDone(url); window.location.assign(url); })
+        .catch((err) => setNote({ text: err instanceof Error ? err.message : "Sign-in did not finish. Go back to the app and try again.", bad: true }));
+      return;
+    }
     // Signed in: straight to the Main agent chat, in the app and on the web.
-    if (!loading && user) router.replace("/dashboard");
-  }, [user, loading, router]);
+    router.replace("/dashboard");
+  }, [user, loading, router, desktopCb, desktopDone]);
+  // Browser opened by the PC app: start the provider sign-in by itself,
+  // once. Already signed in here? The effect above hands the code back.
+  useEffect(() => {
+    if (!desktopCb || loading || user || desktopStarted.current) return;
+    desktopStarted.current = true;
+    void social(desktopCb.provider);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktopCb, loading, user]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -121,7 +150,15 @@ export default function LoginScreen() {
       // Direct login, no postman in between: the phone app shows the
       // provider's own native sign-in sheet; everywhere else (website and
       // the PC app's own window) Firebase opens its portal directly.
-      if (isNativeApp()) {
+      if (desktopBrowserLoginAvailable()) {
+        // PC app: no popup inside Electron (it kept dying and looping).
+        // The real browser does the sign-in; the app waits for the code.
+        setBusy(true);
+        setBusyProvider(provider);
+        setNote({ text: `Opening ${label} sign-in in your browser… finish there, then come back to the app.` });
+        await desktopBrowserSignIn(provider);
+        return; // signed in: the effect above moves to the chats
+      } else if (isNativeApp()) {
         setBusy(true);
         setBusyProvider(provider);
         await nativeProviderLogin(provider);
@@ -176,6 +213,19 @@ export default function LoginScreen() {
 
   // Signed in before (or signed in right now): the buddy stays until the app opens, the login form never shows.
   if (wasSignedIn === null || user || (loading && wasSignedIn)) return <BuddyLoader />;
+
+  if (desktopDone) {
+    return (
+      <AuthShell>
+        <div className="au-box">
+          <div className="au-mark"><Logo size={44} withWordmark={false} /></div>
+          <h1>You are signed in</h1>
+          <p className="au-sub">Go back to the AgenticVenus app — your chats are opening there. You can close this tab.</p>
+          <a className="au-btn au-primary" href={desktopDone}>Open AgenticVenus</a>
+        </div>
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell>
