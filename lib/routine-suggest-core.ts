@@ -84,9 +84,6 @@ export function routineSuggestionForApp(slug: string): RoutineSuggestion | null 
   return { app: key, ...hit, options: OPTIONS };
 }
 
-export const ROUTINE_TOKEN_NOTE =
-  "Each check uses a little of your plan. At the set time I will nudge you — open the app and your summary is right here, no waiting around. I never send anything without your okay.";
-
 /** Learn when the user usually opens the app, and offer check times that
  *  match their day instead of fixed 9/1/6. Needs a few opens to learn. */
 export function optionsForOpenHours(openHours: number[]): RoutineOption[] {

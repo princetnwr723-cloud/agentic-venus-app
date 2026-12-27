@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  routineSuggestionForApp, routineNameFor, hasSuggestedRoutine, ROUTINE_TOKEN_NOTE,
+  routineSuggestionForApp, routineNameFor, hasSuggestedRoutine,
 } from "../../lib/routine-suggest-core.ts";
 
 test("gmail connect suggests 2x (9+6) or 3x (9+1+6), never more", () => {
@@ -28,11 +28,6 @@ test("never suggest twice for the same app", () => {
   const s = routineSuggestionForApp("gmail");
   assert.equal(hasSuggestedRoutine([routineNameFor(s)], "gmail"), true);
   assert.equal(hasSuggestedRoutine(["Morning news"], "gmail"), false);
-});
-
-test("card copy is honest: tokens counted, approval before sending", () => {
-  assert.match(ROUTINE_TOKEN_NOTE, /uses a little of your plan/);
-  assert.match(ROUTINE_TOKEN_NOTE, /never send anything without your okay/);
 });
 
 import { optionsForOpenHours, nextOpenHours } from "../../lib/routine-suggest-core.ts";

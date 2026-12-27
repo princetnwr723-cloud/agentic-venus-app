@@ -8,7 +8,7 @@ import { BellRing, CheckCircle2, LoaderCircle } from "lucide-react";
 import { auth } from "@/lib/firebase";
 import { createRoutine, deleteRoutine, listRoutinesForChat, updateRoutine } from "@/lib/routines";
 import {
-  ROUTINE_TOKEN_NOTE, hasSuggestedRoutine, optionsForOpenHours, routineNameFor, routineSuggestionForApp,
+  hasSuggestedRoutine, optionsForOpenHours, routineNameFor, routineSuggestionForApp,
   type RoutineOption,
 } from "@/lib/routine-suggest-core";
 import { friendlyErrorText } from "@/lib/friendly-error";
@@ -119,7 +119,6 @@ export default function RoutineSuggestCard({ app, chatId }: { app: string; chatI
               onClick: () => { try { localStorage.setItem(dismissKey, "1"); } catch { /* ignore */ } setState("hidden"); },
             },
           ]} />
-          <p className="mt-2.5 text-[13px] leading-relaxed text-muted">{ROUTINE_TOKEN_NOTE}</p>
         </>
       )}
       {err && <p className="mt-1.5 text-[11px] text-red-400">{err}</p>}
