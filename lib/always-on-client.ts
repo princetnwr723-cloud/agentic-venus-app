@@ -6,11 +6,17 @@ import { postmanFetch } from "@/lib/postman-client";
 import type { PublicJob } from "@/lib/always-on-jobs-core";
 import { friendlyErrorText } from "@/lib/friendly-error";
 
+// Launch decision (Prince, 27 Dec): no always-on server at the start.
+// The routine-suggestion system replaces it. Code stays for later, but
+// nothing here may run: no sealed key ever leaves the device.
+export const ALWAYS_ON_ENABLED = false;
+
 export type AlwaysOnState = {
   enabled: boolean; provider: string; model: string; jobs: PublicJob[];
 };
 
 async function call(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (!ALWAYS_ON_ENABLED) throw new Error("Background work is not on yet. Routines run when you open the app.");
   const res = await postmanFetch("/jobs", body);
   const d = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok || d.ok === false)
@@ -43,4 +49,4 @@ export const decideBackgroundJob = (jobId: string, approve: boolean, answer?: st
 
 /** After a routine change, tell the runner when the next one is due. */
 export const syncAlwaysOnSchedule = () =>
-  call({ action: "sync_schedule" }).catch(() => null);
+  ALWAYS_ON_ENABLED ? call({ action: "sync_schedule" }).catch(() => null) : Promise.resolve(null);

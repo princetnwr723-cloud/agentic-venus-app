@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle, ArrowUp, AtSign, Check, CornerUpLeft, File as FileIcon, FileArchive, FileCode2, FileSpreadsheet, FileText,
-  Film, Hand, Image as ImageIcon, LayoutDashboard, Loader2, Mic, Moon, Music, Paperclip, Plus, Presentation, UploadCloud, X, Zap,
+  Film, Hand, Image as ImageIcon, LayoutDashboard, Loader2, Mic, Music, Paperclip, Plus, Presentation, UploadCloud, X, Zap,
 } from "lucide-react";
 import { MAX_ATTACH_FILES, badgeOf, humanSize, shortName, type Attachment, type AttachKind } from "@/lib/attachments";
 import CallButton from "@/components/dashboard/CallButton";
@@ -13,7 +13,6 @@ import BotAvatar from "@/components/BotAvatar";
 import type { AvatarColor } from "@/lib/bots";
 import { useAuth } from "@/lib/auth-context";
 import { wantsBusinessHub } from "@/lib/business-core";
-import { createBackgroundJob } from "@/lib/always-on-client";
 import { friendlyErrorText } from "@/lib/friendly-error";
 
 export type Mentionable = { id: string; name: string; color: AvatarColor; hint: string; preview: string };
@@ -197,8 +196,6 @@ export default function ChatComposer({
   const [idx, setIdx] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
-  const [bgNote, setBgNote] = useState("");
-  const [bgBusy, setBgBusy] = useState(false);
   const dragDepth = useRef(0);
   const { user } = useAuth();
   const router = useRouter();
@@ -409,11 +406,6 @@ export default function ChatComposer({
           </div>
         )}
 
-        {bgNote && (
-          <p className="cc-in mb-2 rounded-2xl border border-line bg-panel px-3.5 py-2.5 text-xs leading-relaxed text-muted" role="status">
-            {bgNote}
-          </p>
-        )}
         {/* the "+" menu */}
         {plusOpen && (
           <div ref={plusRef} role="menu" className="cc-in absolute bottom-full left-0 z-30 mb-2 w-[min(300px,calc(100vw-1.5rem))] overflow-hidden rounded-3xl border border-line bg-panel p-1.5 shadow-2xl">
@@ -434,28 +426,6 @@ export default function ChatComposer({
                   </button>
                 ))}
               </>
-            )}
-            {chatId && (
-              <button type="button" role="menuitem" disabled={bgBusy || !draft.trim()}
-                onClick={async () => {
-                  setBgBusy(true); setBgNote("");
-                  try {
-                    await createBackgroundJob(draft.trim(), chatId);
-                    setDraft(""); setPlusOpen(false);
-                    setBgNote("Background work started — you can close the app. The result will come to this chat.");
-                  } catch (e) {
-                    setBgNote(friendlyErrorText(e, "Background work could not start."));
-                  } finally { setBgBusy(false); }
-                }}
-                className="press flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-sm text-ink hover:bg-panel2 disabled:opacity-50">
-                <Moon size={17} className="text-muted" />
-                <span className="min-w-0 flex-1">
-                  <span className="block">{bgBusy ? "Starting…" : "Run in background"}</span>
-                  <span className="block text-[11px] text-faint">
-                    {draft.trim() ? "Finishes even if you close the app (always-on). Result + notification here." : "Type the task first, then tap this."}
-                  </span>
-                </span>
-              </button>
             )}
             {mentionables.length > 0 && (
               <button type="button" role="menuitem" onClick={() => seed("@")} className="press flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-sm text-ink hover:bg-panel2">

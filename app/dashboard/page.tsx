@@ -578,15 +578,28 @@ export default function DashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, activeChat?.id]);
 
+  // Learn when the user usually opens the app (device only), so check
+  // times offered after connecting a tool match their day.
+  useEffect(() => {
+    try {
+      const prev = JSON.parse(localStorage.getItem("venus-open-hours") || "[]") as number[];
+      const next = [...(Array.isArray(prev) ? prev : []), new Date().getHours()].slice(-60);
+      localStorage.setItem("venus-open-hours", JSON.stringify(next));
+    } catch { /* private mode */ }
+  }, []);
+
   // App: a due routine runs when the app is opened; a routine claimed on
   // time by the phone alarm runs on tap/open. One run per due slot.
+  // Suggested checks ([auto:]) also run up to 45 minutes early on open,
+  // so the summary is already here instead of making the user wait.
   const dueRunRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!isNativeShell() || !user || !activeChat || !routines.length) return;
     // Due now, OR claimed on time by the phone alarm / Run now / webhook
     // (waitingApp) and waiting for the app to really run it with the user key.
     const due = routines.filter((r) =>
-      (dueRoutines([r]).length > 0 || (r as { waitingApp?: boolean }).waitingApp === true) &&
+      (dueRoutines([r]).length > 0 || (r as { waitingApp?: boolean }).waitingApp === true ||
+        (r.enabled && r.name.includes("[auto:") && r.nextRunAt > Date.now() && r.nextRunAt <= Date.now() + 45 * 60_000)) &&
       !dueRunRef.current.has(`${r.id}:${r.nextRunAt}:${r.lastRunAt ?? 0}`));
     if (!due.length) return;
     if (!apiKeys[activeChat.provider]) {
@@ -597,7 +610,9 @@ export default function DashboardPage() {
       dueRunRef.current.add(`${r.id}:${r.nextRunAt}:${r.lastRunAt ?? 0}`);
       void (async () => {
         await advanceRoutineAfterAppRun(user.uid, r).catch(() => undefined);
-        toast(`Running due routine: ${r.name}`);
+        toast(due.length > 1 && new Date().getHours() < 12
+          ? "Good morning — catching up on everything for you…"
+          : `While you were away — ${r.name.replace(/\s*\[auto:[^\]]+\]/, "").toLowerCase()} coming right up…`);
         await handleRunRoutineNow(r);
       })();
     }

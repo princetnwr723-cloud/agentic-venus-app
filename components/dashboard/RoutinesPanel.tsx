@@ -10,7 +10,6 @@ import { friendlyErrorText } from "@/lib/friendly-error";
 import { isNativeShell } from "@/lib/app-home";
 import { useMounted } from "@/lib/use-mounted";
 import { ROUTINE_APP_NOTE } from "@/lib/native-scheduler";
-import AlwaysOnCard from "@/components/dashboard/AlwaysOnCard";
 import { syncAlwaysOnSchedule } from "@/lib/always-on-client";
 
 export type CreateInput = {
@@ -272,15 +271,6 @@ export default function RoutinesPanel({
         </div>
         <p className="mb-3 text-xs leading-relaxed text-muted">Teach this agent something once, then let it repeat on a schedule: exact times in your timezone, retries, history, and approvals for anything risky.</p>
         {nativeApp && <p className="mb-3 rounded-lg border border-line bg-bg px-3 py-2 text-xs leading-relaxed text-muted">{ROUTINE_APP_NOTE}</p>}
-        {list.length > 0 && (
-          <div className="mb-3">
-            <AlwaysOnCard compact />
-            <p className="mt-1.5 px-1 text-[11px] leading-relaxed text-faint">
-              With always-on, routines finish in the background even when the app is closed.
-              Without it, they run when you open the app — your choice, nothing changes until you switch it on.
-            </p>
-          </div>
-        )}
         {note && <p className={`mb-3 rounded-lg border px-3 py-2 text-xs ${note.kind === "ok" ? "border-emerald-500/30 text-emerald-500" : "border-red-400/30 text-red-400"}`}>{note.text}</p>}
 
         {view === "list" ? (

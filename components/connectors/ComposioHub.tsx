@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Eye, LoaderCircle, Pencil, Plug, Search, Unlink, X } from "lucide-react";
 import AppLogo from "./AppLogo";
+import RoutineSuggestCard from "@/components/dashboard/RoutineSuggestCard";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { isNativeShell } from "@/lib/app-home";
 import { composioFetch } from "@/lib/postman-client";
@@ -56,6 +57,7 @@ export default function ComposioHub({
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
+  const [justDone, setJustDone] = useState("");
   const [busy, setBusy] = useState("");
   const [open, setOpen] = useState<Toolkit | null>(null);
   const [tools, setTools] = useState<Tool[] | null>(null);
@@ -121,6 +123,7 @@ export default function ComposioHub({
     setWatch((w) => w.filter((s) => !done.includes(s)));
     const name = st.apps.find((a) => a.slug === done[0])?.name ?? done[0];
     setNote(`${name} is connected.`);
+    setJustDone(done[0]);
     changedRef.current?.();
   }, [st.connected, st.apps, watch]);
 
@@ -278,6 +281,7 @@ export default function ComposioHub({
       {(err || note) && (
         <div role="status" className={`mt-4 rounded-2xl border px-4 py-3 text-sm ${err ? "border-red-900/60 bg-red-950/30 text-red-200" : "border-avatar-teal/40 bg-avatar-teal/10 text-ink"}`}>
           <p>{err || note}</p>
+          {!err && justDone && chatId && <RoutineSuggestCard app={justDone} chatId={chatId} />}
           {err && (
             <button type="button" onClick={() => { setErr(""); void refresh(true); void load(1, false); }}
               className="press mt-3 rounded-full bg-white px-5 py-2 text-sm font-medium text-black hover:opacity-90">Try again</button>

@@ -4014,6 +4014,12 @@ const publicJob = (j) => ({
   finishedAt: Number(j.finishedAt || 0), chatId: str(j.chatId),
 });
 async function handleJobs(env, req) {
+  // Launch decision (Prince, 27 Dec): no always-on server at the start.
+  // The routine-suggestion system runs on the device instead. The runner
+  // stays off unless the owner sets ALWAYS_ON_ENABLED=1 later; the cron
+  // tick is then a harmless no-op and no sealed key is accepted or used.
+  if (str(env.ALWAYS_ON_ENABLED) !== "1")
+    return json({ ok: true, enabled: false, note: "Background work is not on yet. Routines run when you open the app." });
   const b = await readJson(req), action = str(b.action || "state");
   // Cron / self-chain: shared secret, no user token. Same secret the owner
   // already set for checkout signing — no new secret to paste.

@@ -15,6 +15,7 @@ import { openExternalFullPage, openExternalPage } from "@/lib/auth-providers";
 import { isNativeShell } from "@/lib/app-home";
 import { composioFetch } from "@/lib/postman-client";
 import { auth } from "@/lib/firebase";
+import RoutineSuggestCard from "@/components/dashboard/RoutineSuggestCard";
 
 const BLOCK = /^```composio\n([\s\S]*?)\n```\s*$/;
 
@@ -101,7 +102,10 @@ export default function ConnectCard({ card }: { card: ConnectCardData }) {
         </div>
       </div>
       {connected ? (
-        <p className="mt-3 flex items-center gap-1.5 text-xs text-avatar-teal"><CheckCircle2 size={15} /> Connected. The agent can use {card.name} now.</p>
+        <>
+          <p className="mt-3 flex items-center gap-1.5 text-xs text-avatar-teal"><CheckCircle2 size={15} /> Connected. The agent can use {card.name} now.</p>
+          <RoutineSuggestCard app={card.app} chatId={card.chatId} />
+        </>
       ) : (
         <>
           <button type="button" disabled={busy} onClick={() => void connect()} className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-white px-3.5 py-2 text-xs font-medium text-bg hover:opacity-90 disabled:opacity-60">
