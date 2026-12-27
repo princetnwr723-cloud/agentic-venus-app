@@ -3,8 +3,16 @@ on:
   workflow_dispatch:          # the "Run workflow" button (builds only, nothing is published)
   push:
     branches: [main]
-    paths:                    # any change to the desktop app (or this file) builds the installers by itself
+    paths:                    # ANY app change builds the installers by itself (27 Dec: a lib/components fix
+                              # built nothing because only desktop/** was listed, so Prince got an old build)
       - "desktop/**"
+      - "app/**"
+      - "components/**"
+      - "lib/**"
+      - "public/**"
+      - "package.json"
+      - "package-lock.json"
+      - "next.config.*"
       - ".github/workflows/desktop-release.yml"
   release:
     types: [published]        # you publish an EMPTY release (any name, any tag): Windows, Mac, Linux and Android files are attached by themselves
