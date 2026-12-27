@@ -13,21 +13,46 @@ export function markNativeApp(): void {
   try { localStorage.setItem(FLAG, "1"); } catch { /* private mode */ }
 }
 
-export function isNativeShell(): boolean {
+/**
+ * The installed Windows/Mac/Linux app (Electron). Its local server is only a
+ * shell: it has NO owner secrets, so chat must go direct on the user's own
+ * key and owner-key work (connectors, cloud PC, billing) to the Supabase
+ * postman — exactly like the phone app. Without this check the PC app was
+ * treated like the website, so chat/connectors went to the local /api
+ * server, which demands the owner's Firebase private key and fails with
+ * "Server auth is not configured" (Prince's laptop, 27 Dec).
+ */
+export function isDesktopShell(): boolean {
+  if (typeof window === "undefined") return false;
+  const desk = (window as unknown as { venusDesktop?: { isDesktop?: boolean } }).venusDesktop;
+  if (desk?.isDesktop) return true;
+  return /\bElectron\//.test(navigator.userAgent || "");
+}
+
+/**
+ * The phone app only (Capacitor). Venus Dive / meetings checks use this:
+ * they run on Windows/Mac, never on the phone. The remembered flag and the
+ * ?app=1 marker count as phone only when this is not the desktop shell —
+ * the PC app sets the same flag, and it must never be mistaken for a phone.
+ */
+export function isPhoneShell(): boolean {
   if (typeof window === "undefined") return false;
   const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
   if (cap?.isNativePlatform?.()) { markNativeApp(); return true; }
-  // PC app (Electron): the preload bridge is the proof. Without this check
-  // the PC app was treated like the website, so chat/connectors went to the
-  // local /api server, which demands the owner's Firebase private key and
-  // fails with "Server auth is not configured" (Prince's laptop, 27 Dec).
-  if ((window as unknown as { venusDesktop?: unknown }).venusDesktop) { markNativeApp(); return true; }
+  if (isDesktopShell()) return false;
   try {
     if (new URLSearchParams(window.location.search).get("app") === "1") { markNativeApp(); return true; }
     return localStorage.getItem(FLAG) === "1";
   } catch {
     return false;
   }
+}
+
+/** Any installed app shell (phone or PC): no website server behind it. */
+export function isNativeShell(): boolean {
+  if (isPhoneShell()) return true;
+  if (isDesktopShell()) { markNativeApp(); return true; }
+  return false;
 }
 
 /** Pure core of isAppShell, for tests. */
