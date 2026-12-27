@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld("venusDesktop", {
   platform: process.platform,
   localKey: ipcRenderer.sendSync("venus:localKey"),
   takeLoginToken: () => ipcRenderer.invoke("venus:takeLoginToken"),
+  // Start-up screen Retry: really restarts the bundled local server.
+  retryStart: () => ipcRenderer.invoke("venus:retryStart"),
   // "Continue with Google / Apple / GitHub" on the login page: opens the sign-in page in the real browser.
   startLogin: (provider) => ipcRenderer.invoke("venus:startLogin", String(provider || "google")),
   // Sign in with ChatGPT without copy-paste: the app catches OpenAI's redirect on this PC. Resolves { ok, callback } or { ok:false, error, fallback }.

@@ -11,7 +11,8 @@
     "dist:win": "electron-builder --win --publish never",
     "dist:mac": "electron-builder --mac --publish never",
     "dist:linux": "electron-builder --linux AppImage deb --publish never",
-    "build:app": "cd .. && npm run build"
+    "build:app": "cd .. && npm run build",
+    "postinstall": "node make-icons.js"
   },
   "devDependencies": {
     "electron": "33.2.1",
@@ -45,13 +46,17 @@
             "x64"
           ]
         }
-      ]
+      ],
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "artifactName": "AgenticVenus-win-${arch}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "perMachine": false
+      "perMachine": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
     },
     "mac": {
       "target": [
@@ -65,7 +70,8 @@
       ],
       "category": "public.app-category.productivity",
       "minimumSystemVersion": "11.0",
-      "artifactName": "AgenticVenus-mac-${arch}.${ext}"
+      "artifactName": "AgenticVenus-mac-${arch}.${ext}",
+      "icon": "build/icon.icns"
     },
     "linux": {
       "target": [
@@ -77,7 +83,8 @@
         }
       ],
       "category": "Utility",
-      "artifactName": "AgenticVenus-linux-${arch}.${ext}"
+      "artifactName": "AgenticVenus-linux-${arch}.${ext}",
+      "icon": "build/icon.png"
     },
     "artifactName": "AgenticVenus-${os}-${arch}.${ext}",
     "extraResources": [
@@ -87,6 +94,15 @@
         "filter": [
           "**/*",
           "!**/node_modules/@sparticuz/**",
+          "!**/*.map"
+        ]
+      },
+      {
+        "from": "../.next/standalone/node_modules",
+        "to": "app-server/node_modules",
+        "filter": [
+          "**/*",
+          "!@sparticuz/**",
           "!**/*.map"
         ]
       },
@@ -109,7 +125,11 @@
     "compression": "maximum",
     "electronLanguages": [
       "en-US"
-    ]
+    ],
+    "icon": "build/icon.png",
+    "dmg": {
+      "icon": "build/icon.icns"
+    }
   },
   "author": "AgenticVenus maintainers",
   "homepage": "https://github.com/princetnwr723-cloud/AgenticVenus"

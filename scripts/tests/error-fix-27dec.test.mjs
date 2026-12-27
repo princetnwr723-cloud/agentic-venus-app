@@ -13,6 +13,9 @@ test("desktop package carries the bundled server (no black screen)", () => {
   assert.ok(res.length >= 3);
   for (const r of res) assert.equal(r.filter[0], "**/*", r.from);
   assert.ok(res.some((r) => r.from.endsWith(".next/standalone")));
+  // electron-builder drops node_modules from extraResources unless it has
+  // its own entry; without it the packaged server dies: Cannot find module 'next'.
+  assert.ok(res.some((r) => r.from.endsWith(".next/standalone/node_modules") && r.to === "app-server/node_modules"));
   // size halka (Prince 27 Dec): ek installer per OS, serverless Chromium bahar
   assert.equal(pkg.build.compression, "maximum");
   assert.deepEqual(pkg.build.electronLanguages, ["en-US"]);
@@ -22,9 +25,39 @@ test("desktop package carries the bundled server (no black screen)", () => {
 
 test("desktop opens as the app shell, signed out -> login card first", () => {
   const main = read("desktop/local-main.js");
-  assert.match(main, /loadURL\(ORIGIN \+ "\/app-login"\)/);
+  assert.match(main, /loadURL\(origin \+ "\/app-login"\)/);
   assert.doesNotMatch(main, /dashboard\?app=1/);
   assert.match(read("components/NativeBridge.tsx"), /venusDesktop/);
+});
+
+test("desktop start-up survives a slow first open and Retry really restarts", () => {
+  const main = read("desktop/local-main.js");
+  const preload = read("desktop/preload.js");
+  const start = read("desktop/renderer/start.html");
+  assert.match(main, /listen\(0, "127\.0\.0\.1"/); // free port, never a tray clash
+  assert.match(main, /waitReady\(port, server, 180000\)/); // Defender scan room
+  assert.match(main, /attempt <= 3/);
+  assert.match(main, /logs.*main\.log/s);
+  assert.match(main, /ipcMain\.handle\("venus:retryStart", \(\) => boot\(\)\)/);
+  assert.match(preload, /retryStart: \(\) => ipcRenderer\.invoke\("venus:retryStart"\)/);
+  assert.match(start, /venusDesktop\.retryStart\(\)/);
+  assert.match(start, /\.\.\/build\/icon\.png/);
+});
+
+test("real buddy logo is wired into installer, shortcut, taskbar and window", () => {
+  const pkg = JSON.parse(read("desktop/package.json"));
+  assert.equal(pkg.scripts.postinstall, "node make-icons.js");
+  assert.ok(pkg.build.files.includes("build/icon.png"));
+  assert.equal(pkg.build.win.icon, "build/icon.ico");
+  assert.equal(pkg.build.nsis.installerIcon, "build/icon.ico");
+  assert.equal(pkg.build.nsis.uninstallerIcon, "build/icon.ico");
+  assert.equal(pkg.build.nsis.installerHeaderIcon, "build/icon.ico");
+  assert.equal(pkg.build.mac.icon, "build/icon.icns");
+  assert.equal(pkg.build.dmg.icon, "build/icon.icns");
+  assert.equal(pkg.build.linux.icon, "build/icon.png");
+  assert.match(read("desktop/local-main.js"), /build", "icon\.png/);
+  assert.match(read("desktop/make-icons.js"), /icon\.ico/);
+  assert.match(read("desktop/make-icons.js"), /icon\.icns/);
 });
 
 test("every preload bridge channel has a handler in local-main", () => {

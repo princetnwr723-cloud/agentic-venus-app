@@ -31,18 +31,17 @@ test("no Android APK download surface: Venus Dive is PC-only", () => {
   }
 });
 
-test("desktop build covers widest arch range (split arm64 + x64 builds)", () => {
+test("desktop build stays light: one installer per OS, split Mac builds", () => {
   const pkg = JSON.parse(readFileSync(new URL("../../desktop/package.json", import.meta.url), "utf8"));
-  const win = JSON.stringify(pkg.build.win);
-  assert.ok(win.includes('"nsis"') && win.includes('"portable"') && win.includes('"x64"') && win.includes('"arm64"'), win);
+  // Prince, 27 Dec: 600MB bundle ko 200MB ke andar rakho. Ek Windows x64
+  // installer, ek Linux x64 AppImage; Mac par arm64 + x64 alag dmg.
+  assert.deepEqual(pkg.build.win.target, [{ target: "nsis", arch: ["x64"] }]);
   const mac = JSON.stringify(pkg.build.mac);
-  // Mac ships split builds (arm64 + x64 dmg/zip), not one universal binary:
-  // the universal build timed out, split builds pass.
-  assert.ok(mac.includes('"arm64"') && mac.includes('"x64"') && mac.includes('"dmg"') && mac.includes('"zip"'), mac);
+  assert.ok(mac.includes('"arm64"') && mac.includes('"x64"') && mac.includes('"dmg"'), mac);
   assert.ok(!mac.includes('"universal"'), mac);
   assert.equal(pkg.build.mac.minimumSystemVersion, "11.0");
-  const linux = JSON.stringify(pkg.build.linux);
-  assert.ok(linux.includes('"x64"') && linux.includes('"arm64"'), linux);
+  assert.deepEqual(pkg.build.linux.target, [{ target: "AppImage", arch: ["x64"] }]);
   const wf = readFileSync(new URL("../../.github/workflows/desktop-release.yml", import.meta.url), "utf8");
-  assert.ok(wf.includes("desktop/dist/*.zip") && wf.includes("windows-latest") && wf.includes("macos-latest"));
+  assert.ok(wf.includes("desktop/dist/*.exe") && wf.includes("desktop/dist/*.dmg") && wf.includes("desktop/dist/*.AppImage"));
+  assert.ok(wf.includes("windows-latest") && wf.includes("macos-latest"));
 });
