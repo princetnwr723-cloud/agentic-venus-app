@@ -21,9 +21,13 @@
     "appId": "app.agenticvenus.desktop",
     "productName": "AgenticVenus",
     "files": [
-      "**/*",
-      "!cli/**",
-      "!dist/**"
+      "local-main.js",
+      "preload.js",
+      "config.json",
+      "lib/**",
+      "renderer/**",
+      "build/icon.png",
+      "package.json"
     ],
     "protocols": [
       {
@@ -38,15 +42,7 @@
         {
           "target": "nsis",
           "arch": [
-            "x64",
-            "arm64"
-          ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64",
-            "arm64"
+            "x64"
           ]
         }
       ]
@@ -57,20 +53,10 @@
       "allowToChangeInstallationDirectory": true,
       "perMachine": false
     },
-    "portable": {
-      "artifactName": "AgenticVenus-win-${arch}-portable.${ext}"
-    },
     "mac": {
       "target": [
         {
           "target": "dmg",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        },
-        {
-          "target": "zip",
           "arch": [
             "arm64",
             "x64"
@@ -86,8 +72,7 @@
         {
           "target": "AppImage",
           "arch": [
-            "x64",
-            "arm64"
+            "x64"
           ]
         }
       ],
@@ -98,16 +83,32 @@
     "extraResources": [
       {
         "from": "../.next/standalone",
-        "to": "app-server"
+        "to": "app-server",
+        "filter": [
+          "**/*",
+          "!**/node_modules/@sparticuz/**",
+          "!**/*.map"
+        ]
       },
       {
         "from": "../.next/static",
-        "to": "app-server/.next/static"
+        "to": "app-server/.next/static",
+        "filter": [
+          "**/*",
+          "!**/*.map"
+        ]
       },
       {
         "from": "../public",
-        "to": "app-server/public"
+        "to": "app-server/public",
+        "filter": [
+          "**/*"
+        ]
       }
+    ],
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US"
     ]
   },
   "author": "AgenticVenus maintainers",

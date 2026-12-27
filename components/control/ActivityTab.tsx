@@ -73,7 +73,7 @@ function RunCard({ uid, r }: { uid: string; r: RunView }) {
             ))}
           </div>
           {r.status === "done" && r.result && <p className="whitespace-pre-wrap rounded-md bg-bg p-2.5 text-[12px] text-ink">{r.result.slice(0, 1500)}</p>}
-          {r.error && <p className="text-[12px] text-red-400">{r.error.message}</p>}
+          {r.error && <p className="text-[12px] text-red-400">{friendlyErrorText(r.error.message)}</p>}
         </div>
       )}
     </div>

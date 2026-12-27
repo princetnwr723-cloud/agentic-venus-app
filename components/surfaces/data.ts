@@ -9,6 +9,7 @@ import { listChats, type Chat } from "@/lib/chats";
 import type { Routine } from "@/lib/routines";
 import { listTraces, type Trace } from "@/lib/trace";
 import { listRecipes, type Recipe } from "@/lib/recipes";
+import { friendlyErrorText } from "@/lib/friendly-error";
 
 export type Load<T> = { data: T | null; error: string; reload: () => void };
 
@@ -24,7 +25,7 @@ function useLoad<T>(fn: (uid: string) => Promise<T>): Load<T> {
     setError("");
     fn(user.uid)
       .then((d) => { if (live) setData(d); })
-      .catch((e) => { if (live) setError(e instanceof Error ? e.message : "Could not load."); });
+      .catch((e) => { if (live) setError(friendlyErrorText(e, "This could not load. Please try again in a moment.")); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, tick]);

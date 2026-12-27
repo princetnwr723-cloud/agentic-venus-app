@@ -12,6 +12,7 @@ import { track } from "@/lib/analytics";
 import BrandLogo from "@/components/rich/BrandLogo";
 import { brandByName } from "@/lib/brand-logos";
 import { SETUP_TOOLS, connectedSetupTools, firstTaskForTool, type SetupTool } from "@/lib/setup-minute-core";
+import { friendlyErrorText } from "@/lib/friendly-error";
 
 type Card = { id: string; title: string; why: string; status: string; score?: number };
 
@@ -115,7 +116,7 @@ export default function SetupTools({
       }
     } catch (e) {
       w?.close();
-      setErr(e instanceof Error ? e.message : `Could not start the ${tool.label} sign-in.`);
+      setErr(friendlyErrorText(e, `Could not start the ${tool.label} sign-in. Please try again.`));
     } finally { setBusy(""); }
   }
 
@@ -124,7 +125,7 @@ export default function SetupTools({
     setDeciding(true);
     try {
       const d = await call("/api/watchers", { action: "decide", id: card.id, approve, tzOffsetMin: -new Date().getTimezoneOffset() });
-      if (d && d.ok === false) { setCardNote(d.message ? String(d.message) : "That did not go through. Try again in a moment."); return; }
+      if (d && d.ok === false) { setCardNote(friendlyErrorText(d.message ? String(d.message) : "", "That did not go through. Try again in a moment.")); return; }
       if (approve) track("first_card_yes", { from: "onboarding" });
       setCard(null);
       setCardNote(approve ? "Started. I am on it — the result will land in your chat." : "Skipped. I will not suggest that again.");

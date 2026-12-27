@@ -1,7 +1,6 @@
-// Server-only. A real headless Chromium (Playwright) running inside a Vercel function.
+// Server-only. A real headless Chromium (Playwright) running inside a server function.
 // The agent sees a NUMBERED list of the page's buttons/links/inputs and acts by number.
 // NEW: ops can also target an element by its visible LABEL (used by recorded recipes).
-import chromium from "@sparticuz/chromium";
 import { chromium as pw, type Page, type Route } from "playwright-core";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -199,6 +198,14 @@ export async function runBrowser(input: {
   const target = input.url ? normalizeUrl(input.url) : input.session?.url;
   if (!target) throw new Error("No page is open yet — give a url.");
 
+  // Desktop package me serverless Chromium nahi hota (size halka rakhne ke liye);
+  // wahan browser kaam cloud PC se hota hai, yahan saaf message milega.
+  let chromium: any;
+  try {
+    chromium = (await import("@sparticuz/chromium")).default;
+  } catch {
+    throw new Error("Browser work runs on your cloud computer in the app. Open the computer panel and try again.");
+  }
   const browser = await pw.launch({ args: chromium.args, executablePath: await chromium.executablePath(), headless: true });
   try {
     const saved = input.session?.storageState;

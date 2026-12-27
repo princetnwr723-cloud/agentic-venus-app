@@ -13,6 +13,7 @@ import { latchReason } from "@/lib/agent/latch-server";
 import { isOwner } from "@/lib/owner";
 import { assertPaidAccess } from "@/lib/paid-access-server";
 import { planIdFor } from "@/lib/billing-server";
+import { friendlyErrorText } from "@/lib/friendly-error";
 import { groupMaxFor } from "@/lib/plan-limits";
 import { notifyOwner, runAfter } from "@/lib/channels";
 import { resolveValue, vaultDelete } from "@/lib/vault";
@@ -234,8 +235,8 @@ async function runChat(t: Turn, item: GItem, members: GMember[]): Promise<void> 
     await postGroupMsg(t.uid, t.chatId, { from: item.member, text: p.text || "👍", kind: "say", to: p.handoffs.map((h) => h.to), turn: t.id });
     await afterSpeak(t, item, p, true);
   } catch (e) {
-    await finishItem(id, item.n, "failed", { note: e instanceof Error ? e.message : "No answer." });
-    await postGroupMsg(t.uid, t.chatId, { from: "system", text: `⚠️ ${nameOf(item.member)} could not answer: ${oneLine(e instanceof Error ? e.message : "unknown error", 160)}`, kind: "note", turn: t.id });
+    await finishItem(id, item.n, "failed", { note: friendlyErrorText(e, "No answer.") });
+    await postGroupMsg(t.uid, t.chatId, { from: "system", text: `⚠️ ${nameOf(item.member)} could not answer. ${friendlyErrorText(e, "Please try again in a moment.")}`, kind: "note", turn: t.id });
   } finally { await setWorking(t.uid, t.chatId, item.member, null); }
 }
 
@@ -254,8 +255,8 @@ async function startWork(t: Turn, item: GItem, members: GMember[], site: string)
     await setWorking(t.uid, t.chatId, item.member, oneLine(item.task, 120));
     await postGroupMsg(t.uid, t.chatId, { from: "system", text: `▶ ${nameOf(item.member)} is working on it${item.by !== "you" ? ` (asked by ${nameOf(item.by)})` : ""}. You can keep chatting.`, kind: "note", turn: t.id });
   } catch (e) {
-    await finishItem(id, item.n, "failed", { note: `Could not start: ${e instanceof Error ? e.message.slice(0, 200) : "unknown error"}` });
-    await postGroupMsg(t.uid, t.chatId, { from: "system", text: `⚠️ ${nameOf(item.member)} could not start: ${oneLine(e instanceof Error ? e.message : "unknown error", 160)}`, kind: "note", turn: t.id });
+    await finishItem(id, item.n, "failed", { note: `Could not start. ${friendlyErrorText(e, "Please try again in a moment.")}` });
+    await postGroupMsg(t.uid, t.chatId, { from: "system", text: `⚠️ ${nameOf(item.member)} could not start. ${friendlyErrorText(e, "Please try again in a moment.")}`, kind: "note", turn: t.id });
   }
   return "started";
 }

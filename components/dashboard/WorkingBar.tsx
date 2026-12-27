@@ -75,7 +75,7 @@ const CSS = `
 
 /** Shows the moment you send a message: what the agent is doing right now, a live timer, and the full step timeline. */
 export default function WorkingBar({ label, startedAt, steps }: { label: string; startedAt: number; steps: string[] }) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(0); // 0 until mounted: server and first client render must match (hydration)
   const [open, setOpen] = useState(false);
   const [log, setLog] = useState<Entry[]>(() => {
     const list = steps.length ? steps : [label];
@@ -85,6 +85,7 @@ export default function WorkingBar({ label, startedAt, steps }: { label: string;
   const stickRef = useRef(true);
 
   useEffect(() => {
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);

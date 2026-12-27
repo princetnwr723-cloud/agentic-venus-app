@@ -44,9 +44,7 @@ function friendly(code: string, provider = "Email") {
       : `${provider} sign-in is not set up yet. Try email instead.`;
     case "auth/account-exists-with-different-credential":
       return "That email already has an account with another sign-in method. Sign in with that method first.";
-    default: return code
-      ? `${provider} sign-in did not finish (${code}). Try again, or use email.`
-      : "Something went wrong. Try again.";
+    default: return `${provider} sign-in did not finish. Try again, or use email.`;
   }
 }
 
@@ -139,8 +137,7 @@ export default function LoginScreen() {
       }
     } catch (err) {
       const code = (err as AuthError)?.code ?? "";
-      const plain = err instanceof Error && !code ? err.message : "";
-      setNote({ text: plain || friendly(code, label), bad: true });
+      setNote({ text: friendly(code, label), bad: true });
       inFlight.current = false;
       setBusy(false);
       setBusyProvider(null);

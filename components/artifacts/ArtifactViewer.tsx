@@ -356,7 +356,7 @@ export default function ArtifactViewer({ versions, start, chatId, ns, onClose, a
               {err && mode === "frame" && (
                 <div className="flex shrink-0 items-center gap-2 border-b border-avatar-coral/30 bg-avatar-coral/10 px-3 py-1.5 text-xs text-ink">
                   <AlertTriangle size={14} className="shrink-0 text-avatar-coral" />
-                  <span className="min-w-0 flex-1 truncate">{err}</span>
+                  <span className="min-w-0 flex-1 truncate">{friendlyErrorText(err, "This preview hit a problem. Press Fix it and I will repair it.")}</span>
                   {canForce && <button type="button" onClick={() => { setForce(true); setErr(""); }} className="shrink-0 rounded-md bg-panel2 px-2.5 py-1 font-medium text-ink hover:bg-line">Try in sandbox</button>}
                   <button type="button" onClick={fix} className="shrink-0 rounded-md bg-avatar-coral/20 px-2.5 py-1 font-medium text-avatar-coral hover:bg-avatar-coral/30">Fix it</button>
                 </div>

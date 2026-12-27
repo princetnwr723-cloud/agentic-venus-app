@@ -74,6 +74,18 @@ export default function NativeBridge() {
     if (!user && !open) router.replace("/app-login");
   }, [user, loading, path, router]);
 
+  // The PC app is an app too: it runs a local server (so no bundled-.html
+  // navigation), but it must still never show the website landing page.
+  // Signed out it lives on the login card, signed in on the Main chat.
+  useEffect(() => {
+    const desktop = Boolean((window as unknown as { venusDesktop?: { isDesktop?: boolean } }).venusDesktop?.isDesktop);
+    if (!desktop || loading) return;
+    const bounce = nativeBounce(path, !!user);
+    if (bounce && bounce !== path) { router.replace(bounce); return; }
+    const open = OPEN.some((p) => path.startsWith(p));
+    if (!user && !open) router.replace("/app-login");
+  }, [user, loading, path, router]);
+
   // The installed PWA is an app too: website-only pages (landing, pricing…)
   // bounce to the chat or the plain login screen, never the landing page.
   useEffect(() => {

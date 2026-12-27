@@ -6,7 +6,7 @@ import BrandLogo from "@/components/rich/BrandLogo";
 import { brandByName } from "@/lib/brand-logos";
 import { detectDesktopOs, downloadUrlForOs } from "@/lib/download-links";
 
-type Desktop = { openAgents?: () => Promise<void> };
+type Desktop = { openAgents?: () => Promise<{ ok?: boolean; error?: string } | void> };
 
 const TOOLS = [
   ["claude", "Claude Code", "Runs on your own Claude Pro/Max plan"],
@@ -23,6 +23,7 @@ const TOOLS = [
 export default function LocalAgentsLink({ showWebNote = false }: { showWebNote?: boolean } = {}) {
   const [desk, setDesk] = useState<Desktop | null>(null);
   const [checked, setChecked] = useState(false);
+  const [note, setNote] = useState("");
   useEffect(() => {
     const d = (window as unknown as { venusDesktop?: Desktop }).venusDesktop;
     if (d && typeof d.openAgents === "function") setDesk(d);
@@ -53,10 +54,12 @@ export default function LocalAgentsLink({ showWebNote = false }: { showWebNote?:
         })}
       </div>
       {desk ? (
-        <button onClick={() => void desk.openAgents?.()} className="press mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-b from-[#7a68ff] to-[#4f46e5] text-[13.5px] font-semibold text-white shadow-[0_12px_28px_-10px_rgba(109,92,255,0.85)]">
+        <button onClick={() => { void desk.openAgents?.().then((r) => { if (r && r.ok === false) setNote(r.error || "Local coding agents are not available in this build yet."); }).catch(() => setNote("Local coding agents are not available in this build yet.")); }} className="press mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-b from-[#7a68ff] to-[#4f46e5] text-[13.5px] font-semibold text-white shadow-[0_12px_28px_-10px_rgba(109,92,255,0.85)]">
           <Terminal size={15} /> Open coding agents on this PC
         </button>
-      ) : (
+      ) : null}
+      {note && <p className="mt-2 text-[12px] leading-relaxed text-muted" role="status">{note}</p>}
+      {desk ? null : (
         <a href={downloadUrlForOs(detectDesktopOs(navigator.userAgent, navigator.platform))} className="press mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-full border border-line text-[13.5px] font-semibold">
           <MonitorDown size={15} /> These run in the PC app — get it
         </a>

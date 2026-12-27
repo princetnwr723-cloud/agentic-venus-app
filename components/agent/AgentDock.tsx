@@ -133,7 +133,7 @@ export default function AgentDock({ uid, chatId, onDone, onWorkingChange }: {
   onWorkingChange?: (working: boolean, stop: (() => void) | null) => void;
 }) {
   const [runs, setRuns] = useState<RunView[]>([]);
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(0); // set after mount: hydration-safe first render
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [stoppedIds, setStoppedIds] = useState<string[]>([]); // Stop shows at once, server winds down behind it
   const [live, setLive] = useState<{ text: string; round: number } | null>(null);

@@ -166,7 +166,7 @@ export default function StepsPanel({ chatId, busy, onRun }: { chatId: string; bu
   const uid = user?.uid;
   const [plan, setPlan] = useState<PlanDoc | null>(null);
   const [run, setRun] = useState<TeamRunDoc | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(0); // set after mount: hydration-safe first render
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const [userOpen, setUserOpen] = useState<Record<string, boolean>>({});
   const dockEl = useDockEl();
@@ -201,6 +201,7 @@ export default function StepsPanel({ chatId, busy, onRun }: { chatId: string; bu
   const ticking = items.some((x) => x.s.state === "running");
   useEffect(() => {
     if (!ticking) return;
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [ticking]);

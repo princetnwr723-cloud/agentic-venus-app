@@ -14,9 +14,10 @@ const left = (ms: number) => {
 };
 
 function useNow(on: boolean) {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(0); // set after mount: hydration-safe first render
   useEffect(() => {
     if (!on) return;
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [on]);
@@ -162,7 +163,7 @@ export function OrderCard({ p, agent = "Your agent" }: { p: PendingPay; agent?: 
         </>
       )}
       <p className="mt-2 flex items-center justify-center gap-1 text-[11px] text-faint">
-        <Clock size={11} /> Asks again if you do not answer in {left(p.expiresAt - now)}
+        <Clock size={11} /> Asks again if you do not answer in {now ? left(p.expiresAt - now) : "…"}
       </p>
     </div>
   );

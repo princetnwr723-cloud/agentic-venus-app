@@ -10,6 +10,7 @@ import { doc, getDoc, setDoc } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
 import { OWNER_KEYS, USER_KEYS, type TijoriKey } from "@/lib/tijori-keys";
 import { initTijori, unlockTijori, newRecoveryCode } from "@/lib/tijori-crypto.mjs";
+import { friendlyErrorText } from "@/lib/friendly-error";
 
 type Session = {
   vault: any; lock(): void; locked: boolean;
@@ -54,7 +55,7 @@ function VaultPanel({ uid, kind, keys, onOwnerComplete }: { uid: string; kind: "
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setMsg("");
     try { await fn(); armLock(); }
-    catch (e: any) { setMsg(e?.message || "Something went wrong. Nothing was saved."); }
+    catch (e: any) { setMsg(friendlyErrorText(e, "That did not go through. Nothing was saved — please try again.")); }
     finally { setBusy(false); }
   };
 

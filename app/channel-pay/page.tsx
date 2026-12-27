@@ -34,7 +34,7 @@ export default function ChannelPayPage() {
 
   useEffect(() => {
     if (!user) return;
-    call("status").then((d) => { setSt(d); setCap(d.maxPerPayment ? String(d.maxPerPayment) : ""); }).catch((e) => setMsg(e.message));
+    call("status").then((d) => { setSt(d); setCap(d.maxPerPayment ? String(d.maxPerPayment) : ""); }).catch((e) => setMsg(friendlyErrorText(e, "This could not load. Please try again in a moment.")));
   }, [user, call]);
 
   const run = async (action: "set" | "clear") => {
@@ -47,7 +47,7 @@ export default function ChannelPayPage() {
     setBusy(false);
   };
 
-  if (loading || !user) return null;
+  if (loading || !user) return <main className="mx-auto max-w-lg p-4 text-sm text-muted" role="status">Loading…</main>;
   const locked = (st?.lockedUntil ?? 0) > Date.now();
   return (
     <main className="mx-auto max-w-lg space-y-4 p-4">

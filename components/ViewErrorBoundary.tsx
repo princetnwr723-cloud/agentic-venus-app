@@ -17,7 +17,7 @@ export default class ViewErrorBoundary extends Component<
       <div className="flex min-h-[50dvh] flex-col items-center justify-center px-6 py-16 text-center">
         <p className="text-lg font-medium text-ink">{this.props.title ?? "This page could not open"}</p>
         <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted">
-          Something went wrong while loading it. Your chats and work are safe. Try again, or go back to chat.
+          This screen hit a problem. Your chats and work are safe. Try again, or go back to chat.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <button type="button" onClick={() => this.setState({ failed: false })}

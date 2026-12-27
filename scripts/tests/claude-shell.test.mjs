@@ -39,7 +39,7 @@ test("PC notifications/voice allowed for the app origin only", () => {
 });
 
 test("web loader is small and first-only", () => {
-  assert.match(read("components/BuddyLoader.tsx"), /width: 56px; height: 56px/);
+  assert.match(read("components/buddy-loader.css"), /width: 56px; height: 56px/);
   const loading = read("app/loading.tsx");
   assert.match(loading, /shownThisSession/);
   assert.match(loading, /typeof window !== "undefined"/);

@@ -59,8 +59,8 @@ export default function PlansPanel({ onNavigate, compact = true }: { onNavigate?
     return billingStateFetch(sync)
       .then((r) => r.json())
       .then((d) => {
-        if (d.error) setErr(String(d.error));
-        else { setErr(""); setS(d); setNote(d.syncNote ? String(d.syncNote) : ""); }
+        if (d.error) setErr(friendlyErrorText(String(d.error), "Could not load your plan. Please try again in a moment."));
+        else { setErr(""); setS(d); setNote(d.syncNote ? friendlyErrorText(String(d.syncNote), "") : ""); }
       })
       .catch(() => setErr("Could not load your plan."));
   }

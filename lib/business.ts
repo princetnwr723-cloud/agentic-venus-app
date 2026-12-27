@@ -1,5 +1,6 @@
 import { doc, getDoc, onSnapshot, runTransaction, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { friendlyErrorText } from "@/lib/friendly-error";
 import { fallbackChain, pickModel, type Role } from "@/lib/router";
 import { createChat } from "@/lib/chats";
 import { defaultProviderAndModel, readJson } from "@/lib/dashboard/helpers";
@@ -193,7 +194,7 @@ export async function saveProfileForm(a: { uid: string; llm: Llm; biz: BizDoc; p
   await updateBiz(a.uid, (d) => { d.profile = clean; });
   await post(a.uid, { kind: "system", text: `Business profile saved: ${changed.join(", ")}` });
   if (isReady(clean) && !a.biz.team.length) {
-    try { await assembleBizTeam(a.uid, a.llm, clean); } catch (e) { await post(a.uid, { kind: "system", text: `⚠️ Could not build the team: ${e instanceof Error ? e.message : "unknown error"}` }); }
+    try { await assembleBizTeam(a.uid, a.llm, clean); } catch (e) { await post(a.uid, { kind: "system", text: `⚠️ Could not build the team. ${friendlyErrorText(e, "Please try again in a moment.")}` }); }
   }
 }
 
@@ -462,7 +463,7 @@ export async function ownerSays(a: { uid: string; text: string; llm: Llm; biz: B
     out = await chiefTurn(llm, { profile: biz.profile, team: biz.team.map((id) => memberById(id)).filter((m): m is BizMember => Boolean(m)), text, msgs: biz.msgs });
   } catch (e) {
     await setWorking(uid, "chief", null);
-    await post(uid, { kind: "system", text: `⚠️ ${e instanceof Error ? e.message : "Chief could not answer."}` });
+    await post(uid, { kind: "system", text: `⚠️ ${friendlyErrorText(e, "Chief could not answer. Please try again in a moment.")}` });
     return;
   }
   await setWorking(uid, "chief", null);
@@ -477,7 +478,7 @@ export async function ownerSays(a: { uid: string; text: string; llm: Llm; biz: B
   let teamIds = biz.team;
   if (!teamIds.length && isReady(next)) {
     try { teamIds = await assembleBizTeam(uid, llm, next); }
-    catch (e) { await post(uid, { kind: "system", text: `⚠️ Could not build the team: ${e instanceof Error ? e.message : "unknown error"}` }); }
+    catch (e) { await post(uid, { kind: "system", text: `⚠️ Could not build the team. ${friendlyErrorText(e, "Please try again in a moment.")}` }); }
   }
   if (out.goal && isReady(next) && teamIds.length) {
     await runBizGoal({ uid, goal: out.goal, llm, profile: next, biz, background: a.background, team: teamIds.map((id) => memberById(id)).filter((m): m is BizMember => Boolean(m)) });

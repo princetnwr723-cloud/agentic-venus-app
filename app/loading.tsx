@@ -15,7 +15,17 @@ export default function Loading() {
   const replay = typeof window !== "undefined" && shownThisSession;
   useEffect(() => { shownThisSession = true; }, []);
   if (replay) {
-    return <div className="fixed inset-0 z-[90] bg-[#0e0e0e]" aria-hidden="true" />;
+    // Never a plain black screen: the dark surface with the small working
+    // dots, so a slow page still reads as "working", not "hung".
+    return (
+      <div className="fixed inset-0 z-[90] grid place-items-center bg-[#0e0e0e]" role="status" aria-label="Loading">
+        <span className="flex gap-1.5" aria-hidden="true">
+          {[0, 1, 2].map((i) => (
+            <span key={i} className="h-2 w-2 animate-pulse rounded-full bg-white/70" style={{ animationDelay: `${i * 180}ms` }} />
+          ))}
+        </span>
+      </div>
+    );
   }
   return <BuddyLoader />;
 }
