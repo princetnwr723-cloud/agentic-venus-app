@@ -10,7 +10,7 @@
 // older copy in the tray), we wait up to 3 minutes, restart by ourselves
 // if it dies, and every failure is written to a log file. Retry really
 // restarts the server — it never sends the window to a dead page.
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, ipcMain } = require("electron");
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, ipcMain, screen } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const net = require("net");
@@ -108,7 +108,12 @@ async function boot() {
       if (!server) break;
       const ready = await waitReady(port, server, 180000);
       if (ready) {
-        origin = `http://127.0.0.1:${port}`;
+        // localhost, never 127.0.0.1: Firebase Auth only allows sign-in
+        // popups from authorized domains. "localhost" is authorized by
+        // default; "127.0.0.1" is not, so Continue with Google opened a
+        // popup that closed at once and login never finished (Prince's
+        // video, 27 Dec). The server still binds 127.0.0.1 only.
+        origin = `http://localhost:${port}`;
         log(`server ready at ${origin} (attempt ${attempt})`);
         if (win && !win.isDestroyed()) void win.loadURL(origin + "/app-login");
         return true;
@@ -136,10 +141,29 @@ function registerBridge() {
   ipcMain.handle("venus:openAgents", () => ({ ok: false, error: "Local coding agents are not available in this build yet." }));
   ipcMain.handle("venus:startDive", () => ({ ok: false, error: "Venus Dive is not available in this build yet. It comes with the next desktop update." }));
 }
+// The window must fit the screen it opens on. A fixed 1440x900 window on a
+// 1366x768 laptop (worse at 125%/150% Windows scaling, where the work area
+// is ~1093x614 or ~910x512) hangs off both edges and the layout looks cut.
+// So: never bigger than the work area, centred inside it, and maximised
+// when the screen is smaller than the ideal size.
+function windowBounds(workArea) {
+  const width = Math.min(1440, workArea.width);
+  const height = Math.min(900, workArea.height);
+  return {
+    width,
+    height,
+    x: workArea.x + Math.round((workArea.width - width) / 2),
+    y: workArea.y + Math.round((workArea.height - height) / 2),
+    maximize: workArea.width < 1440 || workArea.height < 900,
+  };
+}
 function openMain() {
   if (win && !win.isDestroyed()) { win.show(); win.focus(); return; }
+  let bounds = { width: 1280, height: 800, maximize: false };
+  try { bounds = windowBounds(screen.getPrimaryDisplay().workArea); } catch {}
   win = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 800, minHeight: 560,
+    width: bounds.width, height: bounds.height, x: bounds.x, y: bounds.y,
+    minWidth: 380, minHeight: 480,
     title: "AgenticVenus", backgroundColor: "#0e0e0e", autoHideMenuBar: true,
     icon: path.join(__dirname, "build", "icon.png"),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -151,14 +175,44 @@ function openMain() {
   // opens may pop up here; everything else external goes to the system browser.
   const AUTH_POPUP = /^https:\/\/([a-z0-9-]+\.firebaseapp\.com|accounts\.google\.com|appleid\.apple\.com|github\.com)\//i;
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if ((origin && url.startsWith(origin)) || AUTH_POPUP.test(url)) return { action: "allow" };
+    if ((origin && url.startsWith(origin)) || AUTH_POPUP.test(url)) {
+      // Sign-in popup: a real window that fits the screen, centred on the
+      // app, so the account chooser is never cut or lost behind it.
+      let wa = { width: 1024, height: 768 };
+      try { wa = screen.getPrimaryDisplay().workArea; } catch {}
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          width: Math.min(520, wa.width),
+          height: Math.min(680, wa.height),
+          autoHideMenuBar: true,
+          title: "Sign in — AgenticVenus",
+          parent: win,
+        },
+      };
+    }
     if (/^https:\/\//i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
   // Google refuses sign-in from an Electron user-agent; present as Chrome.
-  win.webContents.setUserAgent(win.webContents.getUserAgent().replace(/\sElectron\/[\d.]+/, ""));
+  // The popup window needs the same treatment or Google closes it.
+  const chromeUA = (contents) => {
+    try { contents.setUserAgent(contents.getUserAgent().replace(/\sElectron\/[\d.]+/, "")); } catch {}
+  };
+  chromeUA(win.webContents);
+  win.webContents.on("did-create-window", (child) => {
+    chromeUA(child.webContents);
+    try { child.center(); child.focus(); } catch {}
+    child.webContents.setWindowOpenHandler(({ url }) => {
+      if (AUTH_POPUP.test(url) || (origin && url.startsWith(origin))) return { action: "allow" };
+      if (/^https:\/\//i.test(url)) void shell.openExternal(url);
+      return { action: "deny" };
+    });
+  });
   win.webContents.on("will-navigate", (e, url) => {
-    if (!(origin && url.startsWith(origin)) && !url.startsWith("file://")) {
+    // Auth pages may also load in this window (redirect fallback when a
+    // popup is blocked); Firebase brings the window back to our origin.
+    if (!(origin && url.startsWith(origin)) && !url.startsWith("file://") && !AUTH_POPUP.test(url)) {
       e.preventDefault();
       if (/^https:\/\//i.test(url)) void shell.openExternal(url);
     }
@@ -169,6 +223,7 @@ function openMain() {
     log(`page failed to load code=${code} ${desc} url=${url}`);
     if (origin && url.startsWith(origin)) void boot();
   });
+  if (bounds.maximize) win.maximize();
   showStart("loading");
 }
 const gotLock = app.requestSingleInstanceLock();
