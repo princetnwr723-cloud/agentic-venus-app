@@ -31,6 +31,7 @@ import JobCard from "@/components/dashboard/JobCard";
 import { extractJobCards } from "@/lib/always-on-jobs-core";
 import { fallbackReply } from "@/lib/reply-guard-core";
 import PayCards from "@/components/dashboard/PayCard";
+import SuggestionOptions from "@/components/dashboard/SuggestionOptions";
 import { FixItButton } from "@/components/autorepair/AutoRepair";
 import BotAvatar from "@/components/BotAvatar";
 import { avatarFor, useAvatarStore } from "@/lib/avatar-activity";
@@ -646,18 +647,9 @@ export default function ChatThread({
               , document.body);
             })()}
             {isAssistant && isLast && next.length > 0 && onSuggest && (
-              <div className="mt-2 flex max-w-full flex-wrap gap-2">
-                {next.map((n) => (
-                  <button
-                    key={n}
-                    disabled={busy}
-                    onClick={() => onSuggest(n)}
-                    className="rounded-full border border-line bg-panel px-3 py-1.5 text-left text-xs text-ink transition-colors hover:border-gold hover:bg-panel2 disabled:opacity-40"
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
+              <SuggestionOptions options={next.map((n) => ({
+                key: n, label: n, disabled: busy, onClick: () => onSuggest(n),
+              }))} />
             )}
           </div>
         );

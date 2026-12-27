@@ -12,6 +12,7 @@ import {
   type RoutineOption,
 } from "@/lib/routine-suggest-core";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import SuggestionOptions from "@/components/dashboard/SuggestionOptions";
 
 export default function RoutineSuggestCard({ app, chatId }: { app: string; chatId: string }) {
   const s = routineSuggestionForApp(app);
@@ -76,48 +77,49 @@ export default function RoutineSuggestCard({ app, chatId }: { app: string; chatI
   }
 
   return (
-    <div className="mt-3 rounded-xl border border-line bg-panel2/60 p-3">
+    <div className="mt-3 w-full">
       {state === "done" && chosen ? (
         <>
-          <p className="flex items-center gap-1.5 text-sm font-medium text-ink">
-            <CheckCircle2 size={15} className="text-avatar-teal" /> Done — I have got this. I will check {chosen.timesPerDay} times a day ({chosen.label}).
+          <p className="flex items-start gap-1.5 text-[15px] font-medium leading-relaxed text-ink">
+            <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-avatar-teal" /> Done — I have got this. I will check {chosen.timesPerDay} times a day ({chosen.label}).
           </p>
-          <p className="mt-1 text-[11px] leading-relaxed text-muted">
+          <p className="mt-1 text-[13px] leading-relaxed text-muted">
             I will nudge you at each time — open the app and your summary is right here.
             Change or stop it any time, right here or in Routines.
           </p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {options.filter((o) => o.timesPerDay !== chosen.timesPerDay).map((o) => (
-              <button key={o.timesPerDay} type="button" disabled={busy > 0} onClick={() => void choose(o)}
-                className="rounded-md border border-line px-3 py-1.5 text-xs font-medium text-ink hover:bg-panel disabled:opacity-60">
-                {busy === o.timesPerDay ? "Changing…" : `Switch to ${o.timesPerDay} times (${o.label})`}
-              </button>
-            ))}
-            <button type="button" onClick={() => void turnOff()}
-              className="rounded-md border border-line px-3 py-1.5 text-xs font-medium text-muted hover:bg-panel">
-              Turn off
-            </button>
-          </div>
+          <SuggestionOptions options={[
+            ...options.filter((o) => o.timesPerDay !== chosen.timesPerDay).map((o) => ({
+              key: String(o.timesPerDay),
+              label: busy === o.timesPerDay ? "Changing…" : `Switch to ${o.timesPerDay} times a day · ${o.label}`,
+              disabled: busy > 0,
+              onClick: () => void choose(o),
+            })),
+            { key: "off", label: "Turn off", quiet: true, onClick: () => void turnOff() },
+          ]} />
         </>
       ) : (
         <>
-          <p className="flex items-center gap-1.5 text-sm font-medium text-ink">
-            <BellRing size={15} className="text-avatar-teal" /> {s.question}
+          <p className="flex items-start gap-1.5 text-[15px] font-medium leading-relaxed text-ink">
+            <BellRing size={16} className="mt-0.5 shrink-0 text-avatar-teal" /> {s.question}
           </p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {options.map((o) => (
-              <button key={o.timesPerDay} type="button" disabled={busy > 0} onClick={() => void choose(o)}
-                className="inline-flex items-center gap-1.5 rounded-md bg-white px-3.5 py-2 text-xs font-medium text-bg hover:opacity-90 disabled:opacity-60">
-                {busy === o.timesPerDay && <LoaderCircle size={12} className="animate-spin" />}
-                {o.timesPerDay} times a day · {o.label}
-              </button>
-            ))}
-            <button type="button" disabled={busy > 0} onClick={() => { try { localStorage.setItem(dismissKey, "1"); } catch { /* ignore */ } setState("hidden"); }}
-              className="rounded-md border border-line px-3 py-2 text-xs font-medium text-muted hover:bg-panel disabled:opacity-60">
-              No thanks
-            </button>
-          </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-muted">{ROUTINE_TOKEN_NOTE}</p>
+          <SuggestionOptions options={[
+            ...options.map((o) => ({
+              key: String(o.timesPerDay),
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  {busy === o.timesPerDay && <LoaderCircle size={14} className="animate-spin" />}
+                  Check {o.timesPerDay} times a day · {o.label}
+                </span>
+              ),
+              disabled: busy > 0,
+              onClick: () => void choose(o),
+            })),
+            {
+              key: "no", label: "No thanks", quiet: true, disabled: busy > 0,
+              onClick: () => { try { localStorage.setItem(dismissKey, "1"); } catch { /* ignore */ } setState("hidden"); },
+            },
+          ]} />
+          <p className="mt-2.5 text-[13px] leading-relaxed text-muted">{ROUTINE_TOKEN_NOTE}</p>
         </>
       )}
       {err && <p className="mt-1.5 text-[11px] text-red-400">{err}</p>}
