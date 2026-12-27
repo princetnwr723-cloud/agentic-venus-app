@@ -10,6 +10,7 @@ import {
 } from "firebase/auth";
 import Logo from "@/components/Logo";
 import AuthShell from "@/components/auth/AuthShell";
+import { BUILD_LABEL } from "@/lib/build-version";
 import SocialSignInButtons from "@/components/auth/SocialSignInButtons";
 import { auth } from "@/lib/firebase";
 import { useAuth, SIGNED_IN_HINT } from "@/lib/auth-context";
@@ -44,7 +45,9 @@ function friendly(code: string, provider = "Email") {
       : `${provider} sign-in is not set up yet. Try email instead.`;
     case "auth/account-exists-with-different-credential":
       return "That email already has an account with another sign-in method. Sign in with that method first.";
-    default: return `${provider} sign-in did not finish. Try again, or use email.`;
+    default: return code
+      ? `${provider} sign-in did not finish (${code}). Try again, or use email.`
+      : "Something went wrong. Try again.";
   }
 }
 
@@ -137,7 +140,8 @@ export default function LoginScreen() {
       }
     } catch (err) {
       const code = (err as AuthError)?.code ?? "";
-      setNote({ text: friendly(code, label), bad: true });
+      const plain = err instanceof Error && !code ? err.message : "";
+      setNote({ text: plain || friendly(code, label), bad: true });
       inFlight.current = false;
       setBusy(false);
       setBusyProvider(null);
@@ -208,6 +212,7 @@ export default function LoginScreen() {
         {note && <p role="alert" className={`au-note ${note.bad ? "bad" : ""}`}>{note.text}</p>}
 
         <p className="au-legal">By continuing you agree to our <Link href="/terms">Terms</Link> and <Link href="/privacy">Privacy Policy</Link>.</p>
+        <p className="au-legal" style={{ opacity: 0.55 }}>{BUILD_LABEL}</p>
       </div>
     </AuthShell>
   );

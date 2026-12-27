@@ -13,11 +13,15 @@ export function markNativeApp(): void {
   try { localStorage.setItem(FLAG, "1"); } catch { /* private mode */ }
 }
 
-/** The phone app only (Capacitor). Venus Dive / meetings checks use this. */
-export function isPhoneShell(): boolean {
+export function isNativeShell(): boolean {
   if (typeof window === "undefined") return false;
   const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
   if (cap?.isNativePlatform?.()) { markNativeApp(); return true; }
+  // PC app (Electron): the preload bridge is the proof. Without this check
+  // the PC app was treated like the website, so chat/connectors went to the
+  // local /api server, which demands the owner's Firebase private key and
+  // fails with "Server auth is not configured" (Prince's laptop, 27 Dec).
+  if ((window as unknown as { venusDesktop?: unknown }).venusDesktop) { markNativeApp(); return true; }
   try {
     if (new URLSearchParams(window.location.search).get("app") === "1") { markNativeApp(); return true; }
     return localStorage.getItem(FLAG) === "1";
@@ -26,24 +30,9 @@ export function isPhoneShell(): boolean {
   }
 }
 
-/**
- * The installed Windows/Mac/Linux app (Electron). Its local server is only a
- * shell: it has NO owner secrets, so chat must go direct on the user's own
- * key and owner-key work (connectors, cloud PC, billing) to the Supabase
- * postman — exactly like the phone app. Before this check existed the PC app
- * fell into the website path and every reply died on "server auth is not
- * configured" (Prince's laptop, 27 Dec).
- */
-export function isDesktopShell(): boolean {
-  if (typeof window === "undefined") return false;
-  const desk = (window as unknown as { venusDesktop?: { isDesktop?: boolean } }).venusDesktop;
-  if (desk?.isDesktop) return true;
-  return /\bElectron\//.test(navigator.userAgent || "");
-}
-
-/** Any installed app shell (phone or PC): no website server behind it. */
-export function isNativeShell(): boolean {
-  return isPhoneShell() || isDesktopShell();
+/** Pure core of isAppShell, for tests. */
+export function appShellFrom(nativeShell: boolean, standalonePwa: boolean): boolean {
+  return nativeShell || standalonePwa;
 }
 
 /** Running as the installed home-screen app (PWA), not a browser tab. */
@@ -95,7 +84,14 @@ export function pwaBounce(path: string, signedIn: boolean): string | null {
   return null;
 }
 
-/** Alias used by newer app-shell code: phone, PC or installed PWA. */
+/**
+ * The app shell: the bundled native app OR the installed home-screen PWA
+ * (iPhone/iPad "Add to Home Screen", no Mac, no App Store). Both must work
+ * with NO website server behind them — chat goes direct to the provider on
+ * the user's own key and owner-key work goes to the Supabase postman — so
+ * neither depends on the website host. A normal browser tab is NOT the app
+ * shell: the live website keeps its /api server exactly as before.
+ */
 export function isAppShell(): boolean {
-  return isNativeShell() || isStandalonePwa();
+  return appShellFrom(isNativeShell(), isStandalonePwa());
 }

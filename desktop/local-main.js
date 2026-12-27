@@ -115,7 +115,7 @@ async function boot() {
         // video, 27 Dec). The server still binds 127.0.0.1 only.
         origin = `http://localhost:${port}`;
         log(`server ready at ${origin} (attempt ${attempt})`);
-        if (win && !win.isDestroyed()) void win.loadURL(origin + "/app-login");
+        if (win && !win.isDestroyed()) void win.loadURL(origin + "/app-login?app=1");
         return true;
       }
       log(`attempt ${attempt} did not come up`);
