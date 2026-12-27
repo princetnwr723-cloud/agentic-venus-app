@@ -46,7 +46,8 @@ export function report(f: Omit<Failure, "id" | "sig" | "at" | "state" | "title" 
   const where = f.tool?.name ?? f.http?.url.replace(/\?.*$/, "") ?? f.kind;
   const sig = signature(f.kind, where, text);
   const now = Date.now();
-  const dup = list.find((x) => x.sig === sig && (x.state === "open" || x.state === "fixing" || now - x.at < 20_000));
+  const title0 = friendlyErrorText(f.title ?? diagnose(text).summary);
+  const dup = list.find((x) => (x.sig === sig || x.title === title0) && (x.state === "open" || x.state === "fixing" || now - x.at < 60_000));
   if (dup) return null;
   const d = diagnose(text);
   if (d.category === "pc_off") return null; // asleep computer is a calm status with a Wake button, never an error card

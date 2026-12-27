@@ -13,7 +13,8 @@ export function markNativeApp(): void {
   try { localStorage.setItem(FLAG, "1"); } catch { /* private mode */ }
 }
 
-export function isNativeShell(): boolean {
+/** The phone app only (Capacitor). Venus Dive / meetings checks use this. */
+export function isPhoneShell(): boolean {
   if (typeof window === "undefined") return false;
   const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
   if (cap?.isNativePlatform?.()) { markNativeApp(); return true; }
@@ -23,6 +24,26 @@ export function isNativeShell(): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The installed Windows/Mac/Linux app (Electron). Its local server is only a
+ * shell: it has NO owner secrets, so chat must go direct on the user's own
+ * key and owner-key work (connectors, cloud PC, billing) to the Supabase
+ * postman — exactly like the phone app. Before this check existed the PC app
+ * fell into the website path and every reply died on "server auth is not
+ * configured" (Prince's laptop, 27 Dec).
+ */
+export function isDesktopShell(): boolean {
+  if (typeof window === "undefined") return false;
+  const desk = (window as unknown as { venusDesktop?: { isDesktop?: boolean } }).venusDesktop;
+  if (desk?.isDesktop) return true;
+  return /\bElectron\//.test(navigator.userAgent || "");
+}
+
+/** Any installed app shell (phone or PC): no website server behind it. */
+export function isNativeShell(): boolean {
+  return isPhoneShell() || isDesktopShell();
 }
 
 /** Running as the installed home-screen app (PWA), not a browser tab. */
@@ -72,4 +93,9 @@ export function pwaBounce(path: string, signedIn: boolean): string | null {
   const websiteOnly = WEBSITE_ONLY_PATHS.some((p) => clean === p || (p !== "/" && clean.startsWith(p + "/")));
   if (websiteOnly) return signedIn ? "/dashboard" : "/login";
   return null;
+}
+
+/** Alias used by newer app-shell code: phone, PC or installed PWA. */
+export function isAppShell(): boolean {
+  return isNativeShell() || isStandalonePwa();
 }

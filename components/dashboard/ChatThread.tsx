@@ -374,6 +374,10 @@ export default function ChatThread({
         const i = startIndex + rel;
         const isAssistant = m.role === "assistant";
         if (isAssistant && /^\s*🧠\s*Learned:/.test(m.content)) return null; // internal learning note, not for the user
+        // the trial reminder is one calm card, never repeated down the chat:
+        // only the newest copy shows, older identical ones hide
+        if (isAssistant && /Start your trial to run your agent/.test(m.content)
+          && messages.slice(i + 1).some((x) => x.role === "assistant" && /Start your trial to run your agent/.test(x.content))) return null;
         const { body, next, empty, toolName } = viewOf(m);
         const isLast = i === messages.length - 1;
         // an empty "…" bubble or an old "Using tool…" line is only a placeholder: once anything follows it, it is gone

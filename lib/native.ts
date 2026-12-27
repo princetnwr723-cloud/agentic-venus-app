@@ -4,7 +4,7 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import { GithubAuthProvider, GoogleAuthProvider, OAuthProvider, signInWithCredential, type AuthCredential } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import type { SocialProviderId } from "@/lib/auth-providers";
-import { isNativeShell } from "@/lib/app-home";
+import { isPhoneShell } from "@/lib/app-home";
 
 export const APP_SCHEME = "agenticvenus";
 const FCM_KEY = "venus_fcm_token";
@@ -62,7 +62,7 @@ function P() {
 
 export function isNativeApp(): boolean {
   // app shell detection (bridge, ?app=1, remembered flag) — routing uses this
-  return isNativeShell();
+  return isPhoneShell();
 }
 
 /** True only when the real Capacitor bridge is present, so plugin calls are safe. */

@@ -36,7 +36,7 @@ import { useShortcuts } from "@/lib/shortcuts";
 import { cleanWsName, useWorkspaces, wsOf } from "@/lib/workspaces";
 import { shownName, useProfile } from "@/lib/profile";
 import { isMainChat } from "@/lib/main-chat";
-import { isNativeShell } from "@/lib/app-home";
+import { isPhoneShell } from "@/lib/app-home";
 import { useMounted } from "@/lib/use-mounted";
 import { registerBackHandler } from "@/lib/back-stack";
 import GroupCluster from "@/components/dashboard/GroupCluster";
@@ -339,7 +339,7 @@ export default function Sidebar({
 
   const view = useWorkspaceView();
   const mounted = useMounted();
-  const nativeApp = mounted && isNativeShell(); // Venus Dive is Windows/Mac only: no rail button on the phone
+  const nativeApp = mounted && isPhoneShell(); // Venus Dive is Windows/Mac only: no rail button on the phone
   const navigate = (href: string) => {
     closeMenus();
     closeDrawer();

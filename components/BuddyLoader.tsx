@@ -1,4 +1,5 @@
 import "./buddy-loader.css";
+import { buddyImage } from "@/lib/buddy-images";
 
 // The loading screen: our fuzzy orange square buddy. No name, no text.
 // Its motion is copied frame by frame from a 60 fps screen recording: rest and blink, look left while it stretches
@@ -8,10 +9,10 @@ export default function BuddyLoader() {
   return (
     <div className="av-bl" role="status" aria-label="Loading">
       <div className="av-bl-body" aria-hidden="true">
-        <img src="/buddies/loader-body.webp" alt="" fetchPriority="high" />
+        <img src={buddyImage("loader-body")} alt="" fetchPriority="high" />
         <span className="av-bl-eyes">
-          <img src="/buddies/loader-eye.webp" alt="" style={{ left: "28%" }} />
-          <img src="/buddies/loader-eye.webp" alt="" style={{ left: "58%" }} />
+          <img src={buddyImage("loader-eye")} alt="" style={{ left: "28%" }} />
+          <img src={buddyImage("loader-eye")} alt="" style={{ left: "58%" }} />
         </span>
       </div>
     </div>

@@ -131,14 +131,13 @@ export default function AutoRepair() {
 
   return (
     <div className="pointer-events-none fixed bottom-4 right-[calc(var(--art-w,0px)+1rem)] z-[60] flex w-[min(92vw,360px)] flex-col gap-2" role="region" aria-label="Problems the app can fix">
-      {failures.slice(0, 3).map((f) => (
+      {failures.slice(0, 1).map((f) => (
         <div key={f.id} className="pointer-events-auto flex items-start gap-2.5 rounded-2xl border border-line bg-panel p-3 shadow-panel">
           <AlertTriangle size={16} className={`mt-0.5 shrink-0 ${f.state === "fixed" ? "text-avatar-teal" : "text-avatar-amber"}`} />
           <Body f={f} onFix={() => void runFix(f, (p) => patch(f.id, p), m, { onResend: resend(f) })} onApprove={() => void approve(f, (p) => patch(f.id, p))} onDone={() => dismiss(f.id)} />
           <button type="button" aria-label="Dismiss" onClick={() => dismiss(f.id)} className="rounded-md p-1 text-faint hover:bg-panel2 hover:text-ink"><X size={13} /></button>
         </div>
       ))}
-      {failures.length > 3 && <p className="pointer-events-auto self-end rounded-full bg-panel px-2.5 py-1 text-[11px] text-muted shadow-panel">+{failures.length - 3} more · <button className="underline" onClick={() => setHidden(true)}>hide</button></p>}
       {metrics.silentHealed > 0 && <p className="pointer-events-none self-end text-[10px] text-faint">{metrics.silentHealed} temporary problem{metrics.silentHealed === 1 ? "" : "s"} repaired by itself</p>}
     </div>
   );

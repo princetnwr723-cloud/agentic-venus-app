@@ -19,7 +19,7 @@ const RULES: Array<[FriendlyKind, RegExp]> = [
   ["pc_gone", /sandbox_gone|sandbox (not found|expired|does not exist)|computer (has )?expired|old computer/i],
   ["pc_off", /(sandbox|computer|browser|pc|desktop|session).{0,40}(paused|asleep|sleeping|stopped|closed|not running|offline|disconnected|not started)|paused.{0,20}(sandbox|computer|browser)|no computer yet|computer is off/i],
   ["offline", /\boffline\b|no internet|internet (connection )?(lost|dropped|unavailable)/i],
-  ["auth", /\b401\b|unauthori[sz]ed|token (expired|invalid|revoked)|session (missing|expired)|sign[- ]?in again|login (expired|is no longer valid)|invalid[_ ]api[_ ]key|api key not valid|permission[_ -]denied|firestore[\/-]permission|insufficient permissions|auth\//i],
+  ["auth", /server auth is not configured|FIREBASE_[A-Z_]+|postman environment|\b401\b|unauthori[sz]ed|token (expired|invalid|revoked)|session (missing|expired)|sign[- ]?in again|login (expired|is no longer valid)|invalid[_ ]api[_ ]key|api key not valid|permission[_ -]denied|firestore[\/-]permission|insufficient permissions|auth\//i],
   ["no_credit", /insufficient[_ ](quota|balance|funds)|credit balance|out of credits?|no credits? (left|remaining)|payment required|\b402\b/i],
   ["provider_limit", /usage limit|quota exceeded|exceeded your current quota|spend limit|monthly limit|billing/i],
   ["rate_limit", /\b429\b|rate[_ -]?limit|too many requests|resource[_ ]exhausted|requests per (minute|second)/i],
@@ -57,7 +57,7 @@ const SENTENCE: Record<FriendlyKind, string> = {
 
 /** Text that must never be shown as-is: codes, stacks, JSON, ids, jargon, minified errors. */
 const TECHNICAL =
-  /minified react|react error #|hydration|chunkload|stack|undefined|\[object|nan\b|request_id|traceback|at\s+\S+\.(ts|tsx|js|mjs):\d+|\b[45]\d\d\b\s*[:(]|\{[^{}]*"[^"]+"\s*:|https?:\/\/\S{40,}|firestore\/|sandbox[_ -](gone|id)|webhook|bearer|jwt|exception|errno|econn|enotfound|sql|postgres|next\.js|webpack|module not found|cannot read propert|is not a function|typeerror|referenceerror|syntaxerror/i;
+  /minified react|react error #|hydration|chunkload|stack|undefined|\[object|nan\b|request_id|traceback|at\s+\S+\.(ts|tsx|js|mjs):\d+|\b[45]\d\d\b\s*[:(]|\{[^{}]*"[^"]+"\s*:|https?:\/\/\S{40,}|firestore\/|sandbox[_ -](gone|id)|webhook|bearer|jwt|FIREBASE_[A-Z_]+|server auth is not configured|postman environment|exception|errno|econn|enotfound|sql|postgres|next\.js|webpack|module not found|cannot read propert|is not a function|typeerror|referenceerror|syntaxerror/i;
 
 export function isTechnical(text: string): boolean {
   const t = String(text ?? "").trim();

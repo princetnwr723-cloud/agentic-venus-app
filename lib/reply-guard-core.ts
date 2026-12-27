@@ -29,7 +29,9 @@ export function replyLanguage(userText: string): "hinglish" | "english" {
  * (provider/budget wording), optional. The first argument is kept for call-site compatibility.
  */
 export function fallbackReply(_userText: string, reason?: string): string {
-  const clean = String(reason ?? "").replace(/\s+/g, " ").trim().slice(0, 220);
+  const raw = String(reason ?? "").replace(/\s+/g, " ").trim();
+  // technical reasons (env names, codes) never reach the owner: one calm line instead
+  const clean = /FIREBASE_[A-Z_]+|server auth|postman environment|\b[45]\d\d\b|undefined|exception/i.test(raw) ? "the connection needs a moment" : raw.slice(0, 220);
   return `I could not finish a reply to that message${clean ? ` (${clean})` : ""}. Please send it once more, or hold this reply and tap "Ask again" — I will retry right away.`;
 }
 

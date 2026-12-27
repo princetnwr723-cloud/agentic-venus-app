@@ -12,6 +12,7 @@ import { X } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useAccess } from "@/lib/billing-client";
 import Logo from "@/components/Logo";
+import { buddyImage } from "@/lib/buddy-images";
 
 const PLANS = [
   { id: "pro", name: "Pro", trial: "$1 for 3 days, then $29/mo", start: "Start for $1", monthly: "$29/mo" },
@@ -68,7 +69,7 @@ export default function TrialGate() {
           <Logo size={20} />
           {/* the buddy stands alone: no dots, no bubbles */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/buddies/daisy-teal.webp" alt="" width={44} height={44} className="ml-auto mr-8 h-11 w-11 object-contain" />
+          <img src={buddyImage("daisy-teal")} alt="" width={44} height={44} className="ml-auto mr-8 h-11 w-11 object-contain" />
         </div>
         <h2 className="mt-4 text-[26px] font-semibold leading-tight tracking-tight sm:text-[32px]">
           Start your trial to run your agent
