@@ -53,15 +53,25 @@ function serverDir() {
   if (fs.existsSync(path.join(packaged, "server.js"))) return packaged;
   return path.join(__dirname, "..", ".next", "standalone"); // dev build
 }
-function freePort() {
+// The same port on every start: the saved login (IndexedDB / localStorage)
+// belongs to the address http://localhost:<port>, so a random port signed the
+// person out on every open. Another port is used only if these are all busy.
+const PREFERRED_PORTS = [47831, 47832, 47833, 47834, 47835];
+function tryPort(port) {
   return new Promise((resolve) => {
     const s = net.createServer();
-    s.once("error", () => resolve(17321));
-    s.listen(0, "127.0.0.1", () => {
+    s.once("error", () => resolve(0));
+    s.listen(port, "127.0.0.1", () => {
       const p = s.address().port;
       s.close(() => resolve(p));
     });
   });
+}
+async function freePort() {
+  for (const port of PREFERRED_PORTS) {
+    if (await tryPort(port)) return port;
+  }
+  return (await tryPort(0)) || PREFERRED_PORTS[0];
 }
 function startLocalServer(port) {
   const dir = serverDir();
@@ -119,7 +129,14 @@ async function boot() {
   try {
     showStart("loading");
     for (let attempt = 1; attempt <= 3; attempt++) {
-      try { if (server) server.kill(); } catch {}
+      try {
+        if (server && server.exitCode === null) {
+          // wait for the old server to let go of its port
+          const gone = new Promise((r) => { server.once("exit", r); setTimeout(r, 3000); });
+          server.kill();
+          await gone;
+        }
+      } catch {}
       const port = await freePort();
       server = startLocalServer(port);
       if (!server) break;
@@ -215,6 +232,7 @@ function openMain() {
   // etc.) still go to the system browser; our own pages stay.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isAuthPopupUrl(url)) {
+      log("sign-in popup requested");
       return { action: "allow", overrideBrowserWindowOptions: {
         width: 520, height: 680, minWidth: 380, minHeight: 480,
         title: "Sign in — AgenticVenus", backgroundColor: "#0e0e0e", autoHideMenuBar: true,
@@ -222,6 +240,7 @@ function openMain() {
         webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
       } };
     }
+    log("window blocked or sent to browser: " + String(url).split("?")[0]);
     if (/^https:\/\//i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
@@ -239,6 +258,17 @@ function openMain() {
     } catch {}
   };
   chromeUA(win.webContents);
+  // Sign-in problems are invisible without this: keep the page's errors and
+  // failed sign-in requests in logs/main.log (no query strings, no tokens).
+  const logErrors = (contents, name) => {
+    contents.on("console-message", (_e, level, message) => {
+      if (level >= 3) log(`${name} console: ${String(message).replace(/\?\S*/g, "?…").slice(0, 300)}`);
+    });
+    contents.on("did-fail-load", (_e, code, desc, url) => {
+      if (code !== -3) log(`${name} load failed code=${code} ${desc} ${String(url).split("?")[0]}`);
+    });
+  };
+  logErrors(win.webContents, "main");
   win.webContents.on("will-navigate", (e, url) => {
     if ((origin && url.startsWith(origin)) || url.startsWith("file://")) return;
     e.preventDefault();
@@ -251,6 +281,10 @@ function openMain() {
   // it, closing it just returns focus to the app — never quit, never loop.
   win.webContents.on("did-create-window", (child) => {
     chromeUA(child.webContents);
+    logErrors(child.webContents, "sign-in popup");
+    log("sign-in popup opened");
+    child.show();
+    child.focus();
     child.on("page-title-updated", (e) => e.preventDefault());
     child.webContents.setWindowOpenHandler(({ url }) =>
       isAuthPopupUrl(url) ? { action: "allow" } : { action: "deny" });

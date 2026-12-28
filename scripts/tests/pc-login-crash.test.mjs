@@ -7,7 +7,7 @@ const main = fs.readFileSync("desktop/local-main.js", "utf8");
 test("PC Google login can never take the whole app down (27 Dec night video)", () => {
   // Old Windows GPU drivers black-screen on the popup window.
   assert.match(main, /disableHardwareAcceleration/);
-  // Sign-in popup inside the app (1.0.4), independent window, no parent.
+  // Sign-in popup inside the app (1.0.5), independent window, no parent.
   assert.doesNotMatch(main, /parent:\s*win/);
   assert.match(main, /AUTH_POPUP_HOSTS/);
   assert.doesNotMatch(main, /startBrowserLogin/);
@@ -22,7 +22,7 @@ test("PC Google login can never take the whole app down (27 Dec night video)", (
   assert.match(main, /uncaughtException/);
 });
 
-test("build version is 1.0.4 everywhere Prince can see it", () => {
-  assert.match(fs.readFileSync("desktop/package.json", "utf8"), /"version": "1.0.4"/);
-  assert.match(fs.readFileSync("lib/build-version.ts", "utf8"), /BUILD_VERSION = "1.0.4"/);
+test("build version is 1.0.5 everywhere Prince can see it", () => {
+  assert.match(fs.readFileSync("desktop/package.json", "utf8"), /"version": "1.0.5"/);
+  assert.match(fs.readFileSync("lib/build-version.ts", "utf8"), /BUILD_VERSION = "1.0.5"/);
 });

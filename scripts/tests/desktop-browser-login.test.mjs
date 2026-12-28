@@ -36,7 +36,7 @@ test("popup close/cancel can never close or reopen-loop the app", () => {
   assert.match(main, /disableHardwareAcceleration/);
 });
 
-test("build version is 1.0.4 everywhere Prince can see it", () => {
-  assert.match(fs.readFileSync("desktop/package.json", "utf8"), /"version": "1\.0\.4"/);
-  assert.match(fs.readFileSync("lib/build-version.ts", "utf8"), /BUILD_VERSION = "1\.0\.4"/);
+test("build version is 1.0.5 everywhere Prince can see it", () => {
+  assert.match(fs.readFileSync("desktop/package.json", "utf8"), /"version": "1\.0\.5"/);
+  assert.match(fs.readFileSync("lib/build-version.ts", "utf8"), /BUILD_VERSION = "1\.0\.5"/);
 });

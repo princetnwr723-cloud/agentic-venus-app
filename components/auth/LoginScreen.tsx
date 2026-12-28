@@ -12,7 +12,7 @@ import Logo from "@/components/Logo";
 import AuthShell from "@/components/auth/AuthShell";
 import { BUILD_LABEL } from "@/lib/build-version";
 import SocialSignInButtons from "@/components/auth/SocialSignInButtons";
-import { auth } from "@/lib/firebase";
+import { auth, firebaseConfigured } from "@/lib/firebase";
 import { useAuth, SIGNED_IN_HINT } from "@/lib/auth-context";
 import BuddyLoader from "@/components/BuddyLoader";
 import {
@@ -65,6 +65,11 @@ export default function LoginScreen() {
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   // State alone cannot stop a double tap: both submits read busy=false in the same tick.
   const inFlight = useRef(false);
+  // Each social sign-in has a number, so a cancelled or timed-out one that
+  // answers late cannot change the screen of a newer one.
+  const attempt = useRef(0);
+  const watchdog = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(watchdog.current), []);
   // null = not checked yet. Until we know whether this device was signed in, show the buddy, never the form.
   const [wasSignedIn, setWasSignedIn] = useState<boolean | null>(null);
   // On touch screens the user taps the password box themselves: programmatic
@@ -116,11 +121,28 @@ export default function LoginScreen() {
     }
   }
 
+  /** Give the buttons back: Firebase can wait for ever on a window that never appears. */
+  function stopWaiting(text: string) {
+    attempt.current += 1;
+    window.clearTimeout(watchdog.current);
+    inFlight.current = false;
+    setBusy(false);
+    setBusyProvider(null);
+    setNote({ text, bad: true });
+  }
+
   async function social(provider: SocialProviderId) {
     if (inFlight.current) return;
     inFlight.current = true;
     const label = SOCIAL_PROVIDER_LABELS[provider];
     setNote(null);
+    const mine = ++attempt.current;
+    window.clearTimeout(watchdog.current);
+    if (isDesktopShell()) {
+      watchdog.current = window.setTimeout(() => {
+        if (attempt.current === mine) stopWaiting(`${label} sign-in is taking too long. Check your internet and try again, or use email.`);
+      }, 90_000);
+    }
     try {
       // Direct login, no postman in between: the phone app shows the
       // provider's own native sign-in sheet; everywhere else (website and
@@ -141,10 +163,13 @@ export default function LoginScreen() {
         // PC app: popup inside the app window only, never the system
         // browser (28 Dec, Prince: login app ke andar hi ho).
         const result = await startSocialSignIn(auth, provider, { popupOnly: isDesktopShell() });
+        window.clearTimeout(watchdog.current);
         if (result === "redirecting") setNote({ text: `Opening ${label} sign-in…` });
         return;
       }
     } catch (err) {
+      if (attempt.current !== mine) return;
+      window.clearTimeout(watchdog.current);
       const code = (err as AuthError)?.code ?? "";
       const plain = err instanceof Error && !code ? err.message : "";
       setNote({ text: plain || friendly(code, label), bad: true });
@@ -191,6 +216,11 @@ export default function LoginScreen() {
         <p className="au-sub">{signup ? "Create your account" : "Sign in or create your account"}</p>
 
         <SocialSignInButtons onSelect={social} busyProvider={busyProvider} disabled={busy && busyProvider === null} />
+        {busyProvider && isDesktopShell() && (
+          <button type="button" className="au-link" onClick={() => stopWaiting("Sign-in cancelled. Try again, or use email.")}>
+            Sign-in window not showing? Cancel
+          </button>
+        )}
         <div className="au-or">or</div>
 
         <form onSubmit={submit}>
@@ -215,6 +245,7 @@ export default function LoginScreen() {
           {step === "password" && !signup && <button type="button" className="au-link" onClick={reset}>Forgot password?</button>}
         </div>
 
+        {!firebaseConfigured && <p role="alert" className="au-note bad">This build has no sign-in keys (NEXT_PUBLIC_FIREBASE_*), so login cannot work. Build the app again with the keys.</p>}
         {note && <p role="alert" className={`au-note ${note.bad ? "bad" : ""}`}>{note.text}</p>}
 
         <p className="au-legal">By continuing you agree to our <Link href="/terms">Terms</Link> and <Link href="/privacy">Privacy Policy</Link>.</p>
