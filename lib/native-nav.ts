@@ -10,7 +10,7 @@
 // which Capacitor can serve. On the website and in the desktop app (which
 // runs a real local server) this does nothing.
 
-import { isNativeShell } from "./app-home.ts";
+import { isPhoneShell } from "./app-home.ts";
 
 /** "/app-login" -> "/app-login.html"; "/" -> "/index.html"; query/hash kept, "_rsc" dropped. Pure, for tests. */
 export function bundledHref(pathname: string, search = "", hash = ""): string {
@@ -31,7 +31,12 @@ export function isRoutePayloadRequest(pathname: string, search: string, headers:
 let installed = false;
 
 export function installNativeNavigation(): void {
-  if (installed || typeof window === "undefined" || !isNativeShell()) return;
+  // PHONE ONLY. isNativeShell() is also true in the PC app, but the PC app
+  // runs a real local Next server: intercepting its route fetches sent
+  // login -> "/dashboard.html", which that server does not have, and
+  // Prince got Next's white 404 page right after Google sign-in worked
+  // (28 Dec night, 1.0.7). The desktop router must be left alone.
+  if (installed || typeof window === "undefined" || !isPhoneShell()) return;
   installed = true;
   installNativeWindowOpen();
   installNativeAnchors();

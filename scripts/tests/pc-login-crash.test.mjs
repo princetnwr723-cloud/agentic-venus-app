@@ -22,9 +22,9 @@ test("PC Google login can never take the whole app down (27 Dec night video)", (
   assert.match(main, /uncaughtException/);
 });
 
-test("build version is 1.0.7 everywhere Prince can see it", () => {
-  assert.match(fs.readFileSync("desktop/package.json", "utf8"), /"version": "1.0.7"/);
-  assert.match(fs.readFileSync("lib/build-version.ts", "utf8"), /BUILD_VERSION = "1.0.7"/);
+test("build version is 1.0.8 everywhere Prince can see it", () => {
+  assert.match(fs.readFileSync("desktop/package.json", "utf8"), /"version": "1.0.8"/);
+  assert.match(fs.readFileSync("lib/build-version.ts", "utf8"), /BUILD_VERSION = "1.0.8"/);
 });
 
 test("third-party storage partitioning is off so the Firebase redirect result reaches the app (1.0.7)", () => {

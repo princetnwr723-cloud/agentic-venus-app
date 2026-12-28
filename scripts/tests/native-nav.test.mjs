@@ -25,7 +25,11 @@ test("app route changes load the bundled page, not a server payload", () => {
 
   // installed before any screen can navigate, and only inside the phone app
   assert.match(read("../../lib/auth-context.tsx"), /installNativeNavigation\(\)/);
-  assert.match(read("../../lib/native-nav.ts"), /isNativeShell\(\)/);
+  // PHONE only: gating on isNativeShell() also caught the PC app, whose
+  // local server has no .html routes — login -> /dashboard.html -> white
+  // 404 (Prince, 28 Dec night, 1.0.7).
+  assert.match(read("../../lib/native-nav.ts"), /!isPhoneShell\(\)/);
+  assert.doesNotMatch(read("../../lib/native-nav.ts"), /!isNativeShell\(\)/);
   // the build itself refuses to ship a bundle missing the opening screens
   assert.match(read("../../mobile/scripts/bundle-same-ui.mjs"), /app-login\.html/);
 });
