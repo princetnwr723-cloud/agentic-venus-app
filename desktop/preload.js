@@ -11,11 +11,8 @@ contextBridge.exposeInMainWorld("venusDesktop", {
   takeLoginToken: () => ipcRenderer.invoke("venus:takeLoginToken"),
   // Start-up screen Retry: really restarts the bundled local server.
   retryStart: () => ipcRenderer.invoke("venus:retryStart"),
-  // "Continue with Google / Apple / GitHub": sign-in in the real system
-  // browser; main waits on a loopback listener and answers { ok, code }.
-  // The PKCE verifier stays in the page, only the challenge crosses here.
-  startLogin: (provider, challenge, state) => ipcRenderer.invoke(
-    "venus:startLogin", String(provider || "google"), String(challenge || ""), String(state || "")),
+  // "Continue with Google / Apple / GitHub" needs no bridge: sign-in
+  // opens in a popup window inside the app (28 Dec), never Edge/Chrome.
   // Sign in with ChatGPT without copy-paste: the app catches OpenAI's redirect on this PC. Resolves { ok, callback } or { ok:false, error, fallback }.
   chatgptSignIn: (url) => ipcRenderer.invoke("venus:chatgptSignIn", String(url)),
   chatgptCancel: () => ipcRenderer.invoke("venus:chatgptCancel"),

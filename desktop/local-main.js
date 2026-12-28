@@ -145,62 +145,27 @@ async function boot() {
 }
 
 
-// ---- sign-in through the real system browser (27 Dec night) ----
-// Firebase's popup inside Electron died four times on Prince's laptop:
-// black screen, app gone, reopen loop, never the chats. No more popup.
-// The app opens its own login page in the real Chrome/Edge (localhost is
-// an authorized Firebase domain, Google sign-in works there normally),
-// and a one-shot loopback listener on 127.0.0.1 waits for the one-time
-// code the page sends back. Cancel/timeout answers calmly, once.
-let loginWait = null; // { server, timer, resolve }
-function stopLoginWait(answer) {
-  if (!loginWait) return;
-  const w = loginWait; loginWait = null;
-  clearTimeout(w.timer);
-  try { w.server.close(); } catch {}
-  w.resolve(answer);
-}
-function startBrowserLogin(provider, challenge, state) {
-  const prov = ["google", "apple", "github"].includes(provider) ? provider : "google";
-  if (!origin) return Promise.resolve({ ok: false, error: "The app is still starting. Wait a few seconds and try again." });
-  if (!/^[A-Za-z0-9_-]{43}$/.test(String(challenge || "")) || !/^[A-Za-z0-9_-]{10,64}$/.test(String(state || ""))) {
-    return Promise.resolve({ ok: false, error: "Sign-in did not start. Try again, or use email below." });
-  }
-  stopLoginWait({ ok: false, error: "Sign-in was replaced by a new try." });
-  return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
-      try {
-        const u = new URL(req.url || "/", "http://127.0.0.1");
-        if (u.pathname !== "/callback") { res.writeHead(404); res.end(); return; }
-        const code = u.searchParams.get("code") || "";
-        const st = u.searchParams.get("state") || "";
-        const good = st === state && /^[A-Za-z0-9_-]{43}$/.test(code);
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-        res.end(`<!doctype html><meta charset="utf-8"><title>AgenticVenus</title>
-<body style="font-family:system-ui;background:#0e0e0e;color:#fff;display:grid;place-items:center;height:100vh;margin:0">
-<div style="text-align:center"><h1 style="font-size:22px">${good ? "You are signed in" : "Sign-in did not finish"}</h1>
-<p style="opacity:.7">${good ? "Go back to the AgenticVenus app — your chats are opening there. You can close this tab." : "Go back to the AgenticVenus app and try again."}</p></div></body>`);
-        log(`browser login callback good=${good}`);
-        if (win && !win.isDestroyed()) { win.show(); win.focus(); }
-        stopLoginWait(good ? { ok: true, code } : { ok: false, error: "Sign-in did not finish. Try again, or use email below." });
-      } catch (e) { log("login callback error: " + e.message); try { res.writeHead(500); res.end(); } catch {} }
-    });
-    server.once("error", (e) => { log("login listener error: " + e.message); stopLoginWait({ ok: false, error: "Sign-in could not start on this PC. Try email sign-in below." }); });
-    server.listen(0, "127.0.0.1", () => {
-      const port = server.address().port;
-      const url = `${origin}/app-login?desktop=1&provider=${prov}&challenge=${encodeURIComponent(challenge)}&state=${encodeURIComponent(state)}&cbport=${port}`;
-      log(`browser login opening ${prov} via system browser, callback port ${port}`);
-      shell.openExternal(url).catch((e) => {
-        log("openExternal login failed: " + e.message);
-        stopLoginWait({ ok: false, error: "Your browser did not open. Try again, or use email below." });
-      });
-    });
-    const timer = setTimeout(() => {
-      log("browser login timed out");
-      stopLoginWait({ ok: false, error: "Sign-in took too long. Try again, or use email below." });
-    }, 5 * 60 * 1000);
-    loginWait = { server, timer, resolve };
-  });
+// ---- sign-in inside the app window (28 Dec, Prince) ----
+// System-browser login (1.0.3) looped in Edge and never finished, so it
+// is gone. Like 3-4 commits ago, Continue with Google opens the login
+// page in a popup window INSIDE the app and sign-in completes here.
+// Edge/Chrome outside never opens for login. The popup is independent:
+// closing/cancelling it can never close or reopen-loop the app; focus
+// simply returns to the login screen. After sign-in the page itself
+// moves to the chats and the session persists in the app profile.
+const AUTH_POPUP_HOSTS = [
+  /(^|\.)firebaseapp\.com$/i,
+  /^accounts\.google\.com$/i,
+  /^appleid\.apple\.com$/i,
+  /^github\.com$/i,
+];
+function isAuthPopupUrl(url) {
+  try {
+    if (url === "about:blank") return true;
+    const u = new URL(url);
+    if (origin && u.origin === origin) return true;
+    return u.protocol === "https:" && AUTH_POPUP_HOSTS.some((re) => re.test(u.hostname));
+  } catch { return false; }
 }
 
 // The preload bridge promises these channels to the page. Every one must
@@ -211,7 +176,6 @@ function registerBridge() {
   ipcMain.on("venus:localKey", (e) => { e.returnValue = null; });
   ipcMain.handle("venus:takeLoginToken", () => null);
   ipcMain.handle("venus:retryStart", () => boot());
-  ipcMain.handle("venus:startLogin", (_e, provider, challenge, state) => startBrowserLogin(provider, challenge, state));
   ipcMain.handle("venus:chatgptSignIn", () => ({ ok: false, fallback: true, error: "ChatGPT sign-in is not available in this build yet. Use an API key, or sign in on the website." }));
   ipcMain.handle("venus:chatgptCancel", () => ({ ok: true }));
   ipcMain.handle("venus:openAgents", () => ({ ok: false, error: "Local coding agents are not available in this build yet." }));
@@ -246,14 +210,18 @@ function openMain() {
   });
   win.on("page-title-updated", (e) => e.preventDefault());
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
-  // Direct Firebase login portal inside the app window (no postman, no
-  // browser hand-off): Firebase's auth handler and the provider pages it
-  // opens may pop up here; everything else external goes to the system browser.
-  // No sign-in popup inside the app, ever (27 Dec night): social sign-in
-  // happens in the real system browser via startBrowserLogin. Any other
-  // external page also goes to the system browser; our own pages stay.
+  // Login popup inside the app: Firebase/provider pages open in their
+  // own app window, never in Edge/Chrome. Other external pages (checkout
+  // etc.) still go to the system browser; our own pages stay.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (origin && url.startsWith(origin)) return { action: "allow" };
+    if (isAuthPopupUrl(url)) {
+      return { action: "allow", overrideBrowserWindowOptions: {
+        width: 520, height: 680, minWidth: 380, minHeight: 480,
+        title: "Sign in — AgenticVenus", backgroundColor: "#0e0e0e", autoHideMenuBar: true,
+        icon: path.join(__dirname, "build", "icon.png"),
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+      } };
+    }
     if (/^https:\/\//i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
@@ -272,11 +240,31 @@ function openMain() {
   };
   chromeUA(win.webContents);
   win.webContents.on("will-navigate", (e, url) => {
-    // Everything that is not our own local page goes to the system browser.
-    if (!(origin && url.startsWith(origin)) && !url.startsWith("file://")) {
-      e.preventDefault();
-      if (/^https:\/\//i.test(url)) void shell.openExternal(url);
-    }
+    if ((origin && url.startsWith(origin)) || url.startsWith("file://")) return;
+    e.preventDefault();
+    // Login must never leave the app for Edge/Chrome: an auth navigation
+    // in the main window is stopped here, the login screen stays put.
+    if (isAuthPopupUrl(url)) { log("auth navigation kept inside app (main window)"); return; }
+    if (/^https:\/\//i.test(url)) void shell.openExternal(url);
+  });
+  // The sign-in popup: same clean Chrome identity, auth pages stay inside
+  // it, closing it just returns focus to the app — never quit, never loop.
+  win.webContents.on("did-create-window", (child) => {
+    chromeUA(child.webContents);
+    child.on("page-title-updated", (e) => e.preventDefault());
+    child.webContents.setWindowOpenHandler(({ url }) =>
+      isAuthPopupUrl(url) ? { action: "allow" } : { action: "deny" });
+    child.webContents.on("will-navigate", (e, url) => {
+      if (!isAuthPopupUrl(url)) { e.preventDefault(); log("popup navigation outside auth stopped inside app"); }
+    });
+    child.webContents.on("render-process-gone", (_e, d) => {
+      log(`sign-in popup renderer gone: ${d && d.reason}`);
+      try { if (!child.isDestroyed()) child.close(); } catch {}
+    });
+    child.on("closed", () => {
+      log("sign-in popup closed — back to the app, no quit, no loop");
+      if (win && !win.isDestroyed()) { win.show(); win.focus(); }
+    });
   });
   // Never a black screen: if our own page fails to load, start again.
   win.webContents.on("did-fail-load", (_e, code, desc, url, isMainFrame) => {

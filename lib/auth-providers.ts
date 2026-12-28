@@ -147,8 +147,12 @@ export function socialRedirectPending(): boolean {
 export async function startSocialSignIn(
   auth: Auth,
   provider: SocialProviderId,
+  opts?: { popupOnly?: boolean },
 ): Promise<User | "redirecting"> {
-  if (currentSocialSignInMode() === "redirect") {
+  // PC app (28 Dec): Prince wants sign-in inside the app window, like
+  // before. Popup only there — a redirect would leave the app for the
+  // system browser (Edge loop, 1.0.3), so it must never happen.
+  if (!opts?.popupOnly && currentSocialSignInMode() === "redirect") {
     markRedirectPending(provider);
     await signInWithRedirect(auth, createSocialAuthProvider(provider));
     return "redirecting"; // page is navigating away; callers stay busy
@@ -158,7 +162,7 @@ export async function startSocialSignIn(
     return cred.user;
   } catch (err) {
     const code = (err as AuthError)?.code ?? "";
-    if (shouldRetryAsRedirect(code)) {
+    if (!opts?.popupOnly && shouldRetryAsRedirect(code)) {
       markRedirectPending(provider);
       await signInWithRedirect(auth, createSocialAuthProvider(provider));
       return "redirecting";
