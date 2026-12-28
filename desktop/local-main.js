@@ -22,6 +22,21 @@ let win = null, tray = null, server = null, quitting = false;
 // Google sign-in popup) opens, then the whole app vanishes to the desktop
 // (Prince's video, 27 Dec night). Software rendering is plenty for chat.
 try { app.disableHardwareAcceleration(); } catch {}
+// Firebase redirect sign-in result was lost (Prince video 28 Dec night,
+// 1.0.6): the auth handler on firebaseapp.com writes the result to its
+// storage, but the helper iframe inside our localhost page is
+// third-party, so Chromium's storage partitioning made it read a
+// different, empty partition — login returned with no result and the
+// app bounced back to the login screen in a loop. Turning third-party
+// storage partitioning (and partitioned cookies) off in our own app
+// profile lets the handler's result reach the app. Login stays inside
+// the app window; Edge/Chrome outside still never opens.
+try {
+  app.commandLine.appendSwitch(
+    "disable-features",
+    "ThirdPartyStoragePartitioning,PartitionedCookies,ThirdPartyCookiePhaseout"
+  );
+} catch {}
 // A stray error in the main process must never take the app down with it.
 process.on("uncaughtException", (e) => { try { log("uncaught: " + (e && e.stack || e)); } catch {} });
 process.on("unhandledRejection", (e) => { try { log("unhandled rejection: " + (e && e.stack || e)); } catch {} });
