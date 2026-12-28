@@ -44,9 +44,15 @@ jobs:
           NEXT_PUBLIC_FIREBASE_APP_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        shell: bash
         run: |
-          npm install
+          for v in API_KEY AUTH_DOMAIN PROJECT_ID APP_ID; do
+            n="NEXT_PUBLIC_FIREBASE_$v"
+            if [ -z "${!n}" ]; then echo "::error::GitHub secret $n is missing"; exit 1; fi
+          done
+          npm ci --no-audit --no-fund
           npm run build
+          test -f .next/standalone/server.js
       - name: Build the installer
         working-directory: desktop
         run: |
