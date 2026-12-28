@@ -164,17 +164,27 @@ async function boot() {
 
 // ---- sign-in inside the app window (28 Dec, Prince) ----
 // System-browser login (1.0.3) looped in Edge and never finished, so it
-// is gone. Like 3-4 commits ago, Continue with Google opens the login
-// page in a popup window INSIDE the app and sign-in completes here.
-// Edge/Chrome outside never opens for login. The popup is independent:
-// closing/cancelling it can never close or reopen-loop the app; focus
-// simply returns to the login screen. After sign-in the page itself
-// moves to the chats and the session persists in the app profile.
+// is gone. The in-app popup (1.0.4/1.0.5) also never finished: Google
+// and Firebase sever window.opener (COOP) and Google refuses embedded
+// windows, so the answer never reached the app and the 90-second
+// watchdog fired (Prince's 1.0.5 photo, 28 Dec night). So sign-in is
+// now a full page in this same app window (redirect): Continue with
+// Google shows Google's page inside the app, then returns here signed
+// in, straight to the chats. No popup, no Edge/Chrome outside, and
+// the session persists in the app profile on the fixed port.
 const AUTH_POPUP_HOSTS = [
   /(^|\.)firebaseapp\.com$/i,
-  /^accounts\.google\.com$/i,
+  /(^|\.)web\.app$/i,
+  // Every Google host the sign-in journey can pass through. The old
+  // list had only accounts.google.com: a hop via www.google.com or
+  // accounts.youtube.com was silently stopped and the sign-in sat
+  // stuck until the 90-second watchdog (Prince's 1.0.5 photo).
+  /(^|\.)google\.com$/i,
+  /(^|\.)googleapis\.com$/i,
+  /(^|\.)gstatic\.com$/i,
+  /^accounts\.youtube\.com$/i,
   /^appleid\.apple\.com$/i,
-  /^github\.com$/i,
+  /(^|\.)github\.com$/i,
 ];
 function isAuthPopupUrl(url) {
   try {
@@ -271,11 +281,21 @@ function openMain() {
   logErrors(win.webContents, "main");
   win.webContents.on("will-navigate", (e, url) => {
     if ((origin && url.startsWith(origin)) || url.startsWith("file://")) return;
+    // Sign-in is a full page inside this same app window (1.0.6): the
+    // popup's answer never reached the app, so there is no popup any
+    // more. Auth hosts may navigate here; the provider page shows in
+    // the app, then returns to our origin signed in. Edge/Chrome
+    // outside never opens for login. Anything else external still
+    // goes to the system browser.
+    if (isAuthPopupUrl(url)) {
+      try { log("auth page inside app window: " + new URL(url).hostname); } catch {}
+      return;
+    }
     e.preventDefault();
-    // Login must never leave the app for Edge/Chrome: an auth navigation
-    // in the main window is stopped here, the login screen stays put.
-    if (isAuthPopupUrl(url)) { log("auth navigation kept inside app (main window)"); return; }
     if (/^https:\/\//i.test(url)) void shell.openExternal(url);
+  });
+  win.webContents.on("will-redirect", (_e, url) => {
+    try { log("redirect: " + new URL(url).hostname); } catch {}
   });
   // The sign-in popup: same clean Chrome identity, auth pages stay inside
   // it, closing it just returns focus to the app — never quit, never loop.

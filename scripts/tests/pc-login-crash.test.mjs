@@ -22,7 +22,7 @@ test("PC Google login can never take the whole app down (27 Dec night video)", (
   assert.match(main, /uncaughtException/);
 });
 
-test("build version is 1.0.5 everywhere Prince can see it", () => {
-  assert.match(fs.readFileSync("desktop/package.json", "utf8"), /"version": "1.0.5"/);
-  assert.match(fs.readFileSync("lib/build-version.ts", "utf8"), /BUILD_VERSION = "1.0.5"/);
+test("build version is 1.0.6 everywhere Prince can see it", () => {
+  assert.match(fs.readFileSync("desktop/package.json", "utf8"), /"version": "1.0.6"/);
+  assert.match(fs.readFileSync("lib/build-version.ts", "utf8"), /BUILD_VERSION = "1.0.6"/);
 });

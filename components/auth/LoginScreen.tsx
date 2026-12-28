@@ -89,7 +89,7 @@ export default function LoginScreen() {
     setWasSignedIn(h || isNativeApp() || socialRedirectPending());
     void consumeSocialRedirectResult(auth).then((r) => {
       if (r.kind === "error") { setNote({ text: r.message, bad: true }); setWasSignedIn(false); }
-      if (r.kind === "cancelled") setWasSignedIn(false);
+      if (r.kind === "cancelled") { setWasSignedIn(false); setNote({ text: "Sign-in did not finish. Try again, or use email.", bad: true }); }
     });
   }, []);
 
@@ -160,9 +160,10 @@ export default function LoginScreen() {
         // there never shows one). Desktop: popup. Either way stay busy:
         // signed in, the effect above moves to the dashboard; redirecting,
         // the page is leaving for the provider and returns signed in.
-        // PC app: popup inside the app window only, never the system
-        // browser (28 Dec, Prince: login app ke andar hi ho).
-        const result = await startSocialSignIn(auth, provider, { popupOnly: isDesktopShell() });
+        // PC app: full-page sign-in inside the app window, never a
+        // popup (its answer never came back, 1.0.5) and never the
+        // system browser (Edge loop, 1.0.3). Login app ke andar hi.
+        const result = await startSocialSignIn(auth, provider, { inAppRedirect: isDesktopShell() });
         window.clearTimeout(watchdog.current);
         if (result === "redirecting") setNote({ text: `Opening ${label} sign-in…` });
         return;
@@ -218,7 +219,7 @@ export default function LoginScreen() {
         <SocialSignInButtons onSelect={social} busyProvider={busyProvider} disabled={busy && busyProvider === null} />
         {busyProvider && isDesktopShell() && (
           <button type="button" className="au-link" onClick={() => stopWaiting("Sign-in cancelled. Try again, or use email.")}>
-            Sign-in window not showing? Cancel
+            Taking too long? Cancel
           </button>
         )}
         <div className="au-or">or</div>

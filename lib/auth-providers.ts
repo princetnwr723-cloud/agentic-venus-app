@@ -147,12 +147,22 @@ export function socialRedirectPending(): boolean {
 export async function startSocialSignIn(
   auth: Auth,
   provider: SocialProviderId,
-  opts?: { popupOnly?: boolean },
+  opts?: { inAppRedirect?: boolean },
 ): Promise<User | "redirecting"> {
-  // PC app (28 Dec): Prince wants sign-in inside the app window, like
-  // before. Popup only there — a redirect would leave the app for the
-  // system browser (Edge loop, 1.0.3), so it must never happen.
-  if (!opts?.popupOnly && currentSocialSignInMode() === "redirect") {
+  // PC app (28 Dec night, 1.0.6): sign-in is a full page INSIDE the app
+  // window, never a popup and never the system browser. The popup's
+  // answer never reached the app (Google/Firebase sever window.opener
+  // with COOP, and Google refuses embedded windows), so it sat for the
+  // whole 90-second watchdog on Prince's laptop (1.0.5 photo). A
+  // redirect has no opener to sever: this same window goes to the
+  // provider page and comes back here signed in, straight to chats.
+  // The desktop shell allows only auth hosts to navigate in-window.
+  if (opts?.inAppRedirect) {
+    markRedirectPending(provider);
+    await signInWithRedirect(auth, createSocialAuthProvider(provider));
+    return "redirecting";
+  }
+  if (currentSocialSignInMode() === "redirect") {
     markRedirectPending(provider);
     await signInWithRedirect(auth, createSocialAuthProvider(provider));
     return "redirecting"; // page is navigating away; callers stay busy
@@ -162,7 +172,7 @@ export async function startSocialSignIn(
     return cred.user;
   } catch (err) {
     const code = (err as AuthError)?.code ?? "";
-    if (!opts?.popupOnly && shouldRetryAsRedirect(code)) {
+    if (shouldRetryAsRedirect(code)) {
       markRedirectPending(provider);
       await signInWithRedirect(auth, createSocialAuthProvider(provider));
       return "redirecting";

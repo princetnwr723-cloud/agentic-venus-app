@@ -4,7 +4,12 @@
 // sign-in helper (it can only open OpenAI's sign-in address and returns the redirect address; no token passes through here).
 const { contextBridge, ipcRenderer } = require("electron");
 
-contextBridge.exposeInMainWorld("venusDesktop", {
+// Sign-in now shows the provider page in this same window (1.0.6), and
+// this preload runs on every navigation. The bridge belongs to our own
+// pages only: Google/Apple/GitHub pages must never see it.
+const ownPage = location.protocol === "file:"
+  || location.hostname === "localhost" || location.hostname === "127.0.0.1";
+if (ownPage) contextBridge.exposeInMainWorld("venusDesktop", {
   isDesktop: true,
   platform: process.platform,
   localKey: ipcRenderer.sendSync("venus:localKey"),
@@ -12,7 +17,7 @@ contextBridge.exposeInMainWorld("venusDesktop", {
   // Start-up screen Retry: really restarts the bundled local server.
   retryStart: () => ipcRenderer.invoke("venus:retryStart"),
   // "Continue with Google / Apple / GitHub" needs no bridge: sign-in
-  // opens in a popup window inside the app (28 Dec), never Edge/Chrome.
+  // is a full page inside the app window (28 Dec), never Edge/Chrome.
   // Sign in with ChatGPT without copy-paste: the app catches OpenAI's redirect on this PC. Resolves { ok, callback } or { ok:false, error, fallback }.
   chatgptSignIn: (url) => ipcRenderer.invoke("venus:chatgptSignIn", String(url)),
   chatgptCancel: () => ipcRenderer.invoke("venus:chatgptCancel"),
