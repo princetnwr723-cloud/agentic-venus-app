@@ -6,7 +6,7 @@ import type { AccessInfo } from "./billing-client.ts";
 export function mapAccessInfo(d: Record<string, any>): AccessInfo {
   const paid = d.access === "paid";
   return {
-    access: paid ? "paid" : "free",
+    access: paid ? "paid" : "free", owner: Boolean(d.owner),
     canRun: typeof d.canRun === "boolean" ? d.canRun : paid,
     upgradeRequired: typeof d.upgradeRequired === "boolean" ? d.upgradeRequired : !paid,
     plan: d.plan, renewsAt: d.renewsAt ?? d.accessUntil ?? null, cancelled: Boolean(d.cancelled),

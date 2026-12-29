@@ -1,7 +1,7 @@
 "use client";
 // App -> postman (Supabase Edge Function) for plan buy/state/portal and
-// connectors. The website is landing only; the app never needs Vercel or a
-// Cloudflare Worker for payments/connectors. Prince moved the postman to
+// connectors. The app (native or installed iPhone PWA) never needs a website
+// server for payments/connectors. Prince moved the postman to
 // Supabase on 26 Dec 2026: owner keys live in Supabase Edge Function secrets,
 // pasted once in the dashboard.
 //
@@ -15,6 +15,7 @@
 // secrets. Every call also carries the user's Firebase ID token, which the
 // function verifies itself.
 import { auth } from "@/lib/firebase";
+import { isAppShell } from "@/lib/app-home";
 
 export const supabaseUrl = (): string =>
   String(process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim().replace(/\/$/, "");
@@ -38,8 +39,16 @@ function postmanHeaders(token: string): Record<string, string> {
 async function billingFetch(postmanPath: string, localPath: string, body: unknown): Promise<Response> {
   const base = postmanUrl();
   if (!base) {
-    // Supabase not set up in this build yet: old website /api path, so
-    // nothing breaks before Prince finishes the Supabase setup.
+    // App shell (native or installed PWA): never fall back to the shell
+    // host's /api — that host may be static-only. Say so calmly.
+    if (isAppShell()) {
+      return new Response(
+        JSON.stringify({ error: "Plans are not set up in this app build yet. Owner: finish the Supabase postman setup, then reopen the app." }),
+        { status: 503, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    // Website tab, Supabase not set up in this build yet: the website's own
+    // /api path, so nothing breaks on the live site.
     return fetch(localPath, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
   }
   const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
@@ -100,11 +109,18 @@ export async function cloudFetch(body: Record<string, unknown>): Promise<Respons
       { status: 503, headers: { "Content-Type": "application/json" } });
   }
   const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
-  return fetch(`${base}/cloud`, { method: "POST", headers: postmanHeaders(token), body: JSON.stringify(body ?? {}) });
+  // Never hang forever: a stuck wake kept the panel on "Opening your
+  // computer…" with no error and no way out (29 Dec photo).
+  try {
+    return await fetch(`${base}/cloud`, { method: "POST", headers: postmanHeaders(token), body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(120_000) });
+  } catch {
+    return new Response(JSON.stringify({ error: "The computer took too long to open. Please try again in a moment." }),
+      { status: 504, headers: { "Content-Type": "application/json" } });
+  }
 }
 
 /** Generic app -> postman call (tools/meetings/channels/mcp/sites/email/account/marketplace).
- *  Native shell only path: the caller decides; on the website /api stays. */
+ *  App-shell path: the caller decides; on the website /api stays. */
 export async function postmanFetch(path: string, body: Record<string, unknown>): Promise<Response> {
   const base = postmanUrl();
   if (!base) {
@@ -128,3 +144,4 @@ export async function postmanDelete(path: string, body: Record<string, unknown>)
   const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
   return fetch(`${base}${path}`, { method: "DELETE", headers: postmanHeaders(token), body: JSON.stringify(body ?? {}) });
 }
+

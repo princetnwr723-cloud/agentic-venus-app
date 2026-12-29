@@ -1,6 +1,6 @@
 "use client";
 // The Settings sections (everything except API keys, which has its own file).
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Activity, Brain, Check, ChevronRight, Download, ExternalLink, Flame, Globe, LogIn, LogOut, Maximize2, Moon, Palette, ShieldCheck, Smartphone, Store, Sun, Trash2, User, Zap } from "lucide-react";
 import { DOWNLOAD_LINKS } from "@/lib/download-links";
@@ -22,7 +22,8 @@ import { usageStats } from "@/lib/usage-stats";
 import LimitsBars from "@/components/usage/LimitsBars";
 import { setBuddySize, useBuddySize, type BuddySize } from "@/lib/mobile-ui";
 import type { Chat } from "@/lib/chats";
-import { isNativeShell } from "@/lib/app-home";
+import { isNativeShell, isStandalonePwa } from "@/lib/app-home";
+import { isIOS } from "@/lib/web-notifications";
 import { useMounted } from "@/lib/use-mounted";
 
 // ---------------------------------------------------------------- General
@@ -211,7 +212,7 @@ export function UsageSection({ chats }: { chats: Chat[] }) {
     <div>
       <SectionTitle icon={<Zap size={18} />}>Plan</SectionTitle>
       <Card>
-        <Row label={access?.access === "paid" ? `${planById(access.plan).name} plan` : "No plan yet"} hint={access?.access === "paid" ? (access.renewsAt ? `${access.cancelled ? "Ends" : "Renews"} on ${new Date(access.renewsAt).toLocaleDateString()}` : undefined) : "Start your trial to run your agent: $1 for 3 days, then $29/mo. Your chats, files and settings stay readable."} />
+        <Row label={access?.owner ? "Owner · full access" : access?.access === "paid" ? `${planById(access.plan).name} plan` : "No plan yet"} hint={access?.owner ? "No plan limit on this account." : access?.access === "paid" ? (access.renewsAt ? `${access.cancelled ? "Ends" : "Renews"} on ${new Date(access.renewsAt).toLocaleDateString()}` : undefined) : "Start your trial to run your agent: $1 for 3 days, then $29/mo. Your chats, files and settings stay readable."} />
       </Card>
 
       <div className="mt-6"><LimitsBars /></div>
@@ -312,10 +313,35 @@ export function ToolsSection({ onClose }: { onClose: () => void }) {
 export function DownloadsSection({ onClose }: { onClose: () => void }) {
   const mounted = useMounted();
   const nativeApp = mounted && isNativeShell();
+  const installed = mounted && isStandalonePwa();
+  const ios = mounted && isIOS();
+  // Chrome/Android install prompt, when the browser offers one.
+  const [installEvent, setInstallEvent] = useState<{ prompt: () => Promise<void> } | null>(null);
+  useEffect(() => {
+    const onPrompt = (e: Event) => { e.preventDefault(); setInstallEvent(e as unknown as { prompt: () => Promise<void> }); };
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
+  }, []);
   return (
     <div>
       <LocalAgentsLink />
       <Card>
+        {!nativeApp && (
+          <div className="flex items-center justify-between gap-3 border-b border-line/70 pb-3.5">
+            <span className="flex items-center gap-3"><Smartphone size={18} className="text-gold" /><span>
+              <span className="block text-[15px] text-ink">{installed ? "iPhone / iPad app — installed" : "iPhone / iPad app"}</span>
+              <span className="block text-[13px] text-muted">{installed
+                ? "You are using the installed app. Notifications work from here."
+                : ios
+                  ? "Free, no App Store: tap Share, then \u201cAdd to Home Screen\u201d. It opens like a real app, with notifications."
+                  : "On iPhone/iPad: open this site in Safari, tap Share, then \u201cAdd to Home Screen\u201d — free, no App Store."}</span>
+            </span></span>
+            {!installed && installEvent && (
+              <button type="button" className="press shrink-0 rounded-xl bg-accent px-3.5 py-2 text-sm font-medium text-white"
+                onClick={() => { void installEvent.prompt(); setInstallEvent(null); }}>Install</button>
+            )}
+          </div>
+        )}
         <a href={DOWNLOAD_LINKS.windows} rel="noopener noreferrer" className="press flex items-center justify-between gap-3 border-b border-line/70 pb-3.5">
           <span className="flex items-center gap-3"><Download size={18} className="text-gold" /><span><span className="block text-[15px] text-ink">Windows app</span><span className="block text-[13px] text-muted">Download the desktop app for Windows (x64).</span></span></span>
           <ChevronRight size={16} className="shrink-0 text-muted" />

@@ -46,7 +46,7 @@ import type { AvatarColor } from "@/lib/bots";
 import { friendlyErrorText, pcCalmStatus } from "@/lib/friendly-error";
 import { frameVerdict, initialLiveView, liveViewStep, type LiveViewMachine } from "@/lib/black-frame-core";
 import { browserFillGeometry, isRealBoxChange } from "@/lib/login-flow-core";
-import { isNativeShell } from "@/lib/app-home";
+import { isAppShell } from "@/lib/app-home";
 import { pcPost } from "@/components/dashboard/pc/api";
 
 /** Live clock in the person's own time zone (the browser's, so it matches the sandbox, which is created with the same zone). */
@@ -449,6 +449,13 @@ export default function PcPanel({
   // Honest machine label: a paid plan whose bigger template is not set up on the server
   // yet really runs at the standard size — never claim the plan size in that case.
   const machineNotSetUp = machinePlan !== "free" && access?.machineConfigured === false;
+  const ownerAccess = Boolean(access?.owner);
+  // While access is still loading, never flash the free/trial label at a
+  // paid or owner account (29 Dec photo: owner saw "2 vCPU · Start trial").
+  const machineText = !access ? "Cloud computer"
+    : ownerAccess ? "Owner · 4 vCPU · 4 GB RAM · No limits"
+    : machineNotSetUp ? "Standard size for now"
+    : machineLabel(machinePlan) + (machinePlan === "free" ? " · Start trial" : "");
   const [terminalBusy, setTerminalBusy] = useState(false);
   const [filesBusy, setFilesBusy] = useState(false);
   const pauseBlocked = running || terminalBusy || filesBusy;
@@ -555,7 +562,7 @@ export default function PcPanel({
   const liveRef = useRef(liveView);
   liveRef.current = liveView;
   useEffect(() => {
-    if (!src || !(apiKey || isNativeShell()) || !sandboxId || status !== "ready") return;
+    if (!src || !(apiKey || isAppShell()) || !sandboxId || status !== "ready") return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const probe = async () => {
@@ -595,7 +602,7 @@ export default function PcPanel({
 
   const busy = status === "creating" || status === "loading";
   const [nativeApp, setNativeApp] = useState(false);
-  useEffect(() => { setNativeApp(isNativeShell()); }, []);
+  useEffect(() => { setNativeApp(isAppShell()); }, []);
   // Phone/PC app: the owner E2B key lives in the postman, so no user key is
   // needed here — sandbox + ready status is enough for Files/Terminal/Changes.
   const ready = hasComputer && status === "ready" && Boolean(sandboxId && (apiKey || nativeApp));
@@ -634,7 +641,7 @@ export default function PcPanel({
           />
           {status === "paused" && <span className="hidden min-w-0 truncate text-[11px] text-muted sm:block" title="Logins, tabs and files are saved. A paused browser uses no credits.">Paused · saved · no credits used</span>}
           {status === "ready" && <span className="hidden min-w-0 truncate text-[11px] text-muted sm:block" title="Credits are used only while the browser is awake. It pauses itself when idle.">Awake · credits in use</span>}
-          <span className="hidden min-w-0 truncate text-[11px] text-faint lg:block" title={machinePlan === "free" ? "Start your trial to run your agent: $1 for 3 days, then $29/mo." : machineNotSetUp ? `Your plan includes a ${machineLabel(machinePlan)} machine, but that bigger browser template is not set up on the server yet, so this browser runs at the standard size for now.` : "Your plan's cloud machine size. A saved browser keeps the size it was created with."}>{machineNotSetUp ? "Standard size for now" : machineLabel(machinePlan)}{machinePlan === "free" ? " · Start trial" : ""}</span>
+          <span className="hidden min-w-0 truncate text-[11px] text-faint lg:block" title={ownerAccess ? "Owner account: full access, no plan limit." : !access ? "Cloud computer" : machinePlan === "free" ? "Start your trial to run your agent: $1 for 3 days, then $29/mo." : machineNotSetUp ? `Your plan includes a ${machineLabel(machinePlan)} machine, but that bigger browser template is not set up on the server yet, so this browser runs at the standard size for now.` : "Your plan's cloud machine size. A saved browser keeps the size it was created with."}>{machineText}</span>
           {clock && (
             <span className="ml-1 hidden shrink-0 text-[11px] tabular-nums text-faint md:block" title={Intl.DateTimeFormat().resolvedOptions().timeZone}>
               {clock.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}

@@ -10,6 +10,8 @@ export { mapAccessInfo } from "@/lib/access-map";
 export type Access = "free" | "paid";
 export type AccessInfo = {
   access: Access;
+  /** deployment owner: full access, no plan/trial/limit anywhere */
+  owner?: boolean;
   /** Trial-only: true = may run the agent (owner/paid/trial). false = upgrade screen; history/files stay readable. */
   canRun?: boolean;
   upgradeRequired?: boolean;

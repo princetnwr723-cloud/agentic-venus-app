@@ -39,7 +39,7 @@ function Inner() {
   const getToken = useCallback(() => (user as NonNullable<typeof user>).getIdToken(), [user]);
   if (!user) return (
     <div className="cx-page" aria-label="Loading connectors">
-      <div className="cx-top"><h1 className="cx-title">Connectors</h1></div>
+      <div className="cx-top"><button type="button" onClick={() => router.push("/dashboard")} aria-label="Back to chats" className="press flex h-11 shrink-0 items-center gap-1 rounded-full border border-line bg-panel pl-2 pr-4 text-sm font-medium text-ink hover:bg-panel2"><ChevronLeft size={22} /> Back</button><h1 className="cx-title">Connectors</h1></div>
       <div className="cx" aria-hidden="true">
         <div className="cx-search animate-pulse" />
         <div className="cx-card mt-6">
@@ -53,7 +53,7 @@ function Inner() {
   return (
     <div className="cx-page">
       <div className="cx-top">
-        <button type="button" onClick={() => router.push("/dashboard")} aria-label="Back to the dashboard" className="cx-back press"><ChevronLeft size={30} /></button>
+        <button type="button" onClick={() => router.push("/dashboard")} aria-label="Back to chats" className="press flex h-11 shrink-0 items-center gap-1 rounded-full border border-line bg-panel pl-2 pr-4 text-sm font-medium text-ink hover:bg-panel2"><ChevronLeft size={22} /> Back</button>
         <h1 className="cx-title">Connectors</h1>
       </div>
       {kickNote && <div className="mx-auto mb-3 w-[min(880px,calc(100vw-32px))] rounded-2xl border border-line bg-panel px-4 py-3 text-[14px] leading-relaxed">{kickNote} <button type="button" className="font-semibold underline" onClick={() => router.push("/dashboard")}>Open dashboard</button></div>}

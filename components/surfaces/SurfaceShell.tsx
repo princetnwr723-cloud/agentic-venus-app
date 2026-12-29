@@ -4,11 +4,12 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { CalendarDays, FolderOpen, Gauge, Home, MessageSquare, Store, Workflow } from "lucide-react";
+import { ArrowLeft, CalendarDays, FolderOpen, Gauge, Home, MessageSquare, Store, Workflow } from "lucide-react";
 import Logo from "@/components/Logo";
 import BotAvatar from "@/components/BotAvatar";
 import { useAuth } from "@/lib/auth-context";
 import { signInPath } from "@/lib/app-home";
+import { setWorkspaceView } from "@/lib/workspace-view";
 
 export const SECTIONS = [
   { href: "/home", label: "Home", Icon: Home },
@@ -60,6 +61,7 @@ export default function SurfaceShell({ title, sub, children, action }: {
     return (
       <div className="h-full overflow-y-auto bg-bg text-ink">
         <div className="mx-auto w-full max-w-5xl px-4 pb-16 pt-6 sm:px-6">
+          <button type="button" onClick={() => setWorkspaceView("chat")} aria-label="Back to chats" className="press mb-4 flex h-11 items-center gap-1.5 rounded-full border border-line bg-panel pl-3 pr-4 text-sm font-medium text-ink hover:bg-panel2"><ArrowLeft size={18} /> Back</button>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>

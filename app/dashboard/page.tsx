@@ -5,7 +5,7 @@ import BotAvatar from "@/components/BotAvatar";
 import { avatarFor } from "@/lib/avatar-activity";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus } from "lucide-react";
+import { ChevronLeft, Plus } from "lucide-react";
 import { signOut } from "firebase/auth";
 import { FieldPath, deleteField, doc, getDoc, onSnapshot, updateDoc } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
@@ -1088,6 +1088,10 @@ export default function DashboardPage() {
         patchChat(chatId, { pcPersistence: data.persistence, pcRecoveryPath: recoveryPath || (chatsRef.current.find((c) => c.id === chatId)?.pcRecoveryPath ?? null) });
       }
       runStartRef.current[chatId] = Date.now();
+      // Wake already opened the screen and returned its URL. Calling
+      // loadScreen again re-ran the whole desktop init a second time and
+      // kept the panel on "Opening your computer…" (29 Dec photo).
+      if (data.url) { patchSession(chatId, { screenUrl: data.url, status: "ready", error: null }); touch(chatId); return data.sandboxId as string; }
       const r = await loadScreen(chatId, data.sandboxId);
       return r === "ok" ? (data.sandboxId as string) : null;
     } catch (err) {
@@ -2948,7 +2952,10 @@ export default function DashboardPage() {
             {workspaceView === "marketplace" && <div className="h-full overflow-y-auto"><MarketplaceHub /></div>}
             {workspaceView === "connectors" && (
               <div className="h-full overflow-y-auto">
-                <div className="cx-top cx-top-menu"><h1 className="cx-title">Connectors</h1></div>
+                <div className="cx-top cx-top-menu">
+                  <button type="button" onClick={() => setWorkspaceView("chat")} aria-label="Back to chats" className="press flex h-11 shrink-0 items-center gap-1 rounded-full border border-line bg-panel pl-2 pr-4 text-sm font-medium text-ink hover:bg-panel2"><ChevronLeft size={22} /> Back</button>
+                  <h1 className="cx-title">Connectors</h1>
+                </div>
                 <ViewErrorBoundary title="Connectors could not open" onBack={() => setWorkspaceView("chat")}>
                   <ComposioHub mode="page" getToken={() => user!.getIdToken()} />
                 </ViewErrorBoundary>

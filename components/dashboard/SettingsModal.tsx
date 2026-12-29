@@ -19,7 +19,7 @@ import { ArchivedSection, NotificationsSection, ShortcutsSection, WalletSection,
 import { useAccess } from "@/lib/billing-client";
 import { machineCostForSize, machineCostPerHourUsd, machineLabel, planById } from "@/lib/plans";
 import type { Chat } from "@/lib/chats";
-import { isPhoneShell } from "@/lib/app-home";
+import { isNativeShell } from "@/lib/app-home";
 import { toast } from "@/lib/toast";
 
 export type SettingsSection = "general" | "notifications" | "account" | "appearance" | "usage" | "plans" | "wallet" | "keys" | "workspaces" | "tools" | "shortcuts" | "downloads" | "archived" | "email";
@@ -96,7 +96,7 @@ function PlanCard({ onUpgrade }: { onUpgrade: () => void }) {
   return (
     <section aria-label="Your plan" className="rounded-[26px] bg-panel2 px-6 py-6">
       <div className="flex items-baseline justify-between gap-4">
-        <h2 className="text-[19px] font-medium text-ink">{!access ? "Your plan" : paid ? `${plan.name} plan` : "No plan yet"}</h2>
+        <h2 className="text-[19px] font-medium text-ink">{!access ? "Your plan" : access.owner ? "Owner · full access" : paid ? `${plan.name} plan` : "No plan yet"}</h2>
         <span className="shrink-0 text-[15px] text-muted">
           {!access ? "Loading…" : pc?.limitSeconds ? `${pct}% used` : "Your own E2B key"}
         </span>
@@ -127,7 +127,7 @@ function PlanCard({ onUpgrade }: { onUpgrade: () => void }) {
         {access?.machineConfigured === false && plan.id !== "free"
           ? <>Machine: standard size for now — your plan includes {machineLabel(plan.id)}, but that bigger browser template is not set up on the server yet.</>
           : <>Machine: {access?.machine ? `${access.machine.vCpu} vCPU · ${access.machine.ramGiB} GB RAM` : machineLabel(plan.id)} · about ${(access?.machine ? machineCostForSize(access.machine) : machineCostPerHourUsd(plan.id)).toFixed(2)}/hour while awake, $0 while paused.
-        {plan.id === "free" ? " Upgrade for a bigger, faster machine (Pro: 4 vCPU · 4 GB RAM)." : " A saved browser keeps its size; a bigger plan applies to the next new browser."}</>}
+        {access?.owner ? " Owner account: no plan limit." : plan.id === "free" ? " Upgrade for a bigger, faster machine (Pro: 4 vCPU · 4 GB RAM)." : " A saved browser keeps its size; a bigger plan applies to the next new browser."}</>}
       </p>
       <div className="mt-4 h-[9px] overflow-hidden rounded-full bg-line/60" aria-hidden="true">
         <div className="h-full rounded-full bg-[#0a84ff]/70 transition-all" style={{ width: `${pct}%` }} />
@@ -191,13 +191,13 @@ export default function SettingsModal({
     if (r.section) { setView(r.section); setQ(""); return; }
     if (r.action === "sign-out") { onClose(); onSignOut?.(); return; }
     if (r.action === "meetings") {
-      if (isPhoneShell()) { toast("Meetings do not run inside the phone app yet. Open AgenticVenus on a computer to send the meeting bot."); return; }
+      if (isNativeShell()) { toast("Meetings do not run inside the phone app yet. Open AgenticVenus on a computer to send the meeting bot."); return; }
       onClose();
       window.setTimeout(() => window.dispatchEvent(new CustomEvent("venus:open-autopilot", { detail: "meetings" })), 120);
       return;
     }
     if (r.action === "venus-dive") {
-      if (isPhoneShell()) { toast("Venus Dive is for Windows and Mac. Open AgenticVenus on a computer to use it — it does not run on the phone."); return; }
+      if (isNativeShell()) { toast("Venus Dive is for Windows and Mac. Open AgenticVenus on a computer to use it — it does not run on the phone."); return; }
       onClose();
       const bridge = (window as unknown as { venusDesktop?: { startDive?: () => unknown } }).venusDesktop;
       if (typeof bridge?.startDive === "function") {

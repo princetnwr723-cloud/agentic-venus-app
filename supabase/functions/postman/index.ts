@@ -433,7 +433,7 @@ async function handleState(env, req) {
   let eligible = false;
   if (!paid) { try { eligible = trialEligiblePure(cur, { owner: await isOwner(env, email), hasBillingRecord: await billingIndexExists(env, uid) }); } catch {} }
   return json({
-    plan, access: paid || owner ? "paid" : "free", canRun: paid || owner, upgradeRequired: !(paid || owner),
+    plan, owner, access: paid || owner ? "paid" : "free", canRun: paid || owner, upgradeRequired: !(paid || owner),
     status: paid || owner ? "active" : (cur?.status || "none"),
     cancelled: Boolean(cur?.cancelled), pastDue: Boolean(cur?.pastDue), provider: cur?.provider || null,
     accessUntil: Number(cur?.accessUntil || 0) || null, renewsAt: Number(cur?.renewsAt || 0) || null,
@@ -956,6 +956,7 @@ async function e2bApi(env, method, path, body) {
     method,
     headers: { "X-API-Key": str(env.E2B_API_KEY).trim(), "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const text = await r.text();
   let j = {};
@@ -1024,6 +1025,7 @@ async function envdExec(env, sandboxId, token, cmd, timeoutMs = 60_000) {
       "E2b-Sandbox-Port": "49983", "X-Access-Token": token,
     },
     body: connectFrame(payload),
+    signal: AbortSignal.timeout(timeoutMs + 15_000),
   });
   if (!r.ok) { console.error("envdExec", sandboxId, r.status); throw new Error("The cloud computer could not do that. Please try again in a moment."); }
   const frames = parseConnectFrames(new Uint8Array(await r.arrayBuffer()));
@@ -1250,8 +1252,10 @@ async function handleCloud(env, req) {
       const token = str(info.envdAccessToken);
       const domain = str(info.domain) || "e2b.app";
       const password = str(pcDoc.vncPassword) || Math.random().toString(36).slice(2, 10);
-      await envdExec(env, sandboxId, token, DESKTOP_INIT, 90_000);
-      await envdExec(env, sandboxId, token, ENSURE_CHROME, 40_000).catch(() => {});
+      // Screen first: Chrome is NOT waited on here (it starts on open/page/
+      // warm). Waiting for it kept the panel on "Opening your computer…"
+      // long after the desktop itself was ready (29 Dec photo).
+      await envdExec(env, sandboxId, token, DESKTOP_INIT, 60_000);
       const url = await ensureStream(env, sandboxId, token, domain, password);
       await savePc({ sandboxId, vncPassword: password, paused: false, startedAt: pcDoc.startedAt || Date.now(), usedSec: Number(pcDoc.usedSec || 0) });
       return json({ ok: true, sandboxId, url, leftSec: allow.leftSec });
