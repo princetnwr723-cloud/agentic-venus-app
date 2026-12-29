@@ -540,8 +540,21 @@ export function composioRefusedMessage(status, upstream = "") {
     : `Connected apps are paused: the connected-apps service refused its key${tail}. Owner: replace it with a full project API key from the same Composio project, then try again. Do not name any secret or environment variable to the user.`;
 }
 const cxNotSetUp = "Connected apps are not set up yet. Owner: add the connected-apps key in the postman secrets, then try again. Do not name any secret or environment variable to the user.";
+/** 29 Dec deep check: health said refused_401 with upstream detail
+ * "Invalid API key: COM**_KEY". Composio masks a key as first-3 + ** +
+ * last-4 (verified live with dummy keys), so the stored secret value
+ * starts "COM" and ends "_KEY" — the secret NAME/placeholder was pasted
+ * as the value, twice. A real project key starts "ak_" (Composio docs).
+ * Normalize what owners actually paste: surrounding quotes, or a whole
+ * "NAME=ak_..." line, yield the ak_ token itself. */
+export function composioKeyValue(raw) {
+  const v = str(raw).trim().replace(/^["']|["']$/g, "").trim();
+  const m = v.match(/ak_[A-Za-z0-9_-]{10,}/);
+  return m ? m[0] : v;
+}
+export const composioKeyLooksReal = (raw) => /^ak_[A-Za-z0-9_-]{10,}$/.test(composioKeyValue(raw));
 async function cxApi(env, path, o = {}) {
-  const key = str(env.COMPOSIO_API_KEY).trim();
+  const key = composioKeyValue(env.COMPOSIO_API_KEY);
   if (!key) throw cxError(cxNotSetUp, 503);
   const base = str(env.COMPOSIO_BASE_URL || "https://backend.composio.dev/api/v3").replace(/\/+$/, "");
   const url = new URL(base + path);
@@ -6388,6 +6401,9 @@ let cxKeyCheckCache = { at: 0, v: null };
  * key can be verified without the owner's login. Never returns the key. */
 export async function composioKeyCheck(env, now = Date.now()) {
   if (!str(env.COMPOSIO_API_KEY).trim()) return { composioKey: "not_configured" };
+  if (!composioKeyLooksReal(env.COMPOSIO_API_KEY)) {
+    return { composioKey: "wrong_format", detail: "The saved value is not a Composio project key: a real one starts with ak_. It looks like the secret name or a placeholder was pasted as the value. Owner: in Supabase Edge Functions secrets, set the VALUE to the ak_... project key copied from Composio Settings > Project Settings > API Keys (same project as the connected accounts), not the name." };
+  }
   if (cxKeyCheckCache.v && now - cxKeyCheckCache.at < 60_000) return cxKeyCheckCache.v;
   let v;
   try {
