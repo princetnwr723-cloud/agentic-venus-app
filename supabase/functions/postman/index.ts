@@ -337,10 +337,28 @@ export async function verifyFirebaseToken(env, token) {
   const sig = Uint8Array.from(atob(parts[2].replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
   const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, enc.encode(`${parts[0]}.${parts[1]}`));
   if (!ok) throw new Error("Please sign in again.");
-  return { uid: payload.sub, email: str(payload.email) };
+  // Email counts ONLY when Firebase says it is verified. Owner access and the
+  // trial-email index key off this value; an unverified email/password signup
+  // with somebody else's address must inherit neither (29 Dec).
+  return { uid: payload.sub, email: payload.email_verified === true ? str(payload.email) : "" };
 }
-const isOwner = (env, email) =>
-  str(env.OWNER_EMAILS).split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).includes(str(email).toLowerCase());
+// Prince's own login emails are built in (SHA-256 hashes, same set as
+// lib/owner.ts) so he is owner — no plan/trial/token/cloud/dive limit — with
+// no OWNER_EMAILS secret to set (29 Dec). The secret still works for extra
+// owners. `email` here always comes from verifyFirebaseToken above, i.e. it
+// is already Firebase-verified.
+const BUILTIN_OWNER_EMAIL_HASHES = new Set([
+  "e017fc5bfdf20b2339de597a92c889e5afa5e0cafb3365912394e02a8d69d55a",
+  "1ed5bd8770ba98228178343d3212e441cdbdb80931e673006b4ce93144cdd6c0",
+]);
+export async function isOwner(env, email) {
+  const e = str(email).trim().toLowerCase();
+  if (!e) return false;
+  if (str(env.OWNER_EMAILS).split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).includes(e)) return true;
+  const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(e)))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  return BUILTIN_OWNER_EMAIL_HASHES.has(h);
+}
 const configured = (env) => Object.fromEntries(
   ["WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_PLAN_PRO", "WHOP_PLAN_PLUS", "WHOP_PLAN_MAX",
    "ROUTINE_RUNNER_SECRET", "FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY",
@@ -373,13 +391,13 @@ async function handleCheckout(env, req) {
   const missing = Object.entries(configured(env)).filter(([, v]) => !v).map(([k]) => k);
   if (missing.length) return json({ error: `Payments are not set up yet. Owner: set ${missing.join(", ")} in the postman (Supabase Edge Function secrets).` }, 503);
   const cur = await getDoc(env, `users/${uid}/billing/plan`);
-  const blocked = checkoutBlock(cur, plan, isOwner(env, email));
+  const blocked = checkoutBlock(cur, plan, await isOwner(env, email));
   if (blocked) return json({ error: blocked }, 409);
   let eligible = false;
   try {
     const ek = email ? await emailKey(email) : "";
     const emailDoc = ek ? await getDoc(env, `trialEmailIndex/${ek}`) : null;
-    eligible = trialEligiblePure(cur, { owner: isOwner(env, email),
+    eligible = trialEligiblePure(cur, { owner: await isOwner(env, email),
       hasBillingRecord: await billingIndexExists(env, uid),
       emailUsed: Boolean(emailDoc && str(emailDoc.uid) !== uid) });
   } catch { eligible = false; }
@@ -408,12 +426,12 @@ async function handleState(env, req) {
   const cur = await getDoc(env, `users/${uid}/billing/plan`);
   const usage = await getDoc(env, `users/${uid}/billing/usage`).catch(() => null);
   const now = Date.now(), plan = effectivePlan(cur, now), paid = plan !== "free";
-  const owner = isOwner(env, email); // owner always has full access, like the server
+  const owner = await isOwner(env, email); // owner always has full access, like the server
   const trialing = paid && Boolean(cur?.trialing);
   const limitSec = paid ? (trialing ? PLANS[plan].trialHours : PLANS[plan].hours) * 3600 : null;
   const usedSec = Number(usage?.pcSeconds || 0);
   let eligible = false;
-  if (!paid) { try { eligible = trialEligiblePure(cur, { owner: isOwner(env, email), hasBillingRecord: await billingIndexExists(env, uid) }); } catch {} }
+  if (!paid) { try { eligible = trialEligiblePure(cur, { owner: await isOwner(env, email), hasBillingRecord: await billingIndexExists(env, uid) }); } catch {} }
   return json({
     plan, access: paid || owner ? "paid" : "free", canRun: paid || owner, upgradeRequired: !(paid || owner),
     status: paid || owner ? "active" : (cur?.status || "none"),
@@ -1155,7 +1173,7 @@ async function handleCloud(env, req) {
   if (!str(env.E2B_API_KEY).trim()) return json({ configured: false, error: "The cloud computer is not set up yet." }, 503);
   const cur = await getDoc(env, `users/${uid}/billing/plan`);
   const plan = effectivePlan(cur, Date.now());
-  const owner = isOwner(env, email);
+  const owner = await isOwner(env, email);
   const trialing = Boolean(cur?.trialing) && Number(cur?.trialEndsAt || 0) > Date.now();
   const pcDoc = (await getDoc(env, `users/${uid}/cloud/pc`)) || {};
   const usedSec = Number(pcDoc.usedSec || 0) + (pcDoc.startedAt ? Math.floor((Date.now() - Number(pcDoc.startedAt)) / 1000) : 0);
@@ -1680,7 +1698,7 @@ const authUid = async (env, req) =>
 const readJson = async (req) => obj(await req.json().catch(() => ({})));
 const chatIdOk = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{4,160}$/.test(v) ? v : "");
 async function paidOrOwner(env, uid, email) {
-  if (isOwner(env, email)) return true;
+  if (await isOwner(env, email)) return true;
   const cur = await getDoc(env, `users/${uid}/billing/plan`).catch(() => null);
   return effectivePlan(cur, Date.now()) !== "free";
 }
@@ -2826,7 +2844,7 @@ const randTok = (prefix, n = 32) => prefix + b64url(crypto.getRandomValues(new U
 const clipS = (v, n) => str(v).replace(/\s+/g, " ").trim().slice(0, n);
 const errJson = (m, s = 400) => json({ ok: false, error: clipS(m, 300) || "Something went wrong." }, s);
 async function planOf(env, uid, email) {
-  if (isOwner(env, email)) return { plan: "max", owner: true, trialing: false };
+  if (await isOwner(env, email)) return { plan: "max", owner: true, trialing: false };
   const cur = await getDoc(env, `users/${uid}/billing/plan`).catch(() => null);
   return { plan: effectivePlan(cur, Date.now()), owner: false,
     trialing: Boolean(cur?.trialing) && Number(cur?.trialEndsAt || 0) > Date.now() };
@@ -3483,7 +3501,7 @@ async function cloudExecFor(env, uid, email) {
   if (!str(env.E2B_API_KEY).trim()) throw Object.assign(new Error("The cloud computer is not set up yet. Owner: add the cloud key in the postman secrets."), { status: 503 });
   const cur = await getDoc(env, `users/${uid}/billing/plan`).catch(() => null);
   const plan = effectivePlan(cur, Date.now());
-  const owner = isOwner(env, email);
+  const owner = await isOwner(env, email);
   const pcDoc = (await getDoc(env, `users/${uid}/cloud/pc`)) || {};
   const usedSec = Number(pcDoc.usedSec || 0) + (pcDoc.startedAt ? Math.floor((Date.now() - Number(pcDoc.startedAt)) / 1000) : 0);
   const trialing = Boolean(cur?.trialing) && Number(cur?.trialEndsAt || 0) > Date.now();
@@ -5524,7 +5542,7 @@ const TIJORI_REQUIRED = ["FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBA
   "WHOP_PLAN_PLUS", "WHOP_PLAN_MAX", "RESEND_API_KEY"];
 async function handleTijori(env, req, complete) {
   const { uid, email } = await authUid(env, req);
-  const owner = isOwner(env, email);
+  const owner = await isOwner(env, email);
   if (!complete) return json({ ok: true, owner });
   if (!owner) return errJson("Only the owner can finish the tijori setup.", 403);
   const doc = await getDoc(env, `users/${uid}/tijori/owner`).catch(() => null);

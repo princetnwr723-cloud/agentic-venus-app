@@ -2,7 +2,9 @@
 // The owner is never stopped by a plan: no token window, no computer-time limit, no daily video / website limit,
 // no per-task cost cap, no task-count cap, and a "plan" latch can never hold the owner's tasks.
 //
-// How it is decided (set it ONCE in the server environment, then restart):
+// How it is decided: Prince's own login emails are built in below (hashed),
+// so he is owner with nothing to set. Extra owners can be added once in the
+// server environment, then restart:
 //   OWNER_EMAILS=you@gmail.com            the Firebase account with this email counts as owner, but ONLY when Firebase says the email is verified
 //   OWNER_UIDS=uid1,uid2                  or: the exact Firebase user ids (Firebase console -> Authentication -> Users -> "User UID")
 // The older testing switch still works too: VENUS_UNLIMITED_TEST_MODE=true + VENUS_UNLIMITED_TEST_UIDS=uid1,uid2
@@ -20,12 +22,14 @@ function ownerUids(): Set<string> {
 }
 const ownerEmails = (): Set<string> => new Set([...list(process.env.OWNER_EMAILS), ...list(process.env.VENUS_OWNER_EMAILS)].map((e) => e.toLowerCase()));
 
-// Built-in owner recognition for the tijori tab: SHA-256 of Prince's two login
-// emails (personal + product), so the Owner tijori tab shows for his account
-// even when OWNER_EMAILS was never set in the server environment or Firebase
-// has not marked the email verified. Hashes only — no plain email in the repo.
-// This gates ONLY tab visibility; the vault itself is sealed under the
-// signed-in uid and grants no privilege (see app/api/tijori/owner/route.ts).
+// Built-in owner recognition: SHA-256 of Prince's two login emails (personal
+// + product), so his account is the owner even when OWNER_EMAILS was never set
+// in the server environment / postman secrets (29 Dec: "meri email owner email
+// me set kr dete hai jisse mai apne app ko use kru to koi plan limit na
+// lage"). Hashes only — no plain email in the repo. For UNLIMITED access
+// (isOwner below) Firebase must still say the email is verified, so nobody
+// can register his email unverified and inherit owner. isOwnerEmail (tijori
+// tab visibility only) stays lenient about verification, as before.
 const BUILTIN_OWNER_EMAIL_HASHES = new Set([
   "e017fc5bfdf20b2339de597a92c889e5afa5e0cafb3365912394e02a8d69d55a",
   "1ed5bd8770ba98228178343d3212e441cdbdb80931e673006b4ce93144cdd6c0",
@@ -49,13 +53,14 @@ export async function isOwner(uid: string): Promise<boolean> {
   if (!id) return false;
   if (ownerUids().has(id)) return true;
   const emails = ownerEmails();
-  if (!emails.size) return false;
 
   const hit = known.get(id);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.v;
   try {
     const u = await getAdminAuth().getUser(id);
-    const v = Boolean(u.email && u.emailVerified && emails.has(u.email.trim().toLowerCase()));
+    const e = String(u.email ?? "").trim().toLowerCase();
+    const v = Boolean(e && u.emailVerified &&
+      (emails.has(e) || BUILTIN_OWNER_EMAIL_HASHES.has(createHash("sha256").update(e).digest("hex"))));
     if (known.size > 500) known.clear();
     known.set(id, { v, at: Date.now() });
     return v;
