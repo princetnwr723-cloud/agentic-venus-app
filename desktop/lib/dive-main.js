@@ -113,9 +113,10 @@ function createDive(deps = {}) {
       return { ok: true, shortcut: dive.shortcut };
     }
     const wa = screen.getPrimaryDisplay().workArea;
-    const width = Math.min(600, wa.width - 24);
+    // Prince reference (29 Dec): bas buddy + "Listening" pill + stop, upar beech me.
+    const width = Math.min(240, wa.width - 24);
     diveWin = new BrowserWindow({
-      width, height: 250, x: Math.round(wa.x + (wa.width - width) / 2), y: wa.y + 10,
+      width, height: 132, x: Math.round(wa.x + (wa.width - width) / 2), y: wa.y + 10,
       frame: false, transparent: true, alwaysOnTop: true, resizable: false, skipTaskbar: true,
       hasShadow: false, title: "Venus Dive",
       webPreferences: { preload: path.join(__dirname, "..", "renderer", "dive-preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -676,6 +677,17 @@ function createDive(deps = {}) {
     ipcMain.handle("dive:close", (e) => { if (fromDive(e)) closeDive(); return { ok: true }; });
     ipcMain.handle("dive:confirm", (e, approved) => {
       if (fromDive(e) && dive.confirmResolve) { const resolve = dive.confirmResolve; dive.confirmResolve = null; resolve(Boolean(approved)); }
+      return { ok: true };
+    });
+    // Approval/error card khule to window bada, warna bas chhota pill.
+    ipcMain.handle("dive:resize", (e, expanded) => {
+      if (!fromDive(e)) return { ok: false };
+      try {
+        const wa = screen.getPrimaryDisplay().workArea;
+        const width = Math.min(expanded ? 420 : 240, wa.width - 24);
+        const height = expanded ? 320 : 132;
+        diveWin.setBounds({ width, height, x: Math.round(wa.x + (wa.width - width) / 2), y: wa.y + 10 });
+      } catch { /* pill waisa hi rahega */ }
       return { ok: true };
     });
     ipcMain.handle("dive:state", (e) => (fromDive(e) ? { shortcut: dive.shortcut, running: dive.running, permission: divePermissionNote() } : null));

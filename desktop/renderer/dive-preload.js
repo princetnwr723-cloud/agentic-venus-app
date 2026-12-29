@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld("venusDive", {
   // Answer the confirm card: true = go ahead with the risky step, false = skip/stop it.
   confirm: (approved) => ipcRenderer.invoke("dive:confirm", Boolean(approved)),
   state: () => ipcRenderer.invoke("dive:state"),
+  // Approval/error card ke liye window bada/chhota (warna bas pill).
+  resize: (expanded) => ipcRenderer.invoke("dive:resize", Boolean(expanded)),
   // Events from main: { type: "status"|"error"|"done"|"confirm"|"annotate"|"permission"|"shortcut", ... }
   onEvent: (cb) => ipcRenderer.on("dive:event", (_e, ev) => cb(ev)),
 });

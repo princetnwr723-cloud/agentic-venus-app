@@ -3,132 +3,111 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:">
 <title>Venus Dive</title>
 <style>
+  /* Prince reference (29 Dec): bas buddy + safed "Listening" pill + stop.
+     Model naam, speed button, Dive button, salah — chalte waqt kuch nahi.
+     Sirf approval / error / permission par chhota card neeche khulta hai. */
   *{box-sizing:border-box}
-  html,body{margin:0;padding:0;background:transparent;font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:#f2f6ff}
-  #pill{margin:6px;background:rgba(16,20,28,.92);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.14);
-    border-radius:999px;box-shadow:0 18px 50px rgba(0,0,0,.55);padding:10px 12px;-webkit-app-region:drag;transition:border-color .3s}
-  #pill[data-state="listening"]{border-color:rgba(52,211,153,.7)}
-  #pill[data-state="working"]{border-color:rgba(45,212,191,.75)}
-  #pill[data-state="approval"]{border-color:rgba(245,158,11,.85)}
-  .row{display:flex;gap:8px;align-items:center}
-  .logo{width:30px;height:30px;border-radius:50%;flex:0 0 auto}
-  #cmd{flex:1;min-width:0;-webkit-app-region:no-drag;background:transparent;border:0;padding:8px 4px;color:#fff;font-size:15px;outline:none}
+  html,body{margin:0;padding:0;background:transparent;font:14px system-ui,-apple-system,"Segoe UI",sans-serif}
+  #wrap{display:flex;flex-direction:column;align-items:center;padding-top:4px;-webkit-app-region:drag}
+  #buddy{width:56px;height:56px;flex:0 0 auto;filter:drop-shadow(0 6px 14px rgba(56,150,220,.45));animation:float 2.6s ease-in-out infinite}
+  @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+  @media (prefers-reduced-motion:reduce){#buddy{animation:none}}
+  #pill{margin-top:-12px;background:#fff;color:#111827;border-radius:999px;box-shadow:0 10px 30px rgba(15,40,70,.35);
+    display:flex;align-items:center;gap:10px;padding:6px 7px 6px 16px;min-width:132px;justify-content:space-between}
+  #label{font-size:14px;font-weight:550;letter-spacing:.1px;white-space:nowrap}
+  #stop{-webkit-app-region:no-drag;border:0;cursor:pointer;background:#111827;color:#fff;width:27px;height:27px;
+    border-radius:50%;font-size:11px;line-height:1;display:flex;align-items:center;justify-content:center;flex:0 0 auto;transition:transform .12s}
+  #stop:active{transform:scale(.92)}
+  /* Approval / error / type-fallback card: sirf jab zaroori ho tabhi dikhta hai */
+  #card{display:none;margin-top:10px;width:min(392px,calc(100vw - 16px));background:rgba(16,20,28,.94);color:#f2f6ff;
+    border:1px solid rgba(255,255,255,.14);border-radius:18px;box-shadow:0 18px 50px rgba(0,0,0,.5);padding:12px 14px;-webkit-app-region:no-drag}
+  #card.on{display:block}
+  #cardText{font-size:13px;line-height:1.45;color:#e5edf8}
+  #cardText b{color:#fbbf24}
+  #card ol{margin:4px 0 4px 17px;padding:0}
+  #cardBtns{display:none;margin-top:10px;gap:8px}
+  #cardBtns.on{display:flex}
+  #cardBtns button{border:0;border-radius:999px;cursor:pointer;font-weight:650;padding:8px 16px;font-size:13px}
+  #yes{background:#f59e0b;color:#111}
+  #no{background:#232836;color:#fff}
+  #typeRow{display:none;margin-top:10px;gap:8px}
+  #typeRow.on{display:flex}
+  #cmd{flex:1;min-width:0;background:#0b1220;border:1px solid #2b4d75;border-radius:999px;padding:9px 14px;color:#fff;font-size:14px;outline:none}
   #cmd::placeholder{color:#8b98ad}
-  button{-webkit-app-region:no-drag;border:0;border-radius:999px;cursor:pointer;font-weight:650;transition:transform .12s,opacity .2s,background .2s}
-  button:active{transform:scale(.95)}
-  #mic{background:#232b3a;color:#fff;width:38px;height:38px;font-size:16px;flex:0 0 auto}
-  #mic.live{background:#dc2626;box-shadow:0 0 0 5px rgba(220,38,38,.22)}
-  #go{background:#14b8a6;color:#04211d;padding:9px 18px;font-size:14px}
-  #go:disabled{opacity:.4;cursor:default}
-  #stop{display:none;background:#dc2626;color:#fff;width:38px;height:38px;font-size:13px;flex:0 0 auto}
-  #stop.on{display:block}
-  #close{background:transparent;color:#8b98ad;width:30px;height:30px;font-size:16px;flex:0 0 auto}
-  #heard{display:none;margin:8px 6px 0;align-items:center;gap:9px;font-size:13px;color:#bbf7d0}
-  #heard.on{display:flex}
-  #wave{display:flex;gap:2.5px;align-items:center;height:16px;flex:0 0 auto}
-  #wave i{width:3px;border-radius:2px;background:#34d399;height:5px;animation:wave .9s ease-in-out infinite}
-  #wave i:nth-child(2){animation-delay:.12s}#wave i:nth-child(3){animation-delay:.24s}
-  #wave i:nth-child(4){animation-delay:.36s}#wave i:nth-child(5){animation-delay:.48s}
-  @keyframes wave{0%,100%{height:5px}50%{height:15px}}
-  #heardText{flex:1;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #heardText .interim{opacity:.65;font-style:italic}
-  #status{margin:7px 6px 2px;font-size:12px;color:#a9b8cc;display:flex;gap:7px;align-items:center}
-  #dot{width:7px;height:7px;border-radius:50%;background:#47617f;flex:0 0 auto}
-  #dot.work{background:#2dd4bf;animation:pulse .8s infinite alternate}
-  #dot.listen{background:#34d399;animation:pulse .8s infinite alternate}
-  #dot.approve{background:#f59e0b;animation:pulse .6s infinite alternate}
-  #dot.err{background:#f87171}#dot.ok{background:#34d399}
-  @keyframes pulse{from{opacity:.35}to{opacity:1}}
-  #statusText{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #mModel{color:#7dd3fc;font-weight:650;white-space:nowrap}
-  #mMins{white-space:nowrap}
-  #speedBtn{background:#232b3a;color:#a9b8cc;padding:3px 10px;font-size:11px}
-  #confirm{display:none;margin-top:9px;background:#2a1d12;border:1px solid #b45309;border-radius:16px;padding:10px 12px}
-  #confirm b{color:#fbbf24;font-size:13px}
-  #confirm p{margin:3px 0 8px;color:#fde68a;font-size:12.5px;line-height:1.4}
-  #yes{background:#f59e0b;color:#111;padding:7px 15px}
-  #no{background:#232836;color:#fff;padding:7px 15px;margin-left:7px}
-  #notes{display:none;margin-top:7px;flex-wrap:wrap;gap:6px}
-  .chip{background:#10263f;border:1px solid #2b4d75;color:#bae6fd;border-radius:999px;padding:3px 9px;font-size:11px}
-  #help{display:none;font-size:12px;color:#b9cfe8;line-height:1.5;margin-top:8px;background:#0b1220;border:1px solid #1e3a5f;border-radius:14px;padding:10px 12px}
-  #help ol{margin:4px 0 4px 17px;padding:0}
+  #go{background:#14b8a6;color:#04211d;border:0;border-radius:999px;cursor:pointer;font-weight:650;padding:9px 16px}
 </style></head>
 <body>
-<div id="pill" data-state="ready">
-  <div class="row">
-    <img class="logo" src="venus-dive-logo.svg" alt="Venus Dive">
-    <input id="cmd" placeholder="Speak or type — Venus Dive is listening" autocomplete="off" maxlength="2000">
-    <button id="mic" title="Mic on/off (Ctrl/Cmd+M)" aria-label="Microphone">🎙</button>
-    <button id="go">Dive</button>
-    <button id="stop" title="Stop (Esc twice)" aria-label="Stop">■</button>
-    <button id="close" title="Close Venus Dive" aria-label="Close Venus Dive">×</button>
+<div id="wrap">
+  <img id="buddy" src="venus-dive-logo.svg" alt="Venus Dive">
+  <div id="pill"><span id="label">Listening</span><button id="stop" title="Stop" aria-label="Stop">■</button></div>
+  <div id="card">
+    <div id="cardText"></div>
+    <div id="cardBtns"><button id="yes">Yes, do it</button><button id="no">No, stop</button></div>
+    <div id="typeRow"><input id="cmd" placeholder="Type what to do…" autocomplete="off" maxlength="2000"><button id="go">Dive</button></div>
   </div>
-  <div id="heard"><span id="wave"><i></i><i></i><i></i><i></i><i></i></span><span id="heardText">Listening… speak now.</span></div>
-  <div id="status"><span id="dot"></span><span id="statusText">Mic on — just speak, or type.</span><span id="mModel"></span><span id="mMins"></span><button id="speedBtn" title="Speed">Fast</button></div>
-  <div id="confirm">
-    <b>Pause — check this step</b>
-    <p id="confirmText"></p>
-    <button id="yes">Yes, do it</button><button id="no">No, stop</button>
-  </div>
-  <div id="notes"></div>
-  <div id="help"></div>
 </div>
 <script>
 const $ = (i) => document.getElementById(i);
 const D = window.venusDive;
-// Chat wala model hi chalega aur wahi naam dikhega (Prince, 29 Dec).
-let speed = "fast", running = false, chatModel = "";
-function showModel(name) { if (name) { chatModel = name; $("mModel").textContent = name; } }
+// Chat wala model hi chalega (Prince, 29 Dec) — naam screen par nahi dikhega.
+let running = false, chatModel = "", cardMode = "";
+function showModel(name) { if (name) chatModel = name; }
 
-function setState(state) { $("pill").dataset.state = state; }
-function setStatus(text, kind, state) {
-  $("statusText").textContent = text;
-  $("dot").className = kind || "";
-  if (state) setState(state);
+// Pill par bas haal: Listening / Working / Paused / Done / Stopped.
+let doneTimer = null;
+function setLabel(text) { $("label").textContent = text; }
+function setState(state) {
+  if (doneTimer) { clearTimeout(doneTimer); doneTimer = null; }
+  setLabel(state === "working" ? "Working" : state === "approval" ? "Paused" : "Listening");
 }
-function setRunning(on) {
-  running = on;
-  $("go").disabled = on;
-  $("stop").classList.toggle("on", on);
-  if (!on) $("confirm").style.display = "none";
+function showCard(html, mode) {
+  cardMode = mode || "info";
+  $("cardText").innerHTML = html;
+  $("cardBtns").classList.toggle("on", cardMode === "confirm");
+  $("typeRow").classList.toggle("on", cardMode === "type");
+  $("card").classList.add("on");
+  if (D.resize) D.resize(true);
+  if (cardMode === "type") $("cmd").focus();
 }
-$("speedBtn").onclick = () => { speed = speed === "fast" ? "balanced" : "fast"; $("speedBtn").textContent = speed === "fast" ? "Fast" : "Balanced"; };
+function hideCard() {
+  cardMode = "";
+  $("card").classList.remove("on");
+  if (D.resize) D.resize(false);
+}
+function esc(s) { const d = document.createElement("div"); d.textContent = String(s || ""); return d.innerHTML; }
+function setRunning(on) { running = on; if (!on && cardMode === "confirm") hideCard(); }
 
 async function dive(commandOverride) {
   const command = (commandOverride || $("cmd").value).trim();
-  if (!command || running) { if (!command) $("cmd").focus(); return; }
-  $("cmd").value = command;
-  $("notes").style.display = "none"; $("notes").textContent = "";
+  if (!command || running) return;
+  hideCard();
   prepStarted = false; // main hands the prep history to this command
   setRunning(true);
-  setStatus("Live — watching your screen…", "work", "working");
-  const r = await D.command({ command, model: chatModel, speed });
-  if (!r || !r.ok) { setRunning(false); setStatus((r && r.error) || "Venus Dive could not start.", "err", "ready"); }
+  setState("working");
+  const r = await D.command({ command, model: chatModel, speed: "fast" });
+  if (!r || !r.ok) { setRunning(false); setState("listening"); showCard(esc((r && r.error) || "Venus Dive could not start."), "info"); }
 }
 $("go").onclick = () => dive();
 $("cmd").addEventListener("keydown", (e) => { if (e.key === "Enter") dive(); });
-$("stop").onclick = async () => { cancelPrepTimer(); prepStarted = false; await D.stop(); setRunning(false); setStatus("Stopped.", "", micLive ? "listening" : "ready"); };
-$("close").onclick = () => { stopMic(); D.close(); };
-$("yes").onclick = async () => { $("confirm").style.display = "none"; setStatus("Approved — continuing…", "work", "working"); await D.confirm(true); };
-$("no").onclick = async () => { $("confirm").style.display = "none"; await D.confirm(false); };
+// Stop gol button: kaam chal raha ho to roko, warna pill band (listening band).
+$("stop").onclick = async () => {
+  cancelPrepTimer(); prepStarted = false;
+  if (running) { await D.stop(); setRunning(false); hideCard(); setLabel("Stopped"); }
+  else { stopMic(); D.close(); }
+};
+$("yes").onclick = async () => { hideCard(); setState("working"); await D.confirm(true); };
+$("no").onclick = async () => { hideCard(); await D.confirm(false); };
 
 // ---------- LIVE MIC: continuous listening, interim words live, redirect mid-task ----------
 // Audio is recognised on-device/by the platform speech service and never stored by us.
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, micLive = false, micDenied = false;
-function heard(finalText, interimText) {
-  $("heard").classList.toggle("on", micLive);
-  const t = $("heardText");
-  t.textContent = "";
-  if (finalText) t.append(document.createTextNode(finalText + " "));
-  if (interimText) { const s = document.createElement("span"); s.className = "interim"; s.textContent = interimText; t.append(s); }
-  if (!finalText && !interimText) t.textContent = running ? "Listening — speak to change direction." : "Listening… speak and I will start while you talk.";
+function micProblem(text) {
+  // Mic na chale to hi type wala card khulta hai, warna bas pill dikhta hai.
+  setLabel("Listening");
+  showCard(esc(text), "type");
 }
 // ---------- STREAMING PREP: start the safe part while the person is still speaking ----------
-// Interim words are debounced ~300ms, then sent to main, which runs at most one deterministic
-// safe open (known app/site, explicit address, or a stable web search) and dedupes per
-// utterance. Nothing that sends, deletes, pays, submits or types ever preps. A bare stop
-// phrase acts immediately, without waiting for the final transcript.
 let prepTimer = null, lastPrepSent = "", prepStarted = false;
 function cancelPrepTimer() { if (prepTimer) { clearTimeout(prepTimer); prepTimer = null; } }
 function isStopPhrase(text) {
@@ -142,7 +121,7 @@ function onInterim(text) {
   if (!clean) return;
   if (isStopPhrase(clean) && (running || prepStarted)) {
     cancelPrepTimer(); lastPrepSent = ""; prepStarted = false;
-    void D.stop().then(() => { setRunning(false); setStatus("Stopped.", "", micLive ? "listening" : "ready"); });
+    void D.stop().then(() => { setRunning(false); hideCard(); setLabel("Stopped"); });
     return;
   }
   if (running) return; // prep is for the command being spoken; mid-task changes land on final
@@ -164,25 +143,15 @@ async function onFinalUtterance(text) {
   cancelPrepTimer(); lastPrepSent = "";
   const intent = voiceIntent(text);
   if (intent.kind === "ignore") return;
-  if (intent.kind === "stop") { prepStarted = false; await D.stop(); setRunning(false); setStatus("Stopped.", "", "listening"); return; }
-  if (intent.kind === "redirect") {
-    setStatus("Got it — changing direction: " + intent.text, "listen", "listening");
-    await D.redirect(intent.text);
-    return;
-  }
+  if (intent.kind === "stop") { prepStarted = false; await D.stop(); setRunning(false); hideCard(); setLabel("Stopped"); return; }
+  if (intent.kind === "redirect") { setState("working"); await D.redirect(intent.text); return; }
   dive(intent.text);
 }
 function startMic() {
-  if (!SR) {
-    setStatus("Voice is not available on this computer. Type instead — it is just as fast.", "err");
-    return;
-  }
-  if (micDenied) { setStatus("Microphone permission is off. Allow the mic for AgenticVenus in your system settings, then tap again.", "err"); $("help").style.display = "block"; return; }
+  if (!SR) { micProblem("Voice is not available on this computer. Type instead — it is just as fast."); return; }
+  if (micDenied) { micProblem("Microphone permission is off. Allow the mic for AgenticVenus in your system settings, then reopen Venus Dive. Or type here."); return; }
   micLive = true;
-  $("mic").classList.add("live");
-  setState("listening");
-  heard("", "");
-  setStatus(running ? "Live mic on — speak mid-task to change direction." : "Live mic on — speak and I will start while you talk.", "listen", "listening");
+  if (!running) setState("listening");
   spawnRecogniser();
 }
 function spawnRecogniser() {
@@ -197,16 +166,15 @@ function spawnRecogniser() {
     let interim = "";
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const r = e.results[i];
-      if (r.isFinal) { const t = r[0].transcript.trim(); if (t) { heard(t, ""); void onFinalUtterance(t); } }
+      if (r.isFinal) { const t = r[0].transcript.trim(); if (t) void onFinalUtterance(t); }
       else interim += r[0].transcript;
     }
-    if (interim) { heard("", interim); onInterim(interim); }
+    if (interim) onInterim(interim);
   };
   rec.onerror = (e) => {
     if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")) {
       micDenied = true; stopMic();
-      setStatus("Microphone permission was not granted. Allow the mic for AgenticVenus in Settings.", "err", "ready");
-      $("help").style.display = "block";
+      micProblem("Microphone permission was not granted. Allow the mic for AgenticVenus in Settings, then reopen Venus Dive. Or type here.");
     }
     // no-speech / network / aborted: onend restarts us while live
   };
@@ -217,74 +185,61 @@ function stopMic() {
   micLive = false;
   cancelPrepTimer(); lastPrepSent = "";
   if (!running && prepStarted) { prepStarted = false; void D.prepClear().catch(() => {}); }
-  $("mic").classList.remove("live");
-  $("heard").classList.remove("on");
   if (rec) { try { rec.stop(); } catch {} rec = null; }
-  if (!running) setState("ready");
 }
-$("mic").onclick = () => { micLive ? stopMic() : startMic(); };
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "m") { e.preventDefault(); micLive ? stopMic() : startMic(); }
 });
 
-// Permission guidance, per platform.
+// Permission guidance, per platform (sirf permission error par card me dikhta hai).
 const isMac = D.platform === "darwin";
-$("help").innerHTML = isMac
+const helpHtml = isMac
   ? "<b>Mac permissions (one time):</b><ol>" +
-    "<li><b>Screen Recording</b> — System Settings → Privacy &amp; Security → Screen Recording → <b>AgenticVenus</b> on (to see the live screen).</li>" +
-    "<li><b>Accessibility</b> — same place, Accessibility → <b>AgenticVenus</b> on (to click and type).</li>" +
-    "<li><b>Microphone</b> — Privacy &amp; Security → Microphone → <b>AgenticVenus</b> on (for the live mic).</li>" +
-    "<li>Quit and reopen AgenticVenus, then press the Venus Dive shortcut.</li></ol>" +
-    "Screen video and mic audio are never stored. While you speak it may start the safe part early (opening an app, a site or a search); it always asks for approval before sending, deleting or paying."
-  : "<b>Windows:</b> no special permission is needed to see and control the screen; Windows itself blocks administrator windows and the sign-in screen. " +
-    "For the live mic, Windows asks for microphone permission the first time — choose <b>Allow</b> (Settings → Privacy → Microphone). " +
-    "Screen video and mic audio are never stored. While you speak it may start the safe part early (opening an app, a site or a search); it always asks for approval before sending, deleting or paying.";
+    "<li><b>Screen Recording</b> — System Settings → Privacy &amp; Security → Screen Recording → <b>AgenticVenus</b> on.</li>" +
+    "<li><b>Accessibility</b> — same place, Accessibility → <b>AgenticVenus</b> on.</li>" +
+    "<li><b>Microphone</b> — Privacy &amp; Security → Microphone → <b>AgenticVenus</b> on.</li>" +
+    "<li>Quit and reopen AgenticVenus, then press the Venus Dive shortcut.</li></ol>"
+  : "<b>Windows:</b> no special permission is needed to see and control the screen. " +
+    "For the live mic, choose <b>Allow</b> when Windows asks (Settings → Privacy → Microphone).";
 
 D.onEvent((ev) => {
   if (!ev) return;
-  if (ev.type === "telemetry") {
-    if (ev.minutesLeft != null) $("mMins").textContent = "· " + Math.max(0, Math.round(ev.minutesLeft)) + " min left";
-    if (ev.model) showModel(ev.model);
-  }
+  if (ev.type === "telemetry") { if (ev.model) showModel(ev.model); }
   else if (ev.type === "prep") {
     // Prep is not a dive: do not setRunning(true) or the final command could not start.
-    if (ev.ok) { prepStarted = true; $("stop").classList.add("on"); setStatus(ev.text || "Started while you speak…", "listen", "listening"); }
-    else setStatus(ev.text || "Could not start that yet.", "err", "listening");
+    if (ev.ok) { prepStarted = true; setState("working"); }
   }
   else if (ev.type === "status") {
-    if (ev.state === "listening") $("confirm").style.display = "none"; // redirect cancelled any pending approval
+    if (ev.state === "listening") hideCard(); // redirect cancelled any pending approval
     setRunning(true);
-    const st = ev.state || "working";
-    setStatus(ev.text || "Working…", st === "listening" ? "listen" : st === "approval" ? "approve" : "work", st);
+    setState(ev.state || "working");
   }
   else if (ev.type === "in-chat") {
-    // Same agent from the chat: name in the pill, command prefilled, summary returns to chat.
-    if (ev.command) $("cmd").value = ev.command;
+    // Same agent from the chat: command auto-runs, summary returns to chat.
     showModel(ev.model);
-    setStatus("Working — speak to change direction, ■ to stop.", "work", "working");
+    setState("working");
     if (!micLive) startMic();
-    $("cmd").focus();
   }
-  else if (ev.type === "done") { prepStarted = false; setRunning(false); setStatus(ev.text || "Done.", "ok", micLive ? "listening" : "ready"); }
-  else if (ev.type === "error") { prepStarted = false; setRunning(false); setStatus(ev.text || "Something went wrong.", "err", micLive ? "listening" : "ready"); if (ev.permission) $("help").style.display = "block"; }
-  else if (ev.type === "stopped") { prepStarted = false; setRunning(false); setStatus("Stopped.", "", micLive ? "listening" : "ready"); }
+  else if (ev.type === "done") {
+    prepStarted = false; setRunning(false); hideCard(); setLabel("Done");
+    doneTimer = setTimeout(() => { if (!running) setState("listening"); }, 2500);
+  }
+  else if (ev.type === "error") {
+    prepStarted = false; setRunning(false); setState("listening");
+    showCard(esc(ev.text || "Something went wrong.") + (ev.permission ? helpHtml : ""), "info");
+  }
+  else if (ev.type === "stopped") { prepStarted = false; setRunning(false); hideCard(); setLabel("Stopped"); }
   else if (ev.type === "confirm") {
-    $("confirmText").textContent = (ev.reasons || []).join(" ") + " Venus Dive is paused — nothing has happened yet.";
-    $("confirm").style.display = "block";
-    setStatus("Paused for your OK.", "approve", "approval");
-  } else if (ev.type === "annotate" && ev.label) {
-    const chip = document.createElement("span");
-    chip.className = "chip";
-    chip.textContent = "◎ " + ev.label;
-    $("notes").append(chip);
-    $("notes").style.display = "flex";
-  } else if (ev.type === "permission") {
-    setStatus(ev.text || "A permission is missing — see Permissions help.", "err");
-    $("help").style.display = "block";
+    setState("approval");
+    showCard("<b>Pause — check this step</b><br>" + esc((ev.reasons || []).join(" ")) + " Venus Dive is paused — nothing has happened yet.", "confirm");
   }
+  else if (ev.type === "permission") {
+    showCard(esc(ev.text || "A permission is missing.") + helpHtml, "info");
+  }
+  // annotate / shortcut: pill par kuch nahi dikhta, bas haal dikhta hai.
 });
 D.state().then((s) => {
-  if (s && s.permission) { setStatus(s.permission, "err"); $("help").style.display = "block"; }
+  if (s && s.permission) showCard(esc(s.permission) + helpHtml, "info");
 }).catch(() => {});
 // Speak se kaam hoga, isliye mic khulte hi on (Prince, 29 Dec).
 startMic();
