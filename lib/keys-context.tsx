@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/lib/auth-context";
@@ -9,11 +9,29 @@ import { MANAGED_E2B_KEY, isOwnE2bKey } from "@/lib/e2b-key";
 import { useAccess } from "@/lib/billing-client";
 import { loginSiteKey } from "@/lib/login-card-core";
 import { loadLocalKeys, clearLocalKeys } from "@/lib/local-keys";
-import { syncSealedKeys, saveSealedKey } from "@/lib/sealed-keys";
+import {
+  syncSealedKeys, saveSealedKey, deleteSealedKey, watchSealedKeys,
+  type OpenedKeys, type Tombstones,
+} from "@/lib/sealed-keys";
+import {
+  MODEL_PREF_EVENT, applyRemoteModelPref, getModelPref, pushModelPref,
+  watchModelPref, type ModelPref,
+} from "@/lib/model-pref";
 
 // Every field is a vault placeholder ("vault:cred.site.e"), never the real login. Only the fields
 // the owner entered on the secure login card exist; once=true means delete after first use.
 export type SavedLogin = { email?: string; username?: string; phone?: string; password?: string; once?: boolean; onceFields?: string[]; otp?: string; otpAt?: number };
+
+// Plain-English sync failures. A key that only reached this device must NEVER
+// look like a plain "Saved" — these sentences are what the person sees instead.
+export const KEY_SYNC_ERROR =
+  "Saved on this device only. It could not sync to your other devices yet — check your connection and tap Save again.";
+export const KEY_DELETE_SYNC_ERROR =
+  "Removed on this device only. It could not sync to your other devices yet — check your connection and try again.";
+export const KEY_LIVE_SYNC_ERROR =
+  "Your keys could not sync with your other devices yet. They still work on this device — check your connection.";
+export const MODEL_SYNC_ERROR =
+  "Your model choice is saved on this device only. It could not sync to your other devices yet — check your connection.";
 
 type KeysState = {
   apiKeys: Partial<Record<ProviderId, string>>;
@@ -24,17 +42,22 @@ type KeysState = {
   loading: boolean;
   /** The keys document could not be read: apiKeys may be incomplete, do not treat as "no AI". */
   keysError: boolean;
+  /** A key/model choice exists on this device but has not synced to the person's other devices. */
+  syncError: string | null;
   saveProviderKey: (provider: ProviderId, key: string) => Promise<void>;
+  /** Delete a saved key everywhere (tombstone: other devices drop it too, it cannot resurrect). */
+  deleteProviderKey: (provider: ProviderId) => Promise<void>;
   /** After Sign in with ChatGPT / Disconnect: set (or clear with null) the reference the browser keeps for a provider. */
   setProviderRef: (provider: ProviderId, ref: string | null) => void;
   saveE2bKey: (key: string) => Promise<void>;
+  deleteE2bKey: () => Promise<void>;
   savePcSandboxId: (sandboxId: string | null) => Promise<void>;
   savePcCredential: (siteKey: string, login: Partial<Record<"email" | "username" | "phone" | "password", string>>, once?: boolean) => Promise<void>;
 };
 
 const KeysContext = createContext<KeysState>({
-  apiKeys: {}, e2bKey: null, savedE2bKey: null, pcSandboxId: null, pcCredentials: {}, loading: true, keysError: false,
-  saveProviderKey: async () => {}, setProviderRef: () => {}, saveE2bKey: async () => {}, savePcSandboxId: async () => {}, savePcCredential: async () => {},
+  apiKeys: {}, e2bKey: null, savedE2bKey: null, pcSandboxId: null, pcCredentials: {}, loading: true, keysError: false, syncError: null,
+  saveProviderKey: async () => {}, deleteProviderKey: async () => {}, setProviderRef: () => {}, saveE2bKey: async () => {}, deleteE2bKey: async () => {}, savePcSandboxId: async () => {}, savePcCredential: async () => {},
 });
 
 type UserDoc = {
@@ -77,15 +100,124 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
   const [pcCredentials, setPcCredentials] = useState<Record<string, SavedLogin>>({});
   const [loading, setLoading] = useState(true);
   const [keysError, setKeysError] = useState(false);
+  const [keySyncError, setKeySyncError] = useState<string | null>(null);
+  const [modelSyncError, setModelSyncError] = useState<string | null>(null);
+
+  // The pieces apiKeys is built from, kept in refs so the live watcher can
+  // re-apply them when another device saves/deletes a key:
+  // profile placeholders (website vault) + opened sealed keys + sign-in refs.
+  const profileKeysRef = useRef<Partial<Record<ProviderId, string>>>({});
+  const profileE2bRef = useRef<string | null>(null);
+  const sealedRef = useRef<OpenedKeys>({});
+  const tombstonesRef = useRef<Tombstones>({});
+  const providerRefsRef = useRef<Partial<Record<ProviderId, string | null>>>({});
+
+  function applyKeys() {
+    const next: Partial<Record<ProviderId, string>> = { ...profileKeysRef.current };
+    // A deleted key stays deleted: its old profile placeholder must not
+    // resurrect it as "connected" on this or any other device.
+    for (const name of Object.keys(tombstonesRef.current)) {
+      if (!sealedRef.current[name]) delete next[name as ProviderId];
+    }
+    for (const [name, e] of Object.entries(sealedRef.current)) {
+      if (name !== "e2b") next[name as ProviderId] = e.value;
+    }
+    for (const [name, ref] of Object.entries(providerRefsRef.current)) {
+      if (ref) next[name as ProviderId] = ref;
+      else delete next[name as ProviderId];
+    }
+    setApiKeys(next);
+    setE2bKey(
+      desktopLocalKey() ??
+      sealedRef.current.e2b?.value ??
+      (tombstonesRef.current.e2b ? null : profileE2bRef.current),
+    );
+  }
 
   useEffect(() => {
     if (!user) {
-      setApiKeys({}); setE2bKey(null); setPcSandboxId(null); setPcCredentials({}); setLoading(false); setKeysError(false);
+      profileKeysRef.current = {}; profileE2bRef.current = null;
+      sealedRef.current = {}; tombstonesRef.current = {}; providerRefsRef.current = {};
+      setApiKeys({}); setE2bKey(null); setPcSandboxId(null); setPcCredentials({});
+      setLoading(false); setKeysError(false); setKeySyncError(null); setModelSyncError(null);
       return;
     }
     let alive = true;
-    setLoading(true); setKeysError(false);
+    const unsubscribes: Array<() => void> = [];
+    setLoading(true); setKeysError(false); setKeySyncError(null); setModelSyncError(null);
     const read = async () => (await getDoc(doc(db, "users", user.uid))).data() as UserDoc | undefined;
+
+    // Live sync: an already-open device picks up keys saved/deleted on
+    // another device, and the model choice follows the person across
+    // devices. Everything here is unsubscribed on sign-out/unmount.
+    const startWatchers = () => {
+      if (!alive || unsubscribes.length) return;
+      unsubscribes.push(watchSealedKeys(user.uid, (opened, tombstones) => {
+        if (!alive) return;
+        // Merge with what this device already knows, newest wins, so a
+        // snapshot that raced a just-saved/deleted key here cannot undo it.
+        const nextOpened: OpenedKeys = { ...opened };
+        const nextTomb: Tombstones = { ...tombstones };
+        for (const [name, at] of Object.entries(tombstonesRef.current)) {
+          if (at > (nextTomb[name] ?? -1)) nextTomb[name] = at;
+        }
+        for (const [name, e] of Object.entries(sealedRef.current)) {
+          const cur = nextOpened[name];
+          if ((!cur || e.updatedAt > cur.updatedAt) && e.updatedAt > (nextTomb[name] ?? -1)) {
+            nextOpened[name] = e;
+          }
+        }
+        for (const name of Object.keys(nextOpened)) {
+          if ((nextTomb[name] ?? -1) >= nextOpened[name].updatedAt) delete nextOpened[name];
+          else delete nextTomb[name];
+        }
+        sealedRef.current = nextOpened;
+        tombstonesRef.current = nextTomb;
+        applyKeys();
+      }, (synced) => {
+        if (alive) setKeySyncError(synced ? null : KEY_LIVE_SYNC_ERROR);
+      }));
+
+      const pushPref = (pref: ModelPref) => {
+        pushModelPref(user.uid, pref)
+          .then((final) => {
+            if (!alive) return;
+            // Another device chose something newer meanwhile: follow it.
+            if (final.updatedAt > (getModelPref()?.updatedAt ?? 0)) applyRemoteModelPref(final);
+            setModelSyncError(null);
+          })
+          .catch(() => { if (alive) setModelSyncError(MODEL_SYNC_ERROR); });
+      };
+      unsubscribes.push(watchModelPref(user.uid, (remote) => {
+        if (!alive) return;
+        const local = getModelPref();
+        if (!remote) {
+          // Nothing synced yet: this device's existing choice seeds Firebase.
+          if (local) {
+            const seeded = local.updatedAt > 0 ? local : { ...local, updatedAt: Date.now() };
+            applyRemoteModelPref(seeded);
+            pushPref(seeded);
+          }
+          return;
+        }
+        if (!local || remote.updatedAt > local.updatedAt) {
+          applyRemoteModelPref(remote);
+          setModelSyncError(null);
+        } else if (local.updatedAt > remote.updatedAt) {
+          pushPref(local); // this device is ahead (e.g. chosen while offline)
+        } else {
+          setModelSyncError(null);
+        }
+      }, () => { if (alive) setModelSyncError(MODEL_SYNC_ERROR); }));
+
+      const onModelChanged = (e: Event) => {
+        const pref = (e as CustomEvent<ModelPref>).detail;
+        if (alive && pref) pushPref(pref);
+      };
+      window.addEventListener(MODEL_PREF_EVENT, onModelChanged);
+      unsubscribes.push(() => window.removeEventListener(MODEL_PREF_EVENT, onModelChanged));
+    };
+
     (async () => {
       let d = await read();
       // One-time, idempotent: encrypt anything that is still stored in plain text.
@@ -101,25 +233,35 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
       const local = loadLocalKeys(user.uid);
       const legacy: Record<string, string> = { ...local.apiKeys };
       if (local.e2bKey) legacy.e2b = local.e2bKey;
-      let opened: Record<string, { value: string }> = {};
+      let opened: OpenedKeys = {};
+      let tombstones: Tombstones = {};
       try {
-        opened = (await syncSealedKeys(user.uid, legacy)).opened;
-        if (Object.keys(legacy).length) clearLocalKeys(user.uid);
+        const result = await syncSealedKeys(user.uid, legacy);
+        opened = result.opened;
+        tombstones = result.tombstones;
+        if (Object.keys(legacy).length && result.firebaseSynced) clearLocalKeys(user.uid);
+        if (!result.firebaseSynced &&
+            (Object.keys(opened).length || Object.keys(tombstones).length || Object.keys(legacy).length)) {
+          setKeySyncError(KEY_LIVE_SYNC_ERROR);
+        }
       } catch { /* sealed box unreadable: profile placeholders below still show as connected */ }
       if (!alive) return;
-      const sealedApiKeys: Partial<Record<ProviderId, string>> = {};
-      for (const [name, e] of Object.entries(opened)) {
-        if (name !== "e2b") sealedApiKeys[name as ProviderId] = e.value;
-      }
-      // Profile placeholders (website vault) show as connected; the opened
-      // sealed key wins wherever both exist, so the app AI runs at once.
-      setApiKeys({ ...(d?.apiKeys ?? {}), ...sealedApiKeys });
-      setE2bKey(desktopLocalKey() ?? opened.e2b?.value ?? (d?.e2bKey && d.e2bKey !== MANAGED_E2B_KEY ? d.e2bKey : null));
+      profileKeysRef.current = d?.apiKeys ?? {};
+      profileE2bRef.current = d?.e2bKey && d.e2bKey !== MANAGED_E2B_KEY ? d.e2bKey : null;
+      sealedRef.current = opened;
+      tombstonesRef.current = tombstones;
+      applyKeys();
       setPcSandboxId(d?.pcSandboxId ?? null);
       setPcCredentials(d?.pcCredentials ?? {});
       setLoading(false);
-    })().catch(() => { if (alive) { setKeysError(true); setLoading(false); } });
-    return () => { alive = false; };
+    })()
+      .catch(() => { if (alive) { setKeysError(true); setLoading(false); } })
+      .then(() => { startWatchers(); });
+    return () => {
+      alive = false;
+      for (const off of unsubscribes) { try { off(); } catch { /* already gone */ } }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   // Paid plan (or the owner): the platform's cloud computer, the marker. Free plan: only the person's own saved E2B key (null = none yet,
@@ -131,31 +273,84 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
     if (!user) throw new Error("You are signed out. Sign in again, then save the key.");
     if (!key.trim()) throw new Error("Paste your API key first.");
     if (key.trim().length > 512) throw new Error("That is too long for an API key. Paste only the key itself.");
-    // Sealed on this device AND in Firebase first: same login anywhere opens
-    // it automatically, never typed again, never plain in either place.
-    await saveSealedKey(user.uid, provider, key);
-    setApiKeys((prev) => ({ ...prev, [provider]: key.trim() }));
+    // Sealed on this device AND in Firebase: same login anywhere opens it
+    // automatically, never typed again, never plain in either place.
+    const { firebaseSynced } = await saveSealedKey(user.uid, provider, key);
+    sealedRef.current = {
+      ...sealedRef.current,
+      [provider]: { value: key.trim(), hint: key.trim().slice(-4), updatedAt: Date.now() },
+    };
+    delete tombstonesRef.current[provider];
+    delete providerRefsRef.current[provider];
+    applyKeys();
+    if (!firebaseSynced) {
+      // Honest failure: usable here, NOT on the person's other devices yet.
+      setKeySyncError(KEY_SYNC_ERROR);
+      throw new Error(KEY_SYNC_ERROR);
+    }
+    setKeySyncError(null);
     // Mirror into the website server vault when reachable, so the website
     // profile shows the same key as connected. Best-effort only: the app
     // never waits on, or breaks without, the website server.
     void vault({ action: "set", name: `provider.${provider}`, value: key }).catch(() => {});
   }
 
+  async function deleteProviderKey(provider: ProviderId) {
+    if (!user) throw new Error("You are signed out. Sign in again, then remove the key.");
+    const { firebaseSynced } = await deleteSealedKey(user.uid, provider);
+    const nextSealed = { ...sealedRef.current };
+    delete nextSealed[provider];
+    sealedRef.current = nextSealed;
+    tombstonesRef.current = { ...tombstonesRef.current, [provider]: Date.now() };
+    delete providerRefsRef.current[provider];
+    applyKeys();
+    if (!firebaseSynced) {
+      setKeySyncError(KEY_DELETE_SYNC_ERROR);
+      throw new Error(KEY_DELETE_SYNC_ERROR);
+    }
+    setKeySyncError(null);
+    void vault({ action: "delete", name: `provider.${provider}` }).catch(() => {});
+  }
+
   function setProviderRef(provider: ProviderId, ref: string | null) {
-    setApiKeys((prev) => {
-      if ((prev[provider] ?? null) === ref) return prev; // no change, no re-render loop
-      const next = { ...prev };
-      if (ref) next[provider] = ref; else delete next[provider];
-      return next;
-    });
+    if ((providerRefsRef.current[provider] ?? undefined) === (ref ?? undefined) &&
+        (apiKeys[provider] ?? null) === ref) return; // no change, no re-render loop
+    providerRefsRef.current = { ...providerRefsRef.current, [provider]: ref };
+    applyKeys();
   }
 
   async function saveE2bKey(key: string) {
     if (!user) throw new Error("You are signed out. Sign in again, then save the key.");
     if (!key.trim()) throw new Error("Paste your E2B key first.");
-    await saveSealedKey(user.uid, "e2b", key);
-    if (!desktopLocalKey()) setE2bKey(key.trim());
+    const { firebaseSynced } = await saveSealedKey(user.uid, "e2b", key);
+    sealedRef.current = {
+      ...sealedRef.current,
+      e2b: { value: key.trim(), hint: key.trim().slice(-4), updatedAt: Date.now() },
+    };
+    delete tombstonesRef.current.e2b;
+    applyKeys();
+    if (!firebaseSynced) {
+      setKeySyncError(KEY_SYNC_ERROR);
+      throw new Error(KEY_SYNC_ERROR);
+    }
+    setKeySyncError(null);
     void vault({ action: "set", name: "e2b", value: key }).catch(() => {});
+  }
+
+  async function deleteE2bKey() {
+    if (!user) throw new Error("You are signed out. Sign in again, then remove the key.");
+    const { firebaseSynced } = await deleteSealedKey(user.uid, "e2b");
+    const nextSealed = { ...sealedRef.current };
+    delete nextSealed.e2b;
+    sealedRef.current = nextSealed;
+    tombstonesRef.current = { ...tombstonesRef.current, e2b: Date.now() };
+    applyKeys();
+    if (!firebaseSynced) {
+      setKeySyncError(KEY_DELETE_SYNC_ERROR);
+      throw new Error(KEY_DELETE_SYNC_ERROR);
+    }
+    setKeySyncError(null);
+    void vault({ action: "delete", name: "e2b" }).catch(() => {});
   }
 
   // Not a secret, and the only field the Firestore rules let the browser write on your user document.
@@ -177,7 +372,12 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <KeysContext.Provider value={{ apiKeys, e2bKey, savedE2bKey, pcSandboxId, pcCredentials, loading, keysError, saveProviderKey, setProviderRef, saveE2bKey, savePcSandboxId, savePcCredential }}>
+    <KeysContext.Provider value={{
+      apiKeys, e2bKey, savedE2bKey, pcSandboxId, pcCredentials, loading, keysError,
+      syncError: keySyncError ?? modelSyncError,
+      saveProviderKey, deleteProviderKey, setProviderRef, saveE2bKey, deleteE2bKey,
+      savePcSandboxId, savePcCredential,
+    }}>
       {children}
     </KeysContext.Provider>
   );

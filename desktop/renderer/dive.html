@@ -314,7 +314,7 @@ D.onEvent((ev) => {
     // Same agent from the chat: name in the pill, command prefilled, summary returns to chat.
     document.querySelector("h1").textContent = (ev.agentName || "Agent") + " · Venus Dive";
     if (ev.command) $("cmd").value = ev.command;
-    setStatus("In-chat dive — same agent, same task. Press Dive, or speak. Finish/STOP returns to your chat with a summary.", "", "ready");
+    setStatus("In-chat dive — same agent, same task, starting now. Speak to redirect; Finish/STOP returns to your chat with a summary.", "work", "working");
     $("cmd").focus();
   }
   else if (ev.type === "done") { prepStarted = false; setRunning(false); setStatus(ev.text || "Done.", "ok", micLive ? "listening" : "ready"); }

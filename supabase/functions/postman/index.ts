@@ -49,6 +49,9 @@
 //   POST /billing/portal  -> Firebase ID token => {url} Whop manage page
 //   POST /whop/webhook    -> Whop signed webhook => writes users/{uid}/billing/plan
 //   POST /resend/webhook  -> Resend (Svix) signed mail => stored inbox doc only
+//   POST /venus-dive/step -> Firebase ID token + {command,frame,...} => one
+//                            vision step (frame never stored; safety gate)
+//   POST /venus-dive/end  -> Firebase ID token + {sessionId} => meter + forget
 //   POST /composio        -> Firebase ID token + {action,...} => connectors
 //                            state/toolkits/tools/connect/toggle/auto/disconnect
 //                            (no user keys, no chat content, no tool execution)
@@ -3682,7 +3685,7 @@ const JOB_PROVIDER_URLS = {
 };
 /** One model call with the user's own key. Mirrors lib/direct-chat.ts endpoints.
  * Returns {text, tokens, estimated}. The key never appears in errors. */
-async function jobModelCall(provider, key, model, system, messages, image) {
+async function jobModelCall(provider, key, model, system, messages, image, imageMediaType = "image/jpeg") {
   if (jobDepsForTest?.modelCall) return jobDepsForTest.modelCall({ provider, model, system, messages, image });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 90_000);
@@ -3703,7 +3706,7 @@ async function jobModelCall(provider, key, model, system, messages, image) {
         { "x-api-key": key, "anthropic-version": "2023-06-01" },
         { model, max_tokens: 4096, system, messages: messages.map((m, i) => ({
           role: m.role, content: image && i === messages.length - 1
-            ? [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: image } }, { type: "text", text: m.content }]
+            ? [{ type: "image", source: { type: "base64", media_type: imageMediaType, data: image } }, { type: "text", text: m.content }]
             : m.content })) });
       const text = (j.content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
       const tokens = Number(j.usage?.input_tokens || 0) + Number(j.usage?.output_tokens || 0);
@@ -3715,7 +3718,7 @@ async function jobModelCall(provider, key, model, system, messages, image) {
         { systemInstruction: { parts: [{ text: system }] },
           contents: messages.map((m, i) => ({ role: m.role === "assistant" ? "model" : "user",
             parts: image && i === messages.length - 1
-              ? [{ inline_data: { mime_type: "image/jpeg", data: image } }, { text: m.content }]
+              ? [{ inline_data: { mime_type: imageMediaType, data: image } }, { text: m.content }]
               : [{ text: m.content }] })),
           generationConfig: { maxOutputTokens: 4096 } });
       const text = (j.candidates?.[0]?.content?.parts || []).map((p) => str(p.text)).join("");
@@ -3734,7 +3737,7 @@ async function jobModelCall(provider, key, model, system, messages, image) {
     const j = await post(url, { Authorization: `Bearer ${key}` },
       { model, messages: [{ role: "system", content: system },
         ...messages.map((m, i) => ({ role: m.role, content: image && i === messages.length - 1
-          ? [{ type: "text", text: m.content }, { type: "image_url", image_url: { url: `data:image/jpeg;base64,${image}` } }]
+          ? [{ type: "text", text: m.content }, { type: "image_url", image_url: { url: `data:${imageMediaType};base64,${image}` } }]
           : m.content }))] });
     const text = str(j.choices?.[0]?.message?.content);
     const tokens = Number(j.usage?.total_tokens || 0);
@@ -5750,6 +5753,581 @@ async function handleNativeAuthRedeem(env, req) {
   return json({ ok: true, token: await mintCustomToken(env, str(d.uid)) });
 }
 
+// ---- Venus Dive (29 Dec 2026): POST /venus-dive/step + /venus-dive/end ----
+// Mirror of app/api/venus-dive/step|end for the app shell (desktop overlay
+// + in-chat web stream), which has no website server behind it. Same
+// contract: Firebase ID token auth, one frame per step (used once, never
+// stored or logged), minutes metering + session cap, server safety gate
+// (send/delete/pay/credential steps never leave as executable actions).
+// The pure step logic below mirrors lib/venus-dive-core.mjs — keep in sync.
+// overlay can map them onto any screen size / DPI.
+
+export const DIVE_STATUSES = ["working", "needs_approval", "done", "stuck", "blocked"];
+export const DIVE_ACTION_TYPES = [
+  "move", "click", "double_click", "right_click", "drag",
+  "type", "key", "scroll", "wait", "open_app",
+];
+
+const DIVE_MAX_COMMAND_CHARS = 2000;
+const DIVE_MAX_FRAME_B64_CHARS = 4_500_000; // ~3.3 MB of JPEG/PNG, plenty for one frame
+const DIVE_MAX_HISTORY_ITEMS = 20;
+const DIVE_MAX_ACTIONS = 8;
+
+/** Prince's recommended models (display names). Availability depends on the
+ *  provider/plan the user has connected; these are a recommendation, not a
+ *  verified catalog entry. */
+export const DIVE_RECOMMENDED_MODELS = ["GPT-6.3 Astra", "Fable 5.2"];
+const DIVE_MODEL_GUIDANCE =
+  "Choose the best model — GPT-6.3 Astra and Fable 5.2 work best. If something goes wrong while working, it is usually the model, try the other one.";
+
+const diveClamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const dStr = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const dNum = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/** Best-guess provider for a model name when the desktop does not send one. */
+export function diveInferProvider(model) {
+  const m = String(model || "").toLowerCase();
+  if (/fable|claude|anthropic/.test(m)) return "anthropic";
+  if (/gemini|google/.test(m)) return "gemini";
+  if (/grok/.test(m)) return "grok";
+  if (/gpt|astra|openai|o\d/.test(m)) return "openai";
+  return "";
+}
+
+function diveNormaliseFrame(frame) {
+  let data = "";
+  let mediaType = "image/jpeg";
+  if (typeof frame === "string") data = frame.trim();
+  else if (frame && typeof frame === "object") {
+    data = typeof frame.data === "string" ? frame.data.trim() : "";
+    if (typeof frame.mediaType === "string" && /^image\/(jpeg|png|webp)$/.test(frame.mediaType)) mediaType = frame.mediaType;
+    else if (typeof frame.media_type === "string" && /^image\/(jpeg|png|webp)$/.test(frame.media_type)) mediaType = frame.media_type;
+  }
+  const dataUrl = data.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/s);
+  if (dataUrl) { mediaType = dataUrl[1]; data = dataUrl[2].trim(); }
+  data = data.replace(/\s+/g, "");
+  return { data, mediaType };
+}
+
+function diveNormaliseHistory(history) {
+  if (!Array.isArray(history)) return [];
+  const out = [];
+  for (const item of history.slice(-DIVE_MAX_HISTORY_ITEMS)) {
+    if (typeof item === "string") { const t = dStr(item, 500); if (t) out.push(t); continue; }
+    if (!item || typeof item !== "object") continue;
+    const label = dStr(item.annotation || item.summary || item.content || item.text, 500);
+    const acts = Array.isArray(item.actions)
+      ? item.actions.map((a) => (a && typeof a === "object" ? dStr(a.type, 24) : "")).filter(Boolean).join(", ")
+      : "";
+    const status = dStr(item.status, 24);
+    const line = [label, acts && `actions: ${acts}`, status && `status: ${status}`].filter(Boolean).join(" · ");
+    if (line) out.push(line.slice(0, 600));
+  }
+  return out;
+}
+
+/**
+ * Validate one step request body. Returns { ok:true, value } or
+ * { ok:false, status, error, code } — never throws on bad input.
+ */
+export function validateDiveStepBody(body) {
+  const b = body && typeof body === "object" ? body : {};
+  const command = dStr(b.command, DIVE_MAX_COMMAND_CHARS);
+  if (!command) return { ok: false, status: 400, code: "NO_COMMAND", error: "Tell Venus Dive what to do: `command` is required." };
+
+  const frame = diveNormaliseFrame(b.frame);
+  if (!frame.data) return { ok: false, status: 400, code: "NO_FRAME", error: "A screenshot `frame` (base64 JPEG) is required for each step." };
+  if (frame.data.length > DIVE_MAX_FRAME_B64_CHARS) return { ok: false, status: 413, code: "FRAME_TOO_LARGE", error: "Screenshot frame is too large. Send a smaller JPEG (max ~3 MB)." };
+  if (!/^[A-Za-z0-9+/=]+$/.test(frame.data)) return { ok: false, status: 400, code: "BAD_FRAME", error: "`frame` must be base64 image data." };
+
+  const model = dStr(b.model, 120) || DIVE_RECOMMENDED_MODELS[0];
+  const provider = dStr(b.provider, 40).toLowerCase() || diveInferProvider(model);
+  const apiKey = typeof b.apiKey === "string" ? b.apiKey.trim() : "";
+  const screen = b.screen && typeof b.screen === "object"
+    ? { width: diveClamp(Math.round(dNum(b.screen.width) || 0), 0, 16384), height: diveClamp(Math.round(dNum(b.screen.height) || 0), 0, 16384) }
+    : null;
+
+  return {
+    ok: true,
+    value: {
+      command,
+      frame: frame.data,
+      mediaType: frame.mediaType,
+      model,
+      provider,
+      apiKey,
+      history: diveNormaliseHistory(b.history),
+      screen: screen && screen.width && screen.height ? screen : null,
+      step: diveClamp(Math.round(dNum(b.step) || 0), 0, 10000),
+      // Live stream: continuous capture, latest frame only. Meta is advisory;
+      // the frame itself is still used once and dropped, never stored.
+      stream: b.stream && typeof b.stream === "object"
+        ? { live: Boolean(b.stream.live), frameSeq: diveClamp(Math.round(dNum(b.stream.frameSeq) || 0), 0, 1_000_000_000) }
+        : null,
+      redirect: dStr(b.redirect, 500) || null,
+      // In-chat dive (same agent, same chat context) vs standalone overlay:
+      // metered against different buckets on Free, one combined bucket on paid.
+      bucket: b.bucket === "in-chat" ? "in-chat" : "standalone",
+      chatId: dStr(b.chatId, 120) || null,
+      sessionId: dStr(b.sessionId, 80) || "default",
+      context: dStr(b.context, 3000) || null,
+      agentName: dStr(b.agentName, 80) || null,
+      // Screen element map (accessibility tree / OCR hook): named elements with
+      // 0..1000 coordinates so the model can aim without a vision call per check.
+      elements: Array.isArray(b.elements) ? b.elements.slice(0, 60).map((e) => ({
+        label: dStr(e && (e.label || e.name || e.text), 120),
+        role: dStr(e && e.role, 40),
+        x: Math.round(dNum(e && e.x) ?? -1), y: Math.round(dNum(e && e.y) ?? -1),
+      })).filter((e) => e.label && e.x >= 0 && e.x <= 1000 && e.y >= 0 && e.y <= 1000) : [],
+      // Changed-region crop the frame was taken from (0..1000), when localised.
+      crop: b.crop && typeof b.crop === "object"
+        ? { x: diveClamp(Math.round(dNum(b.crop.x) || 0), 0, 1000), y: diveClamp(Math.round(dNum(b.crop.y) || 0), 0, 1000),
+            w: diveClamp(Math.round(dNum(b.crop.w) || 0), 0, 1000), h: diveClamp(Math.round(dNum(b.crop.h) || 0), 0, 1000) }
+        : null,
+      platform: ["windows", "mac"].includes(dStr(b.platform, 20).toLowerCase())
+        ? dStr(b.platform, 20).toLowerCase()
+        : "desktop",
+      provisional: Boolean(b.provisional),
+    },
+  };
+}
+
+/** System + user text for the vision model. Strict JSON out, one step only. */
+export function buildDivePromptPure({ command, history = [], screen = null, step = 0, redirect = null, platform = "desktop", provisional = false, context = null, agentName = null, elements = [], crop = null }) {
+  const system = [
+    "You are Venus Dive, an agent that operates the user's own Windows or Mac computer while watching a LIVE stream of their screen; each message carries the newest frame.",
+    "Reply with ONLY one JSON object, no markdown, no prose outside it:",
+    '{"status":"working|needs_approval|done|stuck|blocked","annotation":"short line shown in the overlay pill","actions":[ ... ]}',
+    "Each action is one of:",
+    '{"type":"move","x":0,"y":0,"label":"what is there"}',
+    '{"type":"click","x":0,"y":0,"label":"the button or item"} (also double_click / right_click)',
+    '{"type":"drag","x":0,"y":0,"x2":0,"y2":0,"label":"what you drag"}',
+    '{"type":"type","text":"text to type","label":"the field"}',
+    '{"type":"key","key":"Enter|Tab|Escape|ctrl+l|cmd+s|...","label":"why"}',
+    '{"type":"scroll","x":0,"y":0,"dy":-600,"label":"what you scroll"} (dy negative = up)',
+    '{"type":"wait","ms":800,"label":"what you wait for"}',
+    '{"type":"open_app","name":"Chrome","label":"why"} (app name or https URL)',
+    "Coordinates are integers 0..1000 across the screenshot (x: 0 left, 1000 right; y: 0 top, 1000 bottom).",
+    "Give at most 4 actions: batch the predictable ones together (click field + type + Enter in ONE reply) instead of one action per screenshot; stop the batch before anything you must verify first.",
+    "ACCURACY: aim at the centre of the exact element you can see; never repeat a click that history shows already happened; numbers/names in the annotation must match the screenshot text exactly (531M stays 531M).",
+    "The annotation is one short, human sentence for the overlay (what you are doing now), max 90 characters.",
+    "SAFETY: never click Send, Delete, Pay, Buy, Checkout, Transfer or Submit, and never type a password, OTP or card number.",
+    "FORM FIELDS: read the field label in the screenshot before typing. A field that asks for a USERNAME takes only a username (no @, never an email address); an email field takes only an email; a combined 'phone, email, or username' field accepts any. If the site shows a validation error, read it and change the value or stop as blocked - never submit the same value again, and never loop on a login screen. Never write a password, OTP or key in the annotation, and never repeat one the user said.",
+    "When the next step is one of those, use status \"needs_approval\", describe exactly what will happen in the annotation, and put the single proposed action in actions. The user approves it in the overlay first.",
+    "Use status \"done\" only when the screenshot proves the whole command is finished. Use \"stuck\" when you cannot proceed and say why in the annotation. Use \"blocked\" for sign-in walls, captchas or anything only the user can do.",
+    "Do not claim anything happened that the screenshot does not show.",
+  ].join("\n");
+  const lines = [];
+  if (agentName) lines.push(`You are ${agentName}, diving in from the chat with the same task and memory.`);
+  if (context) lines.push(`Chat context:\n${context}`);
+  lines.push(`Command: ${command}`);
+  if (crop && crop.w > 0 && crop.h > 0 && (crop.w < 1000 || crop.h < 1000)) {
+    lines.push(`This frame is a crop of the changed region (x ${crop.x}, y ${crop.y}, w ${crop.w}, h ${crop.h} in 0..1000 screen space). Give coordinates in full-screen 0..1000 space.`);
+  }
+  if (Array.isArray(elements) && elements.length) {
+    lines.push("Screen elements (accessibility/text map — aim clicks at these coordinates):",
+      ...elements.slice(0, 40).map((e) => `- "${e.label}"${e.role ? ` (${e.role})` : ""} at ${e.x},${e.y}`));
+  }
+  if (redirect) lines.push(`The user just spoke mid-task and redirected you: "${redirect}". Follow this newest instruction first; abandon the old plan where it conflicts.`);
+  if (provisional) lines.push("This command is still being spoken (streaming). Do only safe preparation: open the named app/site or start a search. Never send, delete, pay, submit, or type into an unknown field until the final command arrives.");
+  if (screen) lines.push(`Screen: ${screen.width}x${screen.height}. Coordinates stay 0..1000.`);
+  if (step) lines.push(`This is step ${step}.`);
+  if (history.length) lines.push("Already done (previous steps):", ...history.map((h, i) => `${i + 1}. ${h}`));
+  lines.push("Look at the screenshot and give the next step as JSON only.");
+  return { system, user: lines.join("\n") };
+}
+
+const DIVE_KEY_ALLOWLIST = new Set([
+  "enter", "tab", "escape", "backspace", "delete", "space",
+  "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+  "ctrl+a", "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+s", "ctrl+f", "ctrl+l", "ctrl+t", "ctrl+w",
+  "cmd+a", "cmd+c", "cmd+v", "cmd+x", "cmd+z", "cmd+s", "cmd+f", "cmd+l", "cmd+t", "cmd+w",
+  "alt+tab", "shift+tab",
+]);
+const diveNormaliseKey = (k) => String(k || "").trim().toLowerCase().replace(/\s+/g, "").replace("return", "enter").replace("esc", "escape").replace("command+", "cmd+").replace("control+", "ctrl+");
+
+function diveNormaliseAction(a) {
+  if (!a || typeof a !== "object") return null;
+  const type = dStr(a.type, 24).toLowerCase();
+  if (!DIVE_ACTION_TYPES.includes(type)) return null;
+  const label = dStr(a.label || a.reason || a.target, 160);
+  // Out-of-range coordinates are invalid, not clamped: clamping (1400,-5) to (1000,0)
+  // would click the window's close corner.
+  const coord = (v) => { const n = dNum(v); return n === null || n < 0 || n > 1000 ? null : Math.round(n); };
+  if (type === "type") {
+    const text = typeof a.text === "string" ? a.text.slice(0, 2000) : "";
+    if (!text) return null;
+    return { type, text, ...(label ? { label } : {}) };
+  }
+  if (type === "key") {
+    const key = diveNormaliseKey(a.key);
+    if (!DIVE_KEY_ALLOWLIST.has(key)) return null;
+    return { type, key, ...(label ? { label } : {}) };
+  }
+  if (type === "wait") {
+    return { type, ms: Math.round(diveClamp(dNum(a.ms) ?? 800, 0, 5000)), ...(label ? { label } : {}) };
+  }
+  if (type === "open_app") {
+    const name = dStr(a.name || a.app || a.url, 200);
+    if (!name || /[;|&$`\\]/.test(name)) return null;
+    return { type, name, ...(label ? { label } : {}) };
+  }
+  const x = coord(a.x); const y = coord(a.y);
+  if (x === null || y === null) return null;
+  if (type === "scroll") {
+    return { type, x, y, dy: Math.round(diveClamp(dNum(a.dy) ?? 600, -2000, 2000)), ...(label ? { label } : {}) };
+  }
+  if (type === "drag") {
+    const x2 = coord(a.x2); const y2 = coord(a.y2);
+    if (x2 === null || y2 === null) return null;
+    return { type, x, y, x2, y2, ...(label ? { label } : {}) };
+  }
+  return { type, x, y, ...(label ? { label } : {}) };
+}
+
+/** Parse the model's reply (raw or fenced JSON) into a clamped step result. */
+export function parseDiveModelReply(text) {
+  const raw = typeof text === "string" ? text : "";
+  let json = null;
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidates = [fenced?.[1], raw, raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)].filter(Boolean);
+  for (const c of candidates) {
+    try { const v = JSON.parse(c); if (v && typeof v === "object") { json = v; break; } } catch { /* try next */ }
+  }
+  if (!json) {
+    return { status: "stuck", annotation: "The model did not answer in a usable way. Try the other model.", actions: [], parseError: true };
+  }
+  const rawStatus = dStr(json.status, 24).toLowerCase();
+  if (!DIVE_STATUSES.includes(rawStatus)) {
+    return { status: "stuck", annotation: "The model did not answer in a usable way. Try the other model.", actions: [], parseError: true };
+  }
+  const status = rawStatus;
+  let annotation = dStr(json.annotation || json.message || json.note, 240) || (status === "done" ? "Done." : "Working on it…");
+  const rawActions = Array.isArray(json.actions) ? json.actions : [];
+  const actions = rawActions.map(diveNormaliseAction);
+  // Never execute a partial batch: dropping one invalid action (e.g. the type step)
+  // and running the rest (e.g. Enter) can submit the wrong thing.
+  if (rawActions.length > DIVE_MAX_ACTIONS || actions.some((a) => !a)) {
+    return { status: "stuck", annotation: "The model sent a step Venus Dive could not use safely. Try the other model.", actions: [], parseError: true };
+  }
+  // The annotation is shown in the overlay: never echo typed text (it may be a secret) there.
+  for (const a of actions) if (a.type === "type" && a.text.length >= 4 && annotation.includes(a.text)) annotation = annotation.split(a.text).join("•••");
+  if (status === "working" && actions.length === 0) {
+    return { status: "stuck", annotation: annotation || "No next action came back. Try the other model.", actions: [], parseError: true };
+  }
+  return { status, annotation, actions };
+}
+
+// --- server-side safety gate -------------------------------------------------
+// Even if the model ignores the prompt, a step that would send, delete, pay
+// or enter credentials never leaves the server as an executable action.
+const DIVE_RISKY = /\b(send|delete|remove|pay|payment|buy|purchase|checkout|transfer|wire|submit|confirm|approve|unsubscribe|deactivate|close account|discard|erase|destroy|publish|post)\b/i;
+const DIVE_CREDENTIAL = /\b(password|passcode|otp|one[- ]time code|2fa|verification code|card number|cvv|pin)\b/i;
+
+export function applyDiveSafetyGatePure(result, { provisional = false } = {}) {
+  const actions = Array.isArray(result?.actions) ? result.actions : [];
+  const describe = (a) => [a.label, a.type === "type" ? a.text : "", a.key, a.type === "open_app" ? a.name : ""].filter(Boolean).join(" ");
+
+  // field mismatch gate: an email address typed into a field labelled username is refused
+  // here in code (the X "Confirm your account" loop), whatever the model decided
+  const mismatch = actions.find((a) => a.type === "type" && /\buser ?name\b/i.test(a.label || "") && !/or\b.*\b(email|phone)/i.test(a.label || "") && String(a.text || "").includes("@"));
+  if (mismatch) {
+    return {
+      status: "blocked",
+      annotation: "That field asks for a username, not an email. Please give the username (without @) and I will continue.",
+      actions: [],
+      requiresApproval: false,
+      blockedReason: "field_mismatch_username_email",
+    };
+  }
+
+  const credential = actions.find((a) => DIVE_CREDENTIAL.test([a.label, a.key, a.type === "open_app" ? a.name : ""].filter(Boolean).join(" ")));
+  if (credential) {
+    return {
+      status: "blocked",
+      annotation: "This step needs a password or code — only you can enter that. Venus Dive is paused here.",
+      actions: [],
+      requiresApproval: false,
+      blockedReason: "credential_entry",
+    };
+  }
+
+  // Typing a newline presses Enter in chat/message boxes: that is a send, whatever the label says.
+  const risky = actions.filter((a) => (a.type === "type" ? DIVE_RISKY.test(a.label || "") || /[\r\n]/.test(a.text || "") : DIVE_RISKY.test(describe(a))));
+
+  if (provisional) {
+    // Still being spoken: no approval card and no terminal claim may surface yet, and only
+    // reversible preparation may run. A needs_approval / done reply is held, not acted on.
+    const safe = result.status === "working"
+      ? actions.filter((a) => ["open_app", "scroll", "wait", "move"].includes(a.type) && !risky.includes(a))
+      : [];
+    return { status: "working", annotation: "Listening — preparing…", actions: safe, requiresApproval: false, provisional: true };
+  }
+
+  // Terminal replies execute nothing: actions riding along with done/stuck/blocked are dropped.
+  if (result.status === "done" || result.status === "stuck" || result.status === "blocked") {
+    return { status: result.status, annotation: result.annotation, actions: [], requiresApproval: false, ...(result.parseError ? { parseError: true } : {}) };
+  }
+
+  if (risky.length && result.status === "working") {
+    return {
+      status: "needs_approval",
+      annotation: result.annotation || "This step needs your approval before it happens.",
+      // nothing executable: the overlay shows the approval card, and only after the user
+      // approves may it run `approval.proposed` locally. The whole batch is proposed, in
+      // order: approving only the Send click would send whatever draft was already there.
+      actions: [],
+      requiresApproval: true,
+      approval: { reason: "send_delete_or_pay", proposed: actions },
+    };
+  }
+
+  if (result.status === "needs_approval") {
+    return {
+      status: "needs_approval",
+      annotation: result.annotation,
+      actions: [],
+      requiresApproval: true,
+      approval: { reason: "model_requested", proposed: actions },
+    };
+  }
+
+  return { status: result.status, annotation: result.annotation, actions, requiresApproval: false };
+}
+
+
+// ---- Venus Dive minutes (mirrors lib/plan-limits.ts diveState +
+// lib/billing-server.ts meterDiveStep/endDiveSession; Prince's numbers) ----
+export const DIVE_PLAN_MINUTES = {
+  free: { inChat: 5, standalone: 10, combined: false, sessionCapMinutes: 5 },
+  pro: { inChat: 200, standalone: 200, combined: true, sessionCapMinutes: 15 },
+  plus: { inChat: 600, standalone: 600, combined: true, sessionCapMinutes: 30 },
+  max: { inChat: 1800, standalone: 1800, combined: true, sessionCapMinutes: 60 },
+};
+export const DIVE_TRIAL_MINUTES_CAP = { pro: 10, plus: 10, max: 20 };
+const diveMonthStartMs = (now) => { const d = new Date(now); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); };
+const diveMonthEndMs = (now) => { const d = new Date(now); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1); };
+export function diveMinutesState(o) {
+  const now = o.now ?? Date.now();
+  const lim = DIVE_PLAN_MINUTES[o.plan] || DIVE_PLAN_MINUTES.free;
+  let limit, used;
+  if (o.trialing && o.plan in DIVE_TRIAL_MINUTES_CAP) {
+    limit = DIVE_TRIAL_MINUTES_CAP[o.plan];
+    used = Math.max(0, o.trialUsedMinutes ?? (o.usedInChatMinutes + o.usedStandaloneMinutes));
+  } else if (lim.combined) {
+    limit = lim.inChat;
+    used = Math.max(0, o.usedInChatMinutes + o.usedStandaloneMinutes);
+  } else {
+    limit = o.bucket === "in-chat" ? lim.inChat : lim.standalone;
+    used = Math.max(0, o.bucket === "in-chat" ? o.usedInChatMinutes : o.usedStandaloneMinutes);
+  }
+  const minutesLeft = Math.max(0, Math.round((limit - used) * 10) / 10);
+  const sessionLeft = o.sessionElapsedMinutes === undefined
+    ? null
+    : Math.max(0, Math.round((lim.sessionCapMinutes - o.sessionElapsedMinutes) * 10) / 10);
+  return {
+    bucket: o.bucket,
+    usedMinutes: Math.round(used * 10) / 10,
+    limitMinutes: limit,
+    minutesLeft,
+    pctLeft: limit > 0 ? Math.max(0, Math.round((minutesLeft / limit) * 1000) / 10) : 0,
+    warn1Min: minutesLeft <= 1 || (sessionLeft !== null && sessionLeft <= 1),
+    exhausted: minutesLeft <= 0 || (sessionLeft !== null && sessionLeft <= 0),
+    sessionCapMinutes: lim.sessionCapMinutes,
+    sessionMinutesLeft: sessionLeft,
+    resetsAt: diveMonthEndMs(now),
+  };
+}
+export function diveExhaustedMessagePure(plan, bucket, trialing = false) {
+  if (trialing) return "Your trial Venus Dive minutes are used up. Your full minutes start when the trial converts, or upgrade in Settings → Plans.";
+  if (plan === "free") {
+    return bucket === "in-chat"
+      ? "Your free in-chat Venus Dive minutes for this month are used up. Start Pro for $1 for 3 days to keep diving, or wait for next month."
+      : "Your free Venus Dive minutes for this month are used up. Start Pro for $1 for 3 days to keep diving, or wait for next month.";
+  }
+  return "Your Venus Dive minutes for this month are used up. They reset next month, or upgrade in Settings → Plans.";
+}
+function diveNormUsage(u, now) {
+  const month = diveMonthStartMs(now);
+  const sameMonth = Number(u?.diveMonthStart) === month;
+  const sessions = {};
+  for (const [id, sess] of Object.entries(obj(u?.diveSessions))) {
+    // Sessions older than 2h are dead (overlay closed without a goodbye).
+    if (sess && now - Number(sess.lastSeen || 0) < 2 * 3600_000) sessions[id] = sess;
+  }
+  return {
+    diveMonthStart: month,
+    diveInChatSec: sameMonth ? Number(u?.diveInChatSec) || 0 : 0,
+    diveStandaloneSec: sameMonth ? Number(u?.diveStandaloneSec) || 0 : 0,
+    trialDiveSec: Number(u?.trialDiveSec) || 0,
+    diveSessions: sessions,
+  };
+}
+const diveStateOf = (planInfo, n, bucket, now, sessionElapsedMinutes) => diveMinutesState({
+  plan: planInfo.plan, bucket,
+  usedInChatMinutes: n.diveInChatSec / 60,
+  usedStandaloneMinutes: n.diveStandaloneSec / 60,
+  now, trialing: planInfo.trialing, trialUsedMinutes: n.trialDiveSec / 60,
+  sessionElapsedMinutes,
+});
+async function diveMeterStep(env, uid, planInfo, bucket, sessionId) {
+  if (planInfo.owner) {
+    const st = diveMinutesState({ plan: "max", bucket, usedInChatMinutes: 0, usedStandaloneMinutes: 0 });
+    return { ...st, limitMinutes: 0, minutesLeft: 9999, pctLeft: 100, warn1Min: false, exhausted: false, isNewSession: false };
+  }
+  const id = str(sessionId || "default").slice(0, 80);
+  const now = Date.now();
+  const usage = (await getDoc(env, `users/${uid}/billing/usage`).catch(() => null)) || {};
+  const n = diveNormUsage(usage, now);
+  const existing = n.diveSessions[id];
+  if (!existing) {
+    const before = diveStateOf(planInfo, n, bucket, now, 0);
+    if (before.minutesLeft <= 0)
+      throw Object.assign(new Error(diveExhaustedMessagePure(planInfo.plan, bucket, planInfo.trialing)), { status: 402, code: "DIVE_MINUTES" });
+    n.diveSessions = { ...n.diveSessions, [id]: { bucket, startedAt: now, lastSeen: now } };
+    await patchDoc(env, `users/${uid}/billing/usage`, { ...n });
+    return { ...before, isNewSession: true };
+  }
+  const elapsedSec = Math.max(0, Math.min(600, (now - Number(existing.lastSeen || now)) / 1000));
+  if (existing.bucket === "in-chat") n.diveInChatSec += elapsedSec; else n.diveStandaloneSec += elapsedSec;
+  if (planInfo.trialing) n.trialDiveSec += elapsedSec;
+  n.diveSessions = { ...n.diveSessions, [id]: { ...existing, lastSeen: now } };
+  await patchDoc(env, `users/${uid}/billing/usage`, { ...n });
+  const sessionMin = (now - Number(existing.startedAt || now)) / 60000;
+  return { ...diveStateOf(planInfo, n, existing.bucket, now, sessionMin), isNewSession: false };
+}
+async function diveEndSession(env, uid, planInfo, sessionId) {
+  const id = str(sessionId || "default").slice(0, 80);
+  const now = Date.now();
+  const usage = (await getDoc(env, `users/${uid}/billing/usage`).catch(() => null)) || {};
+  const n = diveNormUsage(usage, now);
+  const existing = n.diveSessions[id];
+  if (!existing) return;
+  const elapsedSec = Math.max(0, Math.min(600, (now - Number(existing.lastSeen || now)) / 1000));
+  if (existing.bucket === "in-chat") n.diveInChatSec += elapsedSec; else n.diveStandaloneSec += elapsedSec;
+  if (planInfo.trialing) n.trialDiveSec += elapsedSec;
+  const sessions = { ...n.diveSessions };
+  delete sessions[id];
+  n.diveSessions = sessions;
+  await patchDoc(env, `users/${uid}/billing/usage`, { ...n });
+}
+// ---- Venus Dive agent/provider resolution (mirrors lib/voice-calls.ts
+// loadAgent: chat's provider/model + the user's saved key, vault refs
+// opened here; the key itself never leaves this function) ----
+const DIVE_DEFAULT_MODELS = {
+  anthropic: "claude-sonnet-5", openai: "gpt-4o", gemini: "gemini-2.5-flash",
+  grok: "grok-4", openrouter: "openai/gpt-4o", mistral: "mistral-large-latest",
+  cohere: "command-r-plus", perplexity: "sonar-pro", groq: "llama-3.3-70b-versatile",
+  deepseek: "deepseek-chat", apinex: "gpt-4o", opencode: "deepseek-v4-flash",
+};
+const DIVE_PROVIDER_ORDER = Object.keys(DIVE_DEFAULT_MODELS);
+// Desktop overlay model ids are preference labels, not provider model
+// names: resolve them to the connected agent's real model.
+const DIVE_DESKTOP_MODEL_IDS = new Set(["gpt-6.3-astra", "fable-5.2", "gpt-5.2", "claude-sonnet-4.5", "gemini-3-pro"]);
+async function diveLoadAgent(env, uid, chatId) {
+  const user = (await getDoc(env, `users/${uid}`).catch(() => null)) || {};
+  const apiKeys = obj(user.apiKeys);
+  let chat = null;
+  const wanted = chatIdOk(str(chatId));
+  if (wanted) chat = await getDoc(env, `users/${uid}/chats/${wanted}`).catch(() => null);
+  if (!chat) {
+    const chats = await listDocs(env, `users/${uid}/chats`, 60).catch(() => []);
+    chats.sort((a, b) => Number(b.data.createdAt || 0) - Number(a.data.createdAt || 0));
+    chat = chats[0]?.data || null;
+  }
+  if (!chat) throw Object.assign(new Error("No AI provider is connected for Venus Dive yet. Connect one in Settings (API key), choose the best model, then try again."), { status: 400, code: "NO_PROVIDER_KEY" });
+  let provider = str(chat.provider).toLowerCase();
+  let model = str(chat.model);
+  if (!str(apiKeys[provider])) {
+    const alt = DIVE_PROVIDER_ORDER.find((p) => str(apiKeys[p]));
+    if (!alt) throw Object.assign(new Error("No AI provider is connected for Venus Dive yet. Connect one in Settings (API key), choose the best model, then try again."), { status: 400, code: "NO_PROVIDER_KEY" });
+    provider = alt;
+    model = DIVE_DEFAULT_MODELS[alt];
+  }
+  let apiKey;
+  try { apiKey = await resolveStored(env, uid, str(apiKeys[provider])); }
+  catch { throw Object.assign(new Error("Your saved AI key could not be opened. Reconnect it in Settings, then dive again."), { status: 400, code: "NO_PROVIDER_KEY" }); }
+  if (!apiKey) throw Object.assign(new Error("No AI provider is connected for Venus Dive yet. Connect one in Settings (API key), choose the best model, then try again."), { status: 400, code: "NO_PROVIDER_KEY" });
+  return { provider, model: model || DIVE_DEFAULT_MODELS[provider] || "", apiKey };
+}
+async function handleDiveStep(env, req) {
+  const { uid, email } = await authUid(env, req);
+  const body = await readJson(req);
+  const checked = validateDiveStepBody(body);
+  if (!checked.ok) return json({ error: checked.error, code: checked.code }, checked.status);
+  const v = checked.value;
+  const explicitProvider = str(body.provider).trim().toLowerCase();
+  let model = v.model, provider = v.provider, apiKey = v.apiKey;
+  try {
+    if (apiKey && apiKey.startsWith("vault:")) apiKey = await resolveStored(env, uid, apiKey);
+    if (!apiKey) {
+      const agent = await diveLoadAgent(env, uid, v.chatId);
+      if (explicitProvider && agent.provider !== explicitProvider)
+        return json({ error: `“${model}” needs a ${explicitProvider} key, but your connected provider is ${agent.provider}. Connect ${explicitProvider} in Settings or pick a ${agent.provider} model in Venus Dive.`, code: "NO_PROVIDER_KEY" }, 400);
+      provider = agent.provider;
+      apiKey = agent.apiKey;
+      if (!explicitProvider || DIVE_DESKTOP_MODEL_IDS.has(model) || DIVE_RECOMMENDED_MODELS.includes(model))
+        model = agent.model;
+    }
+  } catch (e) {
+    return json({ error: str(e?.message || "No AI provider is connected for Venus Dive yet."), code: e?.code || "NO_PROVIDER_KEY" }, e?.status || 400);
+  }
+  if (provider === "claudeplan" || provider === "chatgptplan")
+    return json({ error: "Venus Dive needs a vision model it can call directly. Pick your API-key provider for Venus Dive in Settings — plan coworkers cannot drive the overlay.", code: "PLAN_PROVIDER" }, 400);
+  if (provider === "chatgpt")
+    return json({ error: "Venus Dive in the app needs an API-key provider. Connect one in Settings (for example OpenAI, Anthropic or Gemini), then dive again.", code: "PLAN_PROVIDER" }, 400);
+  if (provider === "cohere")
+    return json({ error: "Venus Dive needs a vision model it can call directly. Pick a vision provider (for example OpenAI, Anthropic or Gemini) in Settings, then dive again.", code: "PLAN_PROVIDER" }, 400);
+  if (!provider || !JOB_PROVIDERS.includes(provider))
+    return json({ error: `Venus Dive could not tell which AI provider runs “${model}”. Send \`provider\` with the model, or pick a connected model in Settings.`, code: "NO_PROVIDER" }, 400);
+
+  const planInfo = await planOf(env, uid, email);
+  // Trial-only (mirror assertTokens -> assertPaidAccess): no plan/trial,
+  // no agent work — dive included. Owner is never limited.
+  if (!planInfo.owner && planInfo.plan === "free")
+    return json({ error: "Start your trial to run your agent: $1 for 3 days, then $29/mo. Your chats, files and settings stay safe — you can view and export them anytime.", code: "TRIAL_ONLY" }, 402);
+  if (!planInfo.owner) {
+    const usage = (await getDoc(env, `users/${uid}/billing/usage`).catch(() => null)) || {};
+    if (jobTokenStatePure(planInfo.plan, planInfo.trialing, usage).exhausted)
+      return json({ error: jobLimitMessage(planInfo.plan, planInfo.trialing), code: "TOKENS" }, 402);
+  }
+  let dive;
+  try { dive = await diveMeterStep(env, uid, planInfo, v.bucket, v.sessionId); }
+  catch (e) { return json({ error: str(e?.message || "Venus Dive minutes could not be checked. Try again in a moment."), code: e?.code || "DIVE_MINUTES" }, e?.status || 503); }
+  if (dive.exhausted && !dive.isNewSession) {
+    return json({
+      status: "done",
+      annotation: dive.sessionMinutesLeft !== null && dive.sessionMinutesLeft <= 0
+        ? "This dive session reached its time limit. Start a new dive to continue."
+        : "Your Venus Dive minutes are used up, so I finished here. Upgrade in Settings → Plans for more.",
+      actions: [], requiresApproval: false, model, provider, platform: v.platform, provisional: v.provisional, dive,
+    });
+  }
+  const { system, user } = buildDivePromptPure({
+    command: v.command, history: v.history, screen: v.screen, step: v.step,
+    redirect: v.redirect, platform: v.platform, provisional: v.provisional,
+    context: v.context, agentName: v.agentName, elements: v.elements, crop: v.crop,
+  });
+  let out;
+  try {
+    out = await jobModelCall(provider, apiKey, model, system, [{ role: "user", content: user }], v.frame, v.mediaType);
+  } catch (err) {
+    return json({ error: `Venus Dive could not get an answer from ${model}: ${str(err?.message || "The model request failed.")} If something goes wrong while working, it is usually the model, try the other one.`, code: "MODEL_ERROR" }, 502);
+  }
+  // Actual provider usage when reported; otherwise estimate + image
+  // allowance. The frame itself is never kept.
+  await meterJobTokens(env, uid, out.tokens + (out.estimated ? 1500 : 0), out.estimated).catch(() => {});
+  const gated = applyDiveSafetyGatePure(parseDiveModelReply(out.text), { provisional: v.provisional });
+  return json({ ...gated, model, provider, platform: v.platform, provisional: v.provisional, dive });
+}
+async function handleDiveEnd(env, req) {
+  const { uid, email } = await authUid(env, req);
+  const body = await readJson(req);
+  const planInfo = await planOf(env, uid, email);
+  await diveEndSession(env, uid, planInfo, str(body.sessionId || "default"));
+  return json({ ok: true });
+}
+
 const SECRET_NAMES = ["WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_PLAN_PRO", "WHOP_PLAN_PLUS",
   "WHOP_PLAN_MAX", "WHOP_COMPANY_ID", "WHOP_PLAN_PRO_TRIAL", "WHOP_PLAN_PLUS_TRIAL", "WHOP_PLAN_MAX_TRIAL",
   "ROUTINE_RUNNER_SECRET", "FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY",
@@ -5844,6 +6422,11 @@ export async function handleRequest(req, env) {
     if (path === "/web-push") return await handleWebPush(env, req);
     if (path === "/agent" && req.method === "POST") return await handleAgent(env, req);
     if (path === "/jobs" && req.method === "POST") return await handleJobs(env, req);
+    if (path === "/venus-dive/step" && req.method === "GET")
+      return json({ ok: true, endpoint: "POST /venus-dive/step", frameStored: false,
+        returns: { status: "working|needs_approval|done|stuck|blocked", annotation: "string", actions: "array, coords 0..1000" } });
+    if (path === "/venus-dive/step" && req.method === "POST") return await handleDiveStep(env, req);
+    if (path === "/venus-dive/end" && req.method === "POST") return await handleDiveEnd(env, req);
     if (path === "/native-auth/start" && req.method === "POST") return await handleNativeAuthStart(env, req);
     if (path === "/native-auth/redeem" && req.method === "POST") return await handleNativeAuthRedeem(env, req);
     return json({ ok: false, note: "not found" }, 404);

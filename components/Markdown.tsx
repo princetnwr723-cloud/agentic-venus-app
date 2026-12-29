@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { memo, useId, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, Copy, ImageOff, Info, Lightbulb } from "lucide-react";
 import { hostOk, imgAllowed, useImageUrl } from "@/components/rich/image-url";
 import { Collage, RICH_LANGS, RICH_LOADING, RichFence } from "@/components/rich/RichBlocks";
@@ -592,7 +592,7 @@ const startsBlock = (lines: string[], i: number) =>
 
 const HEAD_CLS = ["", "mb-1 mt-3 text-[17px] font-semibold text-ink", "mb-1 mt-3 text-[15.5px] font-semibold text-ink", "mb-1 mt-2.5 text-[14.5px] font-semibold text-ink", "mb-1 mt-2 text-[14px] font-semibold text-muted"];
 
-export default function Markdown({ text }: { text: string }) {
+function MarkdownView({ text }: { text: string }) {
   const lines = projectFromFences(text).replace(/\r\n/g, "\n").split("\n");
   const out: ReactNode[] = [];
   let i = 0;
@@ -730,3 +730,10 @@ export default function Markdown({ text }: { text: string }) {
   }
   return <div className="break-words">{out}</div>;
 }
+
+// Memoized (29 Dec smoothness): parsing is the expensive part, and a chat
+// re-renders on every streamed chunk / keystroke. Same text = no re-parse,
+// so only the one message that is actually changing pays for it. The
+// recursive <Markdown> calls above (quotes/callouts) get the same benefit.
+const Markdown = memo(MarkdownView);
+export default Markdown;

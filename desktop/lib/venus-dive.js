@@ -546,11 +546,11 @@ function streamingPrep(text, doneKeys) {
   return prep;
 }
 
-// The JSON body for POST /api/venus-dive/step (backend built separately; this is the contract).
+// The JSON body for POST postman /venus-dive/step (website /api/venus-dive/step takes the same shape).
 // prepHistory lists what streaming prep already opened while the person was speaking, so the
 // model continues from there instead of repeating it (and follows the final command if the
 // finished sentence contradicts the prep).
-function buildStepRequest({ command, model, speed, step, frame, display, history, stream, redirect, prepHistory, bucket, sessionId, context, agentName, elements, crop }) {
+function buildStepRequest({ command, model, speed, step, frame, display, history, stream, redirect, prepHistory, bucket, sessionId, chatId, context, agentName, elements, crop }) {
   return {
     command: String(command || "").slice(0, 2000),
     model: modelById(model).id,
@@ -572,6 +572,7 @@ function buildStepRequest({ command, model, speed, step, frame, display, history
     // In-chat dive: same agent/context, metered in the in-chat bucket.
     bucket: bucket === "in-chat" ? "in-chat" : "standalone",
     sessionId: String(sessionId || "default").slice(0, 80),
+    chatId: chatId ? String(chatId).slice(0, 120) : null,
     context: context ? String(context).slice(0, 3000) : null,
     agentName: agentName ? String(agentName).slice(0, 80) : null,
     elements: normaliseElements(elements),

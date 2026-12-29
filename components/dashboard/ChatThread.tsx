@@ -200,6 +200,64 @@ function statusOf(text: string): { text: string; s: (typeof STATUS)[number] | nu
   return { text, s: null };
 }
 
+/* Per-message derived work, cached by message identity (29 Dec smoothness).
+   The thread re-renders on every streamed chunk and every keystroke, and
+   each of the ~60 mounted messages used to re-run its regexes and card /
+   file / rich extraction every time. Unchanged messages keep their object
+   identity (only the streaming draft is replaced), so they now hit this
+   cache; the content check guards against any in-place edit. */
+type Derived = {
+  chatId: string;
+  content: string;
+  body: string;
+  next: string[];
+  empty: boolean;
+  toolName: string;
+  jobIds: string[];
+  cards: ReturnType<typeof extractConnectCards>["cards"];
+  extractedText: string;
+  work: ReturnType<typeof parseWork> | null;
+  st: ReturnType<typeof statusOf>;
+  plainText: string;
+  segFor: string | null;
+  segs: Array<Seg | ShopPiece | HandoffPiece> | null;
+};
+const derivedCache = new WeakMap<ChatMessage, Derived>();
+
+function derivedOf(m: ChatMessage, chatId: string): Derived {
+  const hit = derivedCache.get(m);
+  if (hit && hit.chatId === chatId && hit.content === m.content) return hit;
+  const isAssistant = m.role === "assistant";
+  const { body, next, empty, toolName } = viewOf(m);
+  const jobExtract = isAssistant ? extractJobCards(body) : { text: body, jobIds: [] as string[] };
+  const extracted = isAssistant ? extractConnectCards(jobExtract.text, chatId) : { text: body, cards: [] as Derived["cards"] };
+  const work = isAssistant ? parseWork(extracted.text) : null;
+  const d: Derived = {
+    chatId,
+    content: m.content,
+    body, next, empty, toolName,
+    jobIds: jobExtract.jobIds,
+    cards: extracted.cards,
+    extractedText: extracted.text,
+    work,
+    st: work ? statusOf(work.text) : { text: "", s: null },
+    plainText: m.role === "user" ? (splitAttachmentBlock(m.content).text || m.content) : (work ? work.text : body),
+    segFor: null,
+    segs: null,
+  };
+  derivedCache.set(m, d);
+  return d;
+}
+
+/** Rich/shop/handoff segments for the shown text, cached on the same entry. */
+function segsOf(d: Derived, shownText: string): Derived["segs"] {
+  if (d.segFor === shownText) return d.segs;
+  const baseSegs = hasRich(shownText) || hasShop(shownText) || hasHandoff(shownText) ? splitRich(shownText) : null;
+  d.segs = baseSegs ? baseSegs.flatMap((sg): Array<Seg | ShopPiece | HandoffPiece> => (sg.kind === "text" ? splitShop(sg.text).flatMap((sp): Array<ShopPiece | HandoffPiece> => (sp.kind === "text" ? splitHandoff(sp.text) : [sp])) : [sg])) : null;
+  d.segFor = shownText;
+  return d.segs;
+}
+
 export default function ChatThread({
   chatId,
   messages,
@@ -374,11 +432,8 @@ export default function ChatThread({
         const i = startIndex + rel;
         const isAssistant = m.role === "assistant";
         if (isAssistant && /^\s*🧠\s*Learned:/.test(m.content)) return null; // internal learning note, not for the user
-        // the trial reminder is one calm card, never repeated down the chat:
-        // only the newest copy shows, older identical ones hide
-        if (isAssistant && /Start your trial to run your agent/.test(m.content)
-          && messages.slice(i + 1).some((x) => x.role === "assistant" && /Start your trial to run your agent/.test(x.content))) return null;
-        const { body, next, empty, toolName } = viewOf(m);
+        const d = derivedOf(m, chatId ?? "");
+        const { next, empty, toolName } = d;
         const isLast = i === messages.length - 1;
         // an empty "…" bubble or an old "Using tool…" line is only a placeholder: once anything follows it, it is gone
         if (isAssistant && toolName && !(isLast && (busy || pending))) return null;
@@ -403,25 +458,22 @@ export default function ChatThread({
         // group chat: which member agent is speaking (buddy + name above the bubble)
         const from = isAssistant && m.from ? { name: m.from.name, color: m.from.color as AvatarColor, kind: m.kind } : null;
         const active = replyingAt != null && replyingAt === m.at;
-        // Connect cards: proper ```composio blocks AND composio.connect({...}) written as text by
-        // the model (also in old saved messages) become real cards; the raw code never shows.
-        const jobExtract = isAssistant ? extractJobCards(body) : { text: body, jobIds: [] as string[] };
-        const extracted = isAssistant ? extractConnectCards(jobExtract.text, chatId ?? "") : { text: body, cards: [] };
-        const cards = extracted.cards;
-        const card = cards[0] ?? null;
-        // Finished work and files: the text is cleaned and the files / video / replay / code preview become cards of their own.
-        const work = isAssistant ? parseWork(extracted.text) : null;
-        const st = work ? statusOf(work.text) : { text: "", s: null };
+        // Connect cards, job cards, finished work/files: derived once per
+        // message and cached (see derivedOf) — the raw code never shows.
+        const jobExtract = { jobIds: d.jobIds };
+        const cards = d.cards;
+        const work = d.work;
+        const st = d.st;
         const shownText = emptyFinal
           ? fallbackReply([...messages.slice(0, i)].reverse().find((x) => x.role === "user")?.content ?? "")
-          : work ? st.text : extracted.text;
+          : work ? st.text : d.extractedText;
         const cardCount = work ? work.files.length + (work.replay ? 1 : 0) : 0;
         const showBubble = Boolean(shownText.trim()) || (cards.length === 0 && cardCount === 0);
         const fresh = Date.now() - (m.at ?? 0) < 10 * 60_000;
         const sameSpeaker = !from && i > 0 && messages[i - 1].role === "assistant" && !messages[i - 1].team && !messages[i - 1].from;
         // a reply with tool chips (vrun) or a findings list (vfeed): the prose stays in bubbles, the cards sit under it like in a team chat
         // shopping cards (vshop) sit under the prose the same way; a block still being written shows a skeleton
-        const plainText = m.role === "user" ? (splitAttachmentBlock(m.content).text || m.content) : (work ? work.text : body);
+        const plainText = d.plainText;
         const actions = menuActions({
           role: m.role === "user" ? "user" : "assistant",
           canReply: Boolean(onReply),
@@ -456,8 +508,7 @@ export default function ChatThread({
             else for (let k = i - 1; k >= 0; k--) if (messages[k].role === "user") { onRetry?.(messages[k].content); break; }
           }
         };
-        const baseSegs = isAssistant && (hasRich(shownText) || hasShop(shownText) || hasHandoff(shownText)) ? splitRich(shownText) : null;
-        const segs: Array<Seg | ShopPiece | HandoffPiece> | null = baseSegs ? baseSegs.flatMap((sg): Array<Seg | ShopPiece | HandoffPiece> => (sg.kind === "text" ? splitShop(sg.text).flatMap((sp): Array<ShopPiece | HandoffPiece> => (sp.kind === "text" ? splitHandoff(sp.text) : [sp])) : [sg])) : null;
+        const segs = isAssistant ? segsOf(d, shownText) : null;
         return (
           <div key={i} data-msg={i} className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"} ${selectable === i ? "vw-selectable" : ""}`}>
             <MessageShell

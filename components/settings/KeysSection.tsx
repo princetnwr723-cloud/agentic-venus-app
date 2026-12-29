@@ -14,7 +14,6 @@ import PlanConnect from "@/components/dashboard/PlanConnect";
 import LocalAgentsLink from "@/components/dashboard/LocalAgentsLink";
 import { Card } from "@/components/settings/ui";
 import { friendlyErrorText } from "@/lib/friendly-error";
-import { testProviderKey } from "@/lib/local-keys";
 
 function mask(key?: string | null) {
   if (!key) return null;
@@ -29,14 +28,12 @@ const inputCls = "min-w-0 flex-1 rounded-xl border border-line bg-bg px-3.5 py-2
 const saveCls = "rounded-xl bg-accent px-4 py-2.5 text-sm font-medium text-white shadow-[0_4px_14px_rgba(91,76,245,0.3)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50";
 
 export default function KeysSection() {
-  const { apiKeys, saveProviderKey, savedE2bKey, saveE2bKey } = useKeys();
+  const { apiKeys, saveProviderKey, savedE2bKey, saveE2bKey, syncError } = useKeys();
   const access = useAccess();
   const [e2bDraft, setE2bDraft] = useState("");
   const [drafts, setDrafts] = useState<Partial<Record<ProviderId, string>>>({});
   const [savedFlash, setSavedFlash] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [testMsg, setTestMsg] = useState<string | null>(null);
-  const [testing, setTesting] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
 
   const flash = (id: string) => { setSavedFlash(id); setTimeout(() => setSavedFlash((v) => (v === id ? null : v)), 1500); };
@@ -46,7 +43,10 @@ export default function KeysSection() {
     if (!value || saving) return;
     setError(null); setSaving(id);
     try { await saveProviderKey(id, value); setDrafts((d) => ({ ...d, [id]: "" })); flash(id); }
-    catch (e) { setError(friendlyErrorText(e, "Could not save the key.")); }
+    catch (e) {
+      const text = friendlyErrorText(e, "Could not save the key.");
+      if (!text.includes("could not sync to your other devices")) setError(text);
+    }
     finally { setSaving(null); }
   }
   async function handleSaveE2b() {
@@ -54,19 +54,13 @@ export default function KeysSection() {
     if (!value || saving) return;
     setError(null); setSaving("e2b");
     try { await saveE2bKey(value); setE2bDraft(""); flash("e2b"); }
-    catch (e) { setError(friendlyErrorText(e, "Could not save the key.")); }
+    catch (e) {
+      const text = friendlyErrorText(e, "Could not save the key.");
+      if (!text.includes("could not sync to your other devices")) setError(text);
+    }
     finally { setSaving(null); }
   }
 
-  async function handleTest(p: (typeof PROVIDERS)[number]) {
-    const key = apiKeys[p.id];
-    if (!key) { setTestMsg("Save your key here first, then test it."); return; }
-    if (key.startsWith("vault:")) { setTestMsg("This key is saved on your website profile. Save it once here and it will open automatically in the app on every device — never typed again."); return; }
-    setTesting(p.id); setTestMsg(null); setError(null);
-    try { const r = await testProviderKey(p.id, key, p.models[0]); setTestMsg(`✅ ${p.label}: ${r}`); }
-    catch (e) { setError(friendlyErrorText(e, "AI test failed. Check the key.")); }
-    finally { setTesting(null); }
-  }
   const managed = access?.access === "paid";
   const hasOwnE2b = Boolean(savedE2bKey) && (savedE2bKey!.startsWith("vault:") || isOwnE2bKey(savedE2bKey));
   const others = PROVIDERS.filter((p) => p.id !== "chatgpt" && p.id !== "anthropic" && p.id !== "openai");
@@ -79,7 +73,7 @@ export default function KeysSection() {
         <span className="text-[15px] font-medium text-ink">{p.id === "openai" ? "OpenAI API key (ChatGPT / GPT models)" : p.label}</span>
         <a href={p.keysUrl} target="_blank" rel="noreferrer" className="shrink-0 text-faint hover:text-ink" title="Get a key" aria-label={`Get a ${p.label} key`}><ExternalLink size={14} /></a>
       </div>
-      {apiKeys[p.id] && <p className="mb-2 text-xs text-avatar-teal">Connected · {mask(apiKeys[p.id])} <button onClick={() => handleTest(p)} disabled={testing === p.id} className="ml-2 font-medium text-gold hover:underline disabled:opacity-60">{testing === p.id ? "Testing…" : "Test AI"}</button></p>}
+      {apiKeys[p.id] && <p className="mb-2 text-xs text-avatar-teal">Connected · {mask(apiKeys[p.id])}</p>}
       <div className="flex gap-2">
         <input
           type="password"
@@ -91,7 +85,7 @@ export default function KeysSection() {
         />
         <button onClick={() => handleSaveProvider(p.id)} disabled={saving === p.id || !(drafts[p.id] ?? "").trim()} className={saveCls}>{saving === p.id ? "Saving…" : savedFlash === p.id ? "Saved" : "Save"}</button>
       </div>
-      {!(drafts[p.id] ?? "").trim() && !apiKeys[p.id] && <p className="mt-2 text-xs text-faint">Paste your key, then tap Save. Then tap Test AI to check it.</p>}
+      {!(drafts[p.id] ?? "").trim() && !apiKeys[p.id] && <p className="mt-2 text-xs text-faint">Paste your key and tap Save — it works right away, no test needed.</p>}
     </Card>
   );
 
@@ -106,12 +100,16 @@ export default function KeysSection() {
   return (
     <div>
       <p className="mb-4 max-w-2xl text-sm leading-relaxed text-muted">
-        Connect the AI plan you already pay for, or add an API key — change it here any time. Your key is saved sealed (encrypted) on this device and in Firebase, so signing in with the same profile on any phone or computer opens it automatically — you never type it again. It is never stored in plain text. Save a key, tap Test AI, then chat — the AI runs on your own key.{" "}
+        Connect the AI plan you already pay for, or add an API key — change it here any time. Your key is saved sealed (encrypted) on this device and in Firebase, so signing in with the same profile on any phone or computer opens it automatically — you never type it again. It is never stored in plain text. Save a key and chat right away — no test step, the AI runs on your own key.{" "}
         <Link href="/connectors" className="font-medium text-gold hover:underline">Connect tools like Gmail and Calendar →</Link>
       </p>
       {connected === 0 && <p className="mb-4 rounded-2xl border border-gold/40 bg-goldSoft px-4 py-3 text-sm text-ink">No provider connected yet. Sign in or paste one key to start.</p>}
       <VaultHealth />
-      {testMsg && <p className="mb-3 rounded-2xl border border-avatar-teal/40 bg-panel px-4 py-2.5 text-sm text-ink">{testMsg}</p>}
+      {syncError && (
+        <p role="alert" className="mb-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200">
+          {syncError}
+        </p>
+      )}
       {error && <p className="mb-3 rounded-2xl border border-red-900/50 bg-red-950/40 px-4 py-2.5 text-sm text-red-300">{error}</p>}
 
       <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">

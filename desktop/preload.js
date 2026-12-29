@@ -33,6 +33,14 @@ if (ownPage) contextBridge.exposeInMainWorld("venusDesktop", {
     context: String(ctx.context || "").slice(0, 3000),
     command: String(ctx.command || "").slice(0, 2000),
   } : null),
+  // Venus Dive auth push: current Firebase ID token + public Supabase
+  // config. Main keeps it in memory only (never logged/persisted) and
+  // re-validates every field; steps go to the postman with this token.
+  setDiveAuth: (auth) => ipcRenderer.invoke("venus:setDiveAuth", auth && typeof auth === "object" ? {
+    token: String(auth.token || "").slice(0, 4096),
+    supabaseUrl: String(auth.supabaseUrl || "").slice(0, 200),
+    anonKey: String(auth.anonKey || "").slice(0, 1024),
+  } : null),
   // In-chat dive finished/stopped: { chatId, text } summary for the chat.
   onDiveSummary: (cb) => ipcRenderer.on("venus:diveSummary", (_e, ev) => cb(ev)),
 });

@@ -10,12 +10,14 @@
 // older copy in the tray), we wait up to 3 minutes, restart by ourselves
 // if it dies, and every failure is written to a log file. Retry really
 // restarts the server — it never sends the window to a dead page.
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, ipcMain, screen } = require("electron");
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, ipcMain, screen, session, desktopCapturer, globalShortcut, systemPreferences } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const net = require("net");
 const http = require("http");
 const { spawn } = require("child_process");
+const { setupAutoUpdate } = require("./lib/auto-update");
+const { createDive } = require("./lib/dive-main");
 
 let win = null, tray = null, server = null, quitting = false;
 // Old Windows GPU drivers black-screen Electron when a second window (the
@@ -63,6 +65,14 @@ function log(msg) {
   const line = `[${new Date().toISOString()}] ${msg}\n`;
   try { const f = logFile(); if (f) fs.appendFileSync(f, line); } catch {}
 }
+// Venus Dive engine (overlay pill + live capture + executor). The page
+// pushes its Firebase ID token + public Supabase config in memory only
+// (venus:setDiveAuth); steps go to the Supabase postman, never /api.
+const dive = createDive({
+  BrowserWindow, screen, shell, desktopCapturer, globalShortcut, systemPreferences,
+  getMainWindow: () => win, log,
+});
+
 function serverDir() {
   const packaged = path.join(process.resourcesPath || "", "app-server");
   if (fs.existsSync(path.join(packaged, "server.js"))) return packaged;
@@ -212,8 +222,9 @@ function isAuthPopupUrl(url) {
 
 // The preload bridge promises these channels to the page. Every one must
 // answer — a missing handler makes the button throw a raw IPC error.
-// Features that live in the full desktop main (Venus Dive pill, ChatGPT
-// loopback sign-in, local coding agents) answer honestly here instead.
+// Venus Dive is wired for real below (lib/dive-main.js); features that
+// still live only in the full desktop main (ChatGPT loopback sign-in,
+// local coding agents) answer honestly here instead.
 function registerBridge() {
   ipcMain.on("venus:localKey", (e) => { e.returnValue = null; });
   ipcMain.handle("venus:takeLoginToken", () => null);
@@ -221,7 +232,9 @@ function registerBridge() {
   ipcMain.handle("venus:chatgptSignIn", () => ({ ok: false, fallback: true, error: "ChatGPT sign-in is not available in this build yet. Use an API key, or sign in on the website." }));
   ipcMain.handle("venus:chatgptCancel", () => ({ ok: true }));
   ipcMain.handle("venus:openAgents", () => ({ ok: false, error: "Local coding agents are not available in this build yet." }));
-  ipcMain.handle("venus:startDive", () => ({ ok: false, error: "Venus Dive is not available in this build yet. It comes with the next desktop update." }));
+  // Venus Dive: venus:startDive + venus:setDiveAuth (own page only) and
+  // dive:* (overlay window only). Click opens the pill and runs.
+  dive.register(ipcMain, (e) => Boolean(win && !win.isDestroyed() && e.sender === win.webContents));
 }
 // The window must fit the screen it opens on. A fixed 1440x900 window on a
 // 1366x768 laptop (worse at 125%/150% Windows scaling, where the work area
@@ -238,6 +251,36 @@ function windowBounds(workArea) {
     y: workArea.y + Math.round((workArea.height - height) / 2),
     maximize: workArea.width < 1440 || workArea.height < 900,
   };
+}
+function registerMediaPermissions() {
+  try {
+    const ownOrigin = (url) => {
+      try {
+        const u = new URL(String(url || ""));
+        return u.protocol === "file:" || u.hostname === "localhost" || u.hostname === "127.0.0.1";
+      } catch { return false; }
+    };
+    const allowed = new Set(["media", "display-capture", "notifications", "clipboard-sanitized-write", "fullscreen"]);
+    session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
+      callback(Boolean(wc && ownOrigin(wc.getURL()) && allowed.has(permission)));
+    });
+    session.defaultSession.setPermissionCheckHandler((wc, permission, requestingOrigin) =>
+      Boolean(allowed.has(permission) && ownOrigin(requestingOrigin || (wc && wc.getURL()))));
+    if (typeof session.defaultSession.setDisplayMediaRequestHandler === "function") {
+      session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+        try {
+          if (!ownOrigin(request.securityOrigin || request.frame?.url)) return callback({});
+          const sources = await desktopCapturer.getSources({ types: ["screen"] });
+          const primaryId = String(screen.getPrimaryDisplay().id);
+          const source = sources.find((x) => String(x.display_id) === primaryId) || sources[0];
+          callback(source ? { video: source } : {});
+        } catch (e) {
+          log("display media request failed: " + (e && e.message));
+          callback({});
+        }
+      });
+    }
+  } catch (e) { log("media permissions setup failed: " + (e && e.message)); }
 }
 function openMain() {
   if (win && !win.isDestroyed()) { win.show(); win.focus(); return; }
@@ -366,7 +409,10 @@ if (!gotLock) {
   app.on("second-instance", openMain);
   app.whenReady().then(async () => {
     log(`AgenticVenus desktop starting, platform=${process.platform}, packaged=${app.isPackaged}`);
+    setupAutoUpdate(app, log);
     registerBridge();
+    registerMediaPermissions();
+    dive.registerShortcut();
     openMain();
     void boot();
     try {
@@ -375,6 +421,7 @@ if (!gotLock) {
       tray.setToolTip("AgenticVenus");
       tray.setContextMenu(Menu.buildFromTemplate([
         { label: "Open AgenticVenus", click: openMain },
+        { label: "Venus Dive", click: () => dive.startDive(null) },
         { label: "Quit", click: () => { quitting = true; app.quit(); } },
       ]));
       tray.on("click", openMain);
@@ -382,7 +429,7 @@ if (!gotLock) {
     app.on("activate", openMain);
   });
 }
-app.on("before-quit", () => { quitting = true; try { server && server.kill(); } catch {} });
+app.on("before-quit", () => { quitting = true; try { dive.dispose(); } catch {} try { server && server.kill(); } catch {} });
 app.on("child-process-gone", (_e, d) => log(`child process gone: ${d && d.type} ${d && d.reason}`));
 app.on("window-all-closed", () => {
   // Never quit silently to the desktop. Only the tray Quit (quitting)

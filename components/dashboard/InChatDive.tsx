@@ -19,6 +19,7 @@ import {
 } from "@/lib/in-chat-dive-core";
 import { cropForChange, frameChange, measuredFps, shouldSendFrame, type GraySample } from "@/lib/dive-live-core";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { diveEndFetch, divePostmanConfig, diveStepFetch } from "@/lib/dive-client";
 
 type DiveReply = {
   status: string; annotation?: string;
@@ -33,6 +34,8 @@ declare global {
     venusDesktop?: {
       isDesktop?: boolean;
       startDive?: (ctx?: unknown) => Promise<{ ok: boolean; shortcut?: string; error?: string }>;
+      setDiveAuth?: (auth: { token: string; supabaseUrl: string; anonKey: string }) =>
+        Promise<{ ok: boolean; error?: string }>;
       onDiveSummary?: (cb: (ev: { chatId?: string; text: string }) => void) => void;
     };
   }
@@ -78,6 +81,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
   useEffect(() => {
     window.venusDesktop?.onDiveSummary?.((ev) => {
       if (ev.chatId && chatId && ev.chatId !== chatId) return;
+      setNote("");
       setPhase("done");
       onSummary(ev.text);
       setTimeout(() => setPhase("idle"), 400);
@@ -86,6 +90,30 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
   }, [chatId]);
 
   useEffect(() => () => { stopStream(); }, []);
+
+  // Desktop app: keep the main process supplied with a fresh Firebase ID
+  // token + public postman config for its own dive step calls. The token
+  // lives in main-process memory only — never logged or persisted there.
+  useEffect(() => {
+    if (!user || !window.venusDesktop?.setDiveAuth) return;
+    let live = true;
+    const push = async () => {
+      try {
+        const token = await user.getIdToken();
+        if (!live || !token) return;
+        const cfg = divePostmanConfig();
+        await window.venusDesktop?.setDiveAuth?.({
+          token, supabaseUrl: cfg.supabaseUrl, anonKey: cfg.anonKey,
+        });
+      } catch {
+        // Surfaced for real at tap time (fresh token + clear message);
+        // a background refresh miss must not spam the chat.
+      }
+    };
+    void push();
+    const timer = setInterval(() => void push(), 10 * 60_000);
+    return () => { live = false; clearInterval(timer); };
+  }, [user]);
 
   function stopStream() {
     stopRef.current = true;
@@ -97,14 +125,18 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
     stopStream();
     const mins = startedRef.current ? (Date.now() - startedRef.current) / 60000 : 0;
     if (sessionRef.current) {
-      void fetch("/api/venus-dive/end", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: sessionRef.current }),
-      }).catch(() => {});
+      const sessionId = sessionRef.current;
       sessionRef.current = "";
+      // App shell -> postman, website -> /api (lib/dive-client.ts). A
+      // failed goodbye is said out loud: the server session expires on
+      // its own, but minutes may take a moment to settle.
+      void diveEndFetch(sessionId)
+        .then((r) => { if (!r.ok) setNote("Venus Dive ended, but the final minutes could not be saved just now. They settle on their own shortly."); })
+        .catch(() => setNote("Venus Dive ended, but the final minutes could not be saved just now. They settle on their own shortly."));
     }
     setPhase((p) => inChatDiveTransition(p === "idle" ? "diving" : p, "finish"));
     onSummary(diveSummaryMessage({ agentName: diveAs, outcome, detail, minutesUsed: mins }));
+    setNote("");
     setPhase("idle");
     setAnnotation(""); setNextAction("");
   }
@@ -126,7 +158,10 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
     }
     // Minutes check (server re-checks on every step; this is the friendly gate).
     if (user) {
-      const fresh = await fetchAccess(user.uid, { fresh: true }).catch(() => null);
+      const fresh = await fetchAccess(user.uid, { fresh: true }).catch(() => {
+        setNote("Could not check your Venus Dive minutes just now — starting anyway; the server checks on every step.");
+        return null;
+      });
       const left = fresh?.limits?.dive.inChat.minutesLeft;
       if (left !== null && left !== undefined && left <= 0) {
         setPhase(inChatDiveTransition("checking", "minutes-exhausted"));
@@ -136,13 +171,55 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
       if (left !== null && left !== undefined) setMinutesLeft(left);
     }
     const command = draft.trim() || "Help me with what is on my screen. Ask me if you need anything.";
-    if (isDesktop && window.venusDesktop?.startDive) {
-      // Same agent, same context: the overlay pill takes over, chat minimises.
-      const r = await window.venusDesktop.startDive({
-        bucket: "in-chat", chatId, agentName: diveAs, context, command,
-      }).catch(() => null);
-      if (r?.ok) { setPhase("diving"); setNote(`${diveAs} is on your screen. Finish or STOP there and the summary lands here.`); return; }
-      // Older desktop build without in-chat context: fall through to web stream.
+    if (isDesktop) {
+      // Desktop app: the Electron overlay does the acting. Any failure is
+      // shown here in plain English — never silently swallowed and never
+      // a quiet fall-through to the web stream (that hid the real error
+      // and asked for screen share inside the app instead).
+      if (!window.venusDesktop?.startDive) {
+        setPhase("idle");
+        setNote("Venus Dive is not available in this desktop build. Update AgenticVenus, then tap Venus Dive again.");
+        return;
+      }
+      if (!user) {
+        setPhase("idle");
+        setNote("Sign in to AgenticVenus first, then tap Venus Dive again.");
+        return;
+      }
+      try {
+        const token = await user.getIdToken();
+        const cfg = divePostmanConfig();
+        if (!cfg.configured) {
+          setPhase("idle");
+          setNote("Venus Dive is not set up in this app build yet. Owner: finish the Supabase postman setup, then reopen the app.");
+          return;
+        }
+        const auth = await window.venusDesktop.setDiveAuth?.({
+          token, supabaseUrl: cfg.supabaseUrl, anonKey: cfg.anonKey,
+        });
+        if (auth && !auth.ok) {
+          setPhase("idle");
+          setNote(auth.error || "Venus Dive could not sign in to the postman. Sign in again, then tap Venus Dive.");
+          return;
+        }
+        // Same agent, same context: the overlay pill opens and runs,
+        // the chat minimises, summary returns here.
+        const r = await window.venusDesktop.startDive({
+          bucket: "in-chat", chatId, agentName: diveAs, context, command,
+        });
+        if (r?.ok) {
+          setPhase("diving");
+          setNote(`${diveAs} is on your screen. Finish or STOP there and the summary lands here.`);
+          return;
+        }
+        setPhase("idle");
+        setNote(r?.error || "Venus Dive could not start on this computer. Close and reopen AgenticVenus, then try again.");
+        return;
+      } catch (e) {
+        setPhase("idle");
+        setNote(friendlyErrorText(e, "Venus Dive could not start on this computer. Close and reopen AgenticVenus, then try again."));
+        return;
+      }
     }
     await startWebDive(command);
   }
@@ -236,18 +313,16 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
       let reply: DiveReply;
       const sentAt = Date.now();
       try {
-        const r = await fetch("/api/venus-dive/step", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            command, frame: { data: frame, mediaType: "image/jpeg" },
-            bucket: "in-chat", sessionId: sessionRef.current,
-            context, agentName: diveAs, history, step,
-            screen: { width: video.videoWidth, height: video.videoHeight },
-            stream: { live: true, frameSeq: step },
-            ...(redirect ? { redirect } : {}),
-            ...(crop ? { crop } : {}),
-            elements: [], // web has no accessibility tree; desktop bridge supplies it
-          }),
+        const r = await diveStepFetch({
+          command, frame: { data: frame, mediaType: "image/jpeg" },
+          bucket: "in-chat", sessionId: sessionRef.current,
+          chatId: chatId || null,
+          context, agentName: diveAs, history, step,
+          screen: { width: video.videoWidth, height: video.videoHeight },
+          stream: { live: true, frameSeq: step },
+          ...(redirect ? { redirect } : {}),
+          ...(crop ? { crop } : {}),
+          elements: [], // web has no accessibility tree; desktop bridge supplies it
         });
         reply = (await r.json().catch(() => ({}))) as DiveReply;
         if (!r.ok) throw new Error(reply.error || `Venus Dive step failed (${r.status}).`);
@@ -305,7 +380,9 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
   }
 
   const diving = phase === "diving" || phase === "approval";
-  const showPanel = phase !== "idle" && phase !== "done";
+  // A note at idle is an error/result the person must see (desktop start
+  // failure, cancelled share) — never hide it in sr-only text.
+  const showPanel = (phase !== "idle" && phase !== "done") || Boolean(note);
 
   return (
     <>
@@ -412,6 +489,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
       {access?.limits && phase === "idle" && note && (
         <p className="sr-only" role="status">{note}</p>
       )}
+      {/* note panel above is the visible copy; sr-only keeps it announced */}
     </>
   );
 }

@@ -30,6 +30,49 @@ export const DIRECT_PLAN_PROVIDERS: ProviderId[] = ["chatgpt", "claudeplan", "ch
 
 const MAX_TOKENS = 8192;
 
+// Old chats carry their whole life in every request: months of messages,
+// tool results and error cards. Sent whole, the provider call gets so big
+// it fails (503) or crawls, while a new chat answers at once (Prince,
+// 29 Dec: "new chats me ai work kr raha hai old me nahi"). The model only
+// needs the recent conversation: keep the newest messages inside a budget,
+// shrink any single giant message, merge same-role neighbours (Gemini
+// rejects some alternating-role breaks), drop empties, and never start
+// with an assistant turn. The chat on screen keeps everything; only what
+// is SENT is bounded.
+const HISTORY_BUDGET_CHARS = 90_000;
+const SINGLE_MESSAGE_CHARS = 12_000;
+
+function shrink(content: string): string {
+  const c = String(content ?? "");
+  if (c.length <= SINGLE_MESSAGE_CHARS) return c;
+  const head = Math.floor(SINGLE_MESSAGE_CHARS * 0.7);
+  const tail = SINGLE_MESSAGE_CHARS - head;
+  return `${c.slice(0, head)}\n…(middle trimmed)…\n${c.slice(-tail)}`;
+}
+
+export function boundHistory(messages: DirectMsg[]): DirectMsg[] {
+  const cleaned: DirectMsg[] = [];
+  for (const m of messages) {
+    const content = shrink(m.content);
+    if (!content.trim() && !m.image) continue;
+    const prev = cleaned[cleaned.length - 1];
+    if (prev && prev.role === m.role && !prev.image && !m.image) prev.content = shrink(`${prev.content}\n\n${content}`);
+    else cleaned.push({ ...m, content });
+  }
+  // Keep the newest messages inside the budget (always keep the last one).
+  let total = 0;
+  let start = cleaned.length;
+  for (let i = cleaned.length - 1; i >= 0; i--) {
+    total += cleaned[i].content.length;
+    if (total > HISTORY_BUDGET_CHARS && i < cleaned.length - 1) break;
+    start = i;
+  }
+  const kept = cleaned.slice(start);
+  if (kept.length && kept[0].role === "assistant")
+    kept.unshift({ role: "user", content: "(Earlier conversation trimmed. Continue from the recent messages below.)" });
+  return kept;
+}
+
 function openAIStyleContent(m: DirectMsg) {
   if (!m.image) return m.content;
   return [
@@ -51,7 +94,7 @@ export function buildDirectRequest(
     throw new Error(`${providerMeta(provider).label} runs on a computer, not directly in the phone app. Add an API key in Settings to chat here, or open AgenticVenus on a computer for your plan.`);
 
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).filter(Boolean).join("\n\n");
-  const rest = messages.filter((m) => m.role !== "system");
+  const rest = boundHistory(messages.filter((m) => m.role !== "system")); // sanitised + bounded: a giant old chat must answer like a new one
 
   if (provider === "anthropic") {
     return {
@@ -100,7 +143,7 @@ export function buildDirectRequest(
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
       body: {
         model, ...(stream ? { stream: true } : {}),
-        messages: messages.map((m) => ({ role: m.role, content: openAIStyleContent(m) })),
+        messages: [...(system ? [{ role: "system" as const, content: system }] : []), ...rest].map((m) => ({ role: m.role, content: openAIStyleContent(m) })),
       },
     };
   }
@@ -111,7 +154,7 @@ export function buildDirectRequest(
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: {
       model, ...(stream ? { stream: true } : {}),
-      messages: messages.map((m) => ({ role: m.role, content: openAIStyleContent(m) })),
+      messages: [...(system ? [{ role: "system" as const, content: system }] : []), ...rest].map((m) => ({ role: m.role, content: openAIStyleContent(m) })),
     },
   };
 }
@@ -192,16 +235,73 @@ async function send(req: DirectRequest, fetchImpl?: FetchImpl, signal?: AbortSig
 
 export type DirectChatInput = {
   provider: ProviderId; apiKey: string; model: string; messages: DirectMsg[];
-  fetchImpl?: FetchImpl; signal?: AbortSignal;
+  fetchImpl?: FetchImpl; signal?: AbortSignal; retryDelayMs?: number;
 };
 
-/** One direct call with the user's own key. Returns the reply text. */
-export async function directChat(input: DirectChatInput): Promise<string> {
-  const req = buildDirectRequest(input.provider, input.apiKey, input.model, input.messages, false);
+/**
+ * Backup models on the SAME key, tried only when the chosen model is down,
+ * limited or missing (29 Dec: gemini-3.5-flash answered 503 and the chat
+ * showed an error for a plain "hlo" — one busy model must never kill a
+ * reply when the same key has a working sibling). A refused key (401/403)
+ * never falls back: that is the key, not the model.
+ */
+export function fallbackModels(provider: ProviderId, model: string): string[] {
+  const m = String(model ?? "").trim();
+  const out = [m];
+  const add = (x: string) => { if (x && !out.includes(x)) out.push(x); };
+  if (provider === "gemini") {
+    if (/-flash$/.test(m)) add(`${m}-lite`);
+    if (/-pro$/.test(m)) add(m.replace(/-pro$/, "-flash"));
+    add("gemini-2.5-flash");
+    add("gemini-2.5-flash-lite");
+  } else if (provider === "openai") add("gpt-4o-mini");
+  else if (provider === "anthropic") add("claude-haiku-4-5-20251001");
+  else if (provider === "grok") add("grok-4-fast");
+  return out;
+}
+
+type StatusError = Error & { status?: number; retryable?: boolean };
+function withStatus(e: Error, status: number): StatusError {
+  const err = e as StatusError;
+  err.status = status;
+  err.retryable = status === 404 || status === 429 || status >= 500;
+  return err;
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function directChatOnce(input: DirectChatInput, model: string): Promise<string> {
+  const req = buildDirectRequest(input.provider, input.apiKey, model, input.messages, false);
   const res = await send(req, input.fetchImpl, input.signal);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw directError(input.provider, res.status, data, input.apiKey);
+  if (!res.ok) throw withStatus(directError(input.provider, res.status, data, input.apiKey), res.status);
   return parseDirectReply(input.provider, data).trim();
+}
+
+/**
+ * One direct call with the user's own key. A busy/limited/missing model is
+ * retried once, then the same key's backup models are tried, so a plain
+ * message still gets a reply. Returns the reply text.
+ */
+export async function directChat(input: DirectChatInput): Promise<string> {
+  const models = fallbackModels(input.provider, input.model);
+  let lastErr: unknown;
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await directChatOnce(input, model);
+      } catch (e) {
+        lastErr = e;
+        const err = e as StatusError;
+        if ((e as { name?: string })?.name === "AbortError") throw e;
+        const network = /No internet connection/.test(err?.message ?? "");
+        if (!err?.retryable && !network) throw e;
+        if (attempt === 0 && (network || err.status === 429 || (err.status ?? 0) >= 500))
+          await sleep(input.retryDelayMs ?? 900);
+        else break; // 404 or second failure: next backup model
+      }
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("The AI provider could not answer. Please try again.");
 }
 
 /**
@@ -209,40 +309,59 @@ export async function directChat(input: DirectChatInput): Promise<string> {
  * provider/app gives no readable stream. onText receives the full text so far.
  */
 export async function directChatStream(input: DirectChatInput & { onText: (full: string) => void }): Promise<string> {
-  const req = buildDirectRequest(input.provider, input.apiKey, input.model, input.messages, true);
-  const res = await send(req, input.fetchImpl, input.signal);
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw directError(input.provider, res.status, data, input.apiKey);
+  // Same promise as directChat: a busy/missing model falls back to the same
+  // key's backup models instead of erroring the chat. Once text has started
+  // streaming we never restart on another model (the reply would duplicate).
+  const models = fallbackModels(input.provider, input.model);
+  let lastErr: unknown;
+  for (const model of models) {
+    let full = "";
+    try {
+      const req = buildDirectRequest(input.provider, input.apiKey, model, input.messages, true);
+      const res = await send(req, input.fetchImpl, input.signal);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw withStatus(directError(input.provider, res.status, data, input.apiKey), res.status);
+      }
+      if (!res.body) {
+        const text = await directChat({ ...input, model });
+        if (text) input.onText(text);
+        return text;
+      }
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      const take = (line: string) => {
+        const delta = parseDirectStreamLine(input.provider, line);
+        if (delta) { full += delta; input.onText(full); }
+      };
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i: number;
+        while ((i = buf.indexOf("\n")) >= 0) { take(buf.slice(0, i)); buf = buf.slice(i + 1); }
+      }
+      if (buf.trim()) take(buf);
+      if (!full.trim()) {
+        // Stream opened but carried no text (some gateways / a busy model):
+        // one plain call, which itself retries and falls back.
+        const text = await directChat({ ...input, model });
+        if (text) input.onText(text);
+        return text;
+      }
+      return full.trim();
+    } catch (e) {
+      lastErr = e;
+      if ((e as { name?: string })?.name === "AbortError") throw e;
+      if (full.trim()) throw e; // already streaming: never restart
+      const err = e as StatusError;
+      const network = /No internet connection/.test(err?.message ?? "");
+      if (!err?.retryable && !network) throw e;
+      await sleep(input.retryDelayMs ?? 600);
+    }
   }
-  if (!res.body) {
-    const text = await directChat(input);
-    if (text) input.onText(text);
-    return text;
-  }
-  const reader = res.body.getReader();
-  const dec = new TextDecoder();
-  let buf = "";
-  let full = "";
-  const take = (line: string) => {
-    const delta = parseDirectStreamLine(input.provider, line);
-    if (delta) { full += delta; input.onText(full); }
-  };
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let i: number;
-    while ((i = buf.indexOf("\n")) >= 0) { take(buf.slice(0, i)); buf = buf.slice(i + 1); }
-  }
-  if (buf.trim()) take(buf);
-  if (!full.trim()) {
-    // Stream opened but carried no text (some gateways): one plain call.
-    const text = await directChat(input);
-    if (text) input.onText(text);
-    return text;
-  }
-  return full.trim();
+  throw lastErr instanceof Error ? lastErr : new Error("The AI provider could not answer. Please try again.");
 }
 
 /** Settings "Test AI": a tiny real question on the user's own key. */

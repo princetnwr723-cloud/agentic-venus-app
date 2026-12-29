@@ -1,6 +1,6 @@
 {
   "name": "agenticvenus-desktop",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "AgenticVenus desktop app",
   "main": "local-main.js",
   "license": "AGPL-3.0-only",
@@ -51,8 +51,8 @@
     },
     "nsis": {
       "artifactName": "AgenticVenus-win-${arch}.${ext}",
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "oneClick": true,
+      "allowToChangeInstallationDirectory": false,
       "perMachine": false,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
@@ -129,8 +129,18 @@
     "icon": "build/icon.png",
     "dmg": {
       "icon": "build/icon.icns"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "princetnwr723-cloud",
+        "repo": "agentic-venus-app"
+      }
+    ]
   },
   "author": "AgenticVenus maintainers",
-  "homepage": "https://github.com/princetnwr723-cloud/AgenticVenus"
+  "homepage": "https://github.com/princetnwr723-cloud/AgenticVenus",
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  }
 }

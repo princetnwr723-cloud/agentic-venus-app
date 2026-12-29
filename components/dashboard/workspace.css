@@ -423,7 +423,10 @@ html.meeting-panel-open .vw-scroll { padding-top: calc(var(--sat) + 156px) !impo
 .grp-drag-src { opacity: .45; }
 .grp-drop-on { outline: 2px solid #3fc9ae; outline-offset: -2px; background: rgb(63 201 174 / .14) !important; transform: scale(1.02); }
 .vs-chat, .vs-tile { transition: transform .18s ease, background .18s ease, outline-color .18s ease; touch-action: pan-y; -webkit-touch-callout: none; user-select: none; }
-.grp-drag-clone { position: fixed; z-index: 120; transform: translate(-50%,-72%) scale(1.06); pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 2px; filter: drop-shadow(0 16px 24px rgb(0 0 0 / .45)); animation: grp-lift .18s cubic-bezier(.34,1.56,.64,1); }
+/* no drop-shadow filter on the clone (29 Dec smoothness): with hardware
+   acceleration off it repainted on the CPU every frame of the drag. The
+   buddy's own shading + the label pill carry the lifted look. */
+.grp-drag-clone { position: fixed; z-index: 120; transform: translate(-50%,-72%) scale(1.06); pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 2px; animation: grp-lift .18s cubic-bezier(.34,1.56,.64,1); }
 .grp-drag-clone span { font-size: 11px; font-weight: 650; padding: 2px 8px; border-radius: 999px; background: rgb(var(--c-ink) / .85); color: rgb(var(--c-bg)); white-space: nowrap; }
 @keyframes grp-lift { from { transform: translate(-50%,-60%) scale(.9); } to { transform: translate(-50%,-72%) scale(1.06); } }
 .grp-sheet-backdrop { position: fixed; inset: 0; z-index: 110; background: rgb(0 0 0 / .45); backdrop-filter: blur(3px); display: flex; align-items: flex-end; justify-content: center; animation: grp-fade .18s ease; }

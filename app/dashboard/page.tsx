@@ -104,7 +104,7 @@ import { meetingJoinRequest } from "@/lib/meeting-link";
 import { MAX_CHAT_MESSAGE_CHARS, endWork, mergeServerMessages, pushWork, setWorkLabel, uniqueMessageTimes, type WorkEntry } from "@/lib/chat-run-core";
 import { ensureReply, fallbackReply, isBlankReply } from "@/lib/reply-guard-core";
 import { embedConnectCards } from "@/lib/connect-card-core";
-import { isNativeShell, signInPath } from "@/lib/app-home";
+import { isAppShell, signInPath } from "@/lib/app-home";
 import { directChat, directChatStream } from "@/lib/direct-chat";
 import { composioFetch, cloudFetch, postmanFetch } from "@/lib/postman-client";
 import CloudJobDock from "@/components/dashboard/CloudJobDock";
@@ -112,6 +112,7 @@ import { bridgeConfigured, enqueueJob, stopJob, CloudAgentUnavailable } from "@/
 import { shouldUseCloudJob } from "@/lib/cloud-agent/job-core";
 import { runBrowserTask, runnerFinalText } from "@/lib/browser-runner";
 import { pcPost } from "@/components/dashboard/pc/api";
+import { createCoalescedEmitter, dropOptimisticChat, OPTIMISTIC_GROUP_PREFIX, replaceOptimisticChat } from "@/lib/smooth-core";
 
 /** The same buddy as in the chat, as plain SVG markup, for the browser's new-tab page. */
 function buddyForBrowser(chat: { id: string; agentName: string; agentColor: AvatarColor } | undefined) {
@@ -155,9 +156,9 @@ export default function DashboardPage() {
   // in the phone/PC app the owner key lives in the postman (plan-gated there),
   // so the app always has the cloud computer. Routing rule stays: simple chat
   // and Composio tools never wake it — only browser/click/file work does.
-  const hasCloud = () => isNativeShell() || Boolean(e2bKey);
+  const hasCloud = () => isAppShell() || Boolean(e2bKey);
   const [nativeApp, setNativeApp] = useState(false);
-  useEffect(() => { setNativeApp(isNativeShell()); }, []);
+  useEffect(() => { setNativeApp(isAppShell()); }, []);
   const router = useRouter();
   const drawerOpen = useDrawer();
   const workspaceView = useWorkspaceView();
@@ -446,7 +447,7 @@ export default function DashboardPage() {
           setActiveId(wanted.id);
         } else if (main && (startup || !activeKnown)) {
           setActiveId(main.id);
-        } else if (!main && startup && isNativeShell() && !mainCreateTriedRef.current) {
+        } else if (!main && startup && isAppShell() && !mainCreateTriedRef.current) {
           // Phone app with no Main chat yet: create/open it through the same
           // path as the sidebar Main tile, once. If that fails, fall back to
           // the first open chat (or the new-chat empty state when there are none).
@@ -570,7 +571,7 @@ export default function DashboardPage() {
     load();
     // App: a routine claimed on time (alarm/Run now/webhook) is picked up
     // within a minute while the app is open, and on open. Visible-only.
-    if (!isNativeShell()) return;
+    if (!isAppShell()) return;
     const iv = setInterval(() => { if (document.visibilityState === "visible") load(); }, 60_000);
     const onFocus = () => load();
     window.addEventListener("focus", onFocus);
@@ -594,7 +595,7 @@ export default function DashboardPage() {
   // so the summary is already here instead of making the user wait.
   const dueRunRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (!isNativeShell() || !user || !activeChat || !routines.length) return;
+    if (!isAppShell() || !user || !activeChat || !routines.length) return;
     // Due now, OR claimed on time by the phone alarm / Run now / webhook
     // (waitingApp) and waiting for the app to really run it with the user key.
     const due = routines.filter((r) =>
@@ -905,26 +906,62 @@ export default function DashboardPage() {
       return c && !isGroupChat(c) && !c.archived;
     });
     if (ids.length < 2) { toast("A group needs at least 2 agents."); return null; }
-    const planId = (await fetchAccess(user.uid).catch(() => null))?.plan ?? "free";
-    if (ids.length > groupMaxFor(planId)) { toast(groupFullMessage(planId)); return null; }
     const members = ids.map((id) => chatsRef.current.find((c) => c.id === id)!);
     const { provider, model } = defaultProviderAndModel(apiKeys);
-    const group = await createChat(user.uid, {
-      agentName: name.trim() || autoGroupName(members.map((m) => m.agentName)),
-      agentColor: members[0].agentColor, provider, model,
-      kind: "group", groupMembers: ids,
-      ...(getActiveWorkspace() ? { workspace: getActiveWorkspace() } : {}),
-    });
-    chatsRef.current = [group, ...chatsRef.current];
-    setChats((prev) => [group, ...prev]);
-    setActiveId(group.id);
-    appendMessages(group.id, [{
+    const agentName = name.trim() || autoGroupName(members.map((m) => m.agentName));
+    const workspace = getActiveWorkspace();
+    const welcome: ChatMessage = {
       role: "assistant", at: Date.now(), kind: "note",
       from: { chatId: members[0].id, name: members[0].agentName, color: avatarFor(members[0].id, members[0].agentColor) },
       content: `👥 **Group created!** ${members.map((m) => m.agentName).join(", ")} will now work together — each agent with its own memory, its own connected tools and **its own separate browser**.\n\nGive us a task: just write it and we will split it ourselves, write **@${members[0].agentName}** to give it to one agent, or **@everyone** to give it to all of them.`,
-    }]);
-    toast(`Group created: ${group.agentName}`);
-    return group;
+    };
+    // Optimistic (29 Dec smoothness): the group is on screen and open the
+    // moment it is dropped — the plan check + Firestore create below used to
+    // leave a 0.5-2s gap where nothing seemed to happen. The temp chat is
+    // swapped for the real one when it lands, or removed if it cannot.
+    const tempId = `${OPTIMISTIC_GROUP_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const prevActiveId = activeIdRef.current;
+    const temp: Chat = {
+      id: tempId, agentName, agentColor: members[0].agentColor, provider, model,
+      kind: "group", groupMembers: ids, messages: [welcome],
+      ...(workspace ? { workspace } : {}),
+    };
+    chatsRef.current = [temp, ...chatsRef.current];
+    setChats((prev) => [temp, ...prev]);
+    setActiveId(tempId);
+    const undoOptimistic = () => {
+      chatsRef.current = dropOptimisticChat(chatsRef.current, tempId);
+      setChats((prev) => dropOptimisticChat(prev, tempId));
+      if (activeIdRef.current === tempId) setActiveId(prevActiveId);
+    };
+    try {
+      const planId = (await fetchAccess(user.uid).catch(() => null))?.plan ?? "free";
+      if (ids.length > groupMaxFor(planId)) { undoOptimistic(); toast(groupFullMessage(planId)); return null; }
+      const group = await createChat(user.uid, {
+        agentName, agentColor: members[0].agentColor, provider, model,
+        kind: "group", groupMembers: ids,
+        ...(workspace ? { workspace } : {}),
+      });
+      const tempNow = chatsRef.current.find((c) => c.id === tempId);
+      if (!tempNow) {
+        // the owner deleted the group while it was being created: the real
+        // doc must not resurrect it
+        await deleteChat(user.uid, group.id).catch(() => {});
+        return null;
+      }
+      // anything typed into the group during the gap rides over to the real chat
+      const extra = tempNow.messages.filter((m) => m.at !== welcome.at);
+      chatsRef.current = replaceOptimisticChat(chatsRef.current, tempId, group);
+      setChats((prev) => replaceOptimisticChat(prev, tempId, group));
+      if (activeIdRef.current === tempId) setActiveId(group.id);
+      appendMessages(group.id, [welcome, ...extra]);
+      toast(`Group created: ${group.agentName}`);
+      return group;
+    } catch {
+      undoOptimistic();
+      toast("The group could not be created — please try again.");
+      return null;
+    }
   }
 
   /** Drag-and-drop merge from the list: agent+agent = new group, agent+group = add member. */
@@ -989,7 +1026,7 @@ export default function DashboardPage() {
     if (!sandboxId) return null;
     if (!force && chat?.pcLastBackupAt && Date.now() - chat.pcLastBackupAt < 45_000) return chat.pcRecoveryPath ?? null;
     try {
-      const res = isNativeShell() ? await cloudFetch({ action: "backup", sandboxId }) : await fetch("/api/e2b/backup", {
+      const res = isAppShell() ? await cloudFetch({ action: "backup", sandboxId }) : await fetch("/api/e2b/backup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ apiKey: e2bKey, sandboxId, uid: user.uid, chatId }),
@@ -1012,7 +1049,7 @@ export default function DashboardPage() {
     const wasPaused = sessionsRef.current[chatId]?.status === "paused";
     patchSession(chatId, { status: "loading", error: null });
     try {
-      const res = isNativeShell() ? await cloudFetch({ action: "screen", sandboxId }) : await fetch("/api/e2b/screen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId, agent: buddyForBrowser(chatsRef.current.find((c) => c.id === chatId)) }) });
+      const res = isAppShell() ? await cloudFetch({ action: "screen", sandboxId }) : await fetch("/api/e2b/screen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId, agent: buddyForBrowser(chatsRef.current.find((c) => c.id === chatId)) }) });
       const data = await readJson(res);
       if (!res.ok) throw new Error(data?.error || "Could not open the computer's screen.");
       patchSession(chatId, { screenUrl: data.url, status: "ready" });
@@ -1042,7 +1079,7 @@ export default function DashboardPage() {
     patchSession(chatId, { status: "creating", error: null, screenUrl: null });
     try {
       const recoveryPath = chatsRef.current.find((c) => c.id === chatId)?.pcRecoveryPath ?? "";
-      const res = isNativeShell() ? await cloudFetch({ action: "wake" }) : await fetch("/api/e2b/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agent: buddyForBrowser(chatsRef.current.find((c) => c.id === chatId)), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: navigator.language, apiKey: e2bKey, uid: user.uid, recoveryPath: recoveryPath || undefined }) });
+      const res = isAppShell() ? await cloudFetch({ action: "wake" }) : await fetch("/api/e2b/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agent: buddyForBrowser(chatsRef.current.find((c) => c.id === chatId)), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: navigator.language, apiKey: e2bKey, uid: user.uid, recoveryPath: recoveryPath || undefined }) });
       const data = await readJson(res);
       if (!res.ok) throw new Error(data?.error || "Could not create a computer.");
       setSandboxId(chatId, data.sandboxId);
@@ -1083,7 +1120,7 @@ export default function DashboardPage() {
     patchSession(chatId, { status: "loading", error: null });
     try {
       await backupPc(chatId, true);
-      const res = isNativeShell() ? await cloudFetch({ action: "pause", sandboxId: id }) : await fetch("/api/e2b/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId: id }) });
+      const res = isAppShell() ? await cloudFetch({ action: "pause", sandboxId: id }) : await fetch("/api/e2b/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId: id }) });
       const data = await readJson(res);
       if (!res.ok) throw new Error(data?.error || "Could not turn the computer off.");
       patchSession(chatId, { screenUrl: null, status: "paused" });
@@ -1116,7 +1153,7 @@ export default function DashboardPage() {
     if (!window.confirm("Delete this chat's computer for good? Everything saved on it will be lost.")) return;
     patchSession(chatId, { status: "loading", error: null });
     try {
-      const res = isNativeShell() ? await cloudFetch({ action: "kill", sandboxId: id }) : await fetch("/api/e2b/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId: id }) });
+      const res = isAppShell() ? await cloudFetch({ action: "kill", sandboxId: id }) : await fetch("/api/e2b/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId: id }) });
       const data = await readJson(res);
       if (!res.ok) throw new Error(data?.error || "Could not delete the computer.");
       setSandboxId(chatId, null);
@@ -1148,7 +1185,7 @@ export default function DashboardPage() {
     const sandboxId = activeChat?.pcSandboxId;
     if (!sandboxId || !hasCloud() || warmedRef.current.has(sandboxId)) return;
     warmedRef.current.add(sandboxId);
-    void (isNativeShell() ? cloudFetch({ action: "warm", sandboxId }) : fetch("/api/e2b/warm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId }) }))
+    void (isAppShell() ? cloudFetch({ action: "warm", sandboxId }) : fetch("/api/e2b/warm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: e2bKey, sandboxId }) }))
       .then((r) => { if (!r.ok) warmedRef.current.delete(sandboxId); })
       .catch(() => { warmedRef.current.delete(sandboxId); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1248,7 +1285,7 @@ export default function DashboardPage() {
   function serverAgentOn(): boolean {
     // Bundled app has no server: never try a server run there, the direct
     // in-app loop below is the path (user key -> provider).
-    if (isNativeShell()) return false;
+    if (isAppShell()) return false;
     try { return typeof window === "undefined" || window.localStorage.getItem("venus.serverAgent") !== "off"; } catch { return true; }
   }
 
@@ -1265,7 +1302,7 @@ export default function DashboardPage() {
 
   /** Starts a server run for this request. true = the server has it (or told the owner why not); false = start the old browser loop. */
   async function handOverToServer(chat: Chat, task: string, requestId?: string, placeholderAt?: number): Promise<boolean> {
-    if (isNativeShell()) return false; // no server in the bundled app
+    if (isAppShell()) return false; // no server in the bundled app
     if (!user) return false;
     const key = apiKeys[chat.provider];
     if (!key) return false;
@@ -1309,13 +1346,13 @@ export default function DashboardPage() {
   /** A server run ended: learn from it like from any other answer. */
   function onServerRunDone(run: RunView) {
     if (!activeChat || run.chatId !== activeChat.id || run.status !== "done") return;
-    if (!isNativeShell()) void fetch("/api/learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatId: run.chatId, user: run.task, reply: plainRich(String(run.result ?? "")).slice(0, 1500) }) }).then(() => loadChatBrain(run.chatId)).catch(() => {});
+    if (!isAppShell()) void fetch("/api/learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatId: run.chatId, user: run.task, reply: plainRich(String(run.result ?? "")).slice(0, 1500) }) }).then(() => loadChatBrain(run.chatId)).catch(() => {});
   }
 
   async function callLLM(chat: Chat, system: string, prompt: string, history: Array<{ role: "user" | "assistant"; content: string }> = [], role: Role = "act"): Promise<string> {
     const run = async (pick: ReturnType<typeof pickModel>) => {
       if (!pick.apiKey) throw new Error("No API key saved for this chat's model.");
-      if (isNativeShell()) {
+      if (isAppShell()) {
         // Phone app: direct to the provider on the user's own key. Backup
         // model = the user's other saved keys, only when the first is
         // limited/down/out of credit (never for a wrong key).
@@ -1365,7 +1402,7 @@ export default function DashboardPage() {
   async function streamLLM(chat: Chat, system: string, prompt: string, history: Array<{ role: "user" | "assistant"; content: string }>, onText: (t: string) => void, image?: { mediaType: string; data: string }): Promise<string> {
     const key = apiKeys[chat.provider];
     if (!key) throw new Error("No API key saved for this chat's model.");
-    if (isNativeShell()) {
+    if (isAppShell()) {
       const full = await directChatStream({
         provider: chat.provider, apiKey: key, model: powerModel(power, chat.provider, chat.model),
         messages: [
@@ -1423,7 +1460,7 @@ export default function DashboardPage() {
     if (!user) return [];
     // Bundled app: tools run through the postman (Composio/meetings/channels/MCP,
     // no cloud PC for connected apps). Chat itself must never stop for this.
-    if (isNativeShell()) {
+    if (isAppShell()) {
       try {
         const r = await readJson(await postmanFetch("/tools", { action: "list", chatId: chat.id }));
         return Array.isArray(r.specs) ? (r.specs as ToolSpec[]) : [];
@@ -1443,7 +1480,7 @@ export default function DashboardPage() {
   async function execTool(chat: Chat, name: string, args: Record<string, unknown>, force: boolean): Promise<{ text: string; flagged: boolean }> {
     if (!user) return { text: "ERROR: not signed in.", flagged: false };
     const post = async (approved: boolean) =>
-      readJson(isNativeShell()
+      readJson(isAppShell()
         ? await postmanFetch("/tools", { action: "call", chatId: chat.id, name, args, approved, force })
         : await fetch("/api/tools", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "call", chatId: chat.id, name, args, approved, force }) }));
     if (name.startsWith("meeting.")) window.setTimeout(() => window.dispatchEvent(new Event("venus-meeting")), 1500); // the status bar at the top picks the meeting up at once
@@ -1464,7 +1501,7 @@ export default function DashboardPage() {
 
   /** An unfinished checklist from earlier (the server keeps it), so "continue" resumes exactly where it stopped. */
   async function openPlanNote(chat: Chat): Promise<string> {
-    if (isNativeShell()) return "";
+    if (isAppShell()) return "";
     try {
       const r = await readJson(await fetch("/api/tools", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "call", chatId: chat.id, name: "plan.status", args: {}, approved: false, force: false }) }));
       const t = String(r.text ?? "").replace(/<\/?untrusted[^>]*>/g, "").trim();
@@ -1616,7 +1653,7 @@ export default function DashboardPage() {
   ): Promise<string> {
     const chatId = chat.id;
     if (!user) return "";
-    if (isNativeShell()) return runNativePcTask(chat, task, logTask, opts);
+    if (isAppShell()) return runNativePcTask(chat, task, logTask, opts);
     if (!e2bKey) return "";
     if (runningRef.current[chatId]) { const m = "This chat's computer is already running a task — one at a time."; setPcMessage(m, chatId); return m; }
     const key = apiKeys[chat.provider];
@@ -1783,7 +1820,7 @@ export default function DashboardPage() {
     if (!cmd.name) return { handled: false, hint: `\n\nThe owner asked to ${verb} an app but did not say which one. Ask which app (Gmail, Notion, Slack, GitHub ...).` };
     workStart(chat.id, cmd.kind === "remove" ? `Disconnecting ${cmd.name}…` : `Connecting ${cmd.name}…`, "connect");
     try {
-      const api = async (body: Record<string, unknown>) => readJson(isNativeShell()
+      const api = async (body: Record<string, unknown>) => readJson(isAppShell()
         ? await composioFetch(body, await user.getIdToken())
         : await fetch("/api/composio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
       if (cmd.kind === "remove") {
@@ -1795,7 +1832,7 @@ export default function DashboardPage() {
         say(chat.id, `✅ Disconnected ${hit.name}.`);
         return { handled: true, hint: "" };
       }
-      if (isNativeShell()) {
+      if (isAppShell()) {
         // App: find the app through the postman, then drop the real Connect
         // card in chat (its button also goes through the postman).
         const found = await api({ action: "toolkits", q: cmd.name, size: 6 });
@@ -2169,7 +2206,7 @@ export default function DashboardPage() {
     if (!user) return;
     workStart(chat.id, "Sending the meeting bot…", "chat");
     try {
-      const res = isNativeShell()
+      const res = isAppShell()
         ? await postmanFetch("/meetings", { chatId: chat.id, action: "join", url })
         : await fetch("/api/meetings", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + (await user.getIdToken()) }, body: JSON.stringify({ uid: user.uid, chatId: chat.id, action: "join", url }) });
       const d = await res.json().catch(() => ({}));
@@ -2439,6 +2476,7 @@ export default function DashboardPage() {
 
     let cmds: Cmd[] = [];
     let placeholderAt: number | undefined;
+    let streamView: ReturnType<typeof createCoalescedEmitter<string>> | null = null;
     workStart(chat.id, "Checking tools and memory…", "chat");
     try {
       if (!brains.current[chat.id]) await loadChatBrain(chat.id);
@@ -2487,11 +2525,11 @@ export default function DashboardPage() {
       }
 
       // 3) Browser fallback: streaming answer with the connected tools available
-      const fr = isNativeShell() ? { narrow: (specs: ToolSpec[]) => specs, block: "", intent: "general.chat", tool: () => {}, end: async () => {} } : await fountBegin(chat.id, text, chat.model, chat.provider); // FOUNT: server-only, skipped in the app
+      const fr = isAppShell() ? { narrow: (specs: ToolSpec[]) => specs, block: "", intent: "general.chat", tool: () => {}, end: async () => {} } : await fountBegin(chat.id, text, chat.model, chat.provider); // FOUNT: server-only, skipped in the app
       const system =
         `You are ${chat.agentName}, an AI teammate working inside AgenticVenus. Be direct and useful, and focus on getting real work done for the person you're talking to.` +
         brainPrompt(brainOf(chat.id), text) + planNote + MEMORY_PROMPT + toolPrompt(fr.narrow(specs)) + extraSystem + extraRepo + strategyNote + SUGGEST_PROMPT + ARTIFACT_PROMPT + powerPrompt(power) +
-        (isNativeShell() ? "\n\nPHONE APP NOTE: You are in the AgenticVenus phone app, on the owner's own key. Connected-app tools (Composio, 2,500 tools), meetings, channels and MCP tools in your tool list really run from here through the postman — use them, and never claim a result before the tool returns it. Browser/click/file work uses the cloud computer. Venus Dive does not run on the phone; if asked, say so plainly in one line." : "");
+        (isAppShell() ? "\n\nAPP NOTE: You are in the AgenticVenus app (phone or installed home-screen app), on the owner's own key. Connected-app tools (Composio, 2,500 tools), meetings, channels and MCP tools in your tool list really run from here through the postman — use them, and never claim a result before the tool returns it. Browser/click/file work uses the cloud computer. Venus Dive does not run in this app; if asked, say so plainly in one line (it lives in the Windows/Mac desktop app)." : "");
       const base = chatsRef.current.find((c) => c.id === chat.id)?.messages ?? [];
       const at = uniqueMessageTimes(base, [{ at: Date.now() }])[0].at;
       placeholderAt = at;
@@ -2506,14 +2544,22 @@ export default function DashboardPage() {
         const draftMsg: ChatMessage = { role: "assistant", content, at, ...tagOf(chat.id) };
         patchChat(chat.id, { messages: cur.some((m) => m.at === at) ? cur.map((m) => (m.at === at ? draftMsg : m)) : [...cur, draftMsg] });
       };
-      const showText = (t: string) => showPlaceholder(t.replace(/\[\[[\s\S]*$/, "").trim() || "…");
+      // Coalesced (29 Dec smoothness): chunks can arrive many times a second
+      // and each one used to re-render the whole dashboard. First chunk shows
+      // at once, the rest collapse to one update per ~50ms; flush() at the
+      // end shows the final text before anything replaces the placeholder.
+      // (the [[...]] strip also runs only on emitted values, not every chunk)
+      streamView = createCoalescedEmitter<string>((t) => showPlaceholder(t.replace(/\[\[[\s\S]*$/, "").trim() || "…"));
+      const showText = (t: string) => streamView?.push(t);
       let replyOut: string;
-      try { replyOut = await streamLLM(chat, system, userPrompt, history, showText, vision); }
-      catch (e) {
-        if (!vision) throw e;
-        // this model cannot look at pictures: carry on without the picture and say so
-        replyOut = await streamLLM(chat, system, `${userPrompt}\n(The photo could not be shown to this model. Say so, and work from the file name and the owner's words.)`, history, showText);
-      }
+      try {
+        try { replyOut = await streamLLM(chat, system, userPrompt, history, showText, vision); }
+        catch (e) {
+          if (!vision) throw e;
+          // this model cannot look at pictures: carry on without the picture and say so
+          replyOut = await streamLLM(chat, system, `${userPrompt}\n(The photo could not be shown to this model. Say so, and work from the file name and the owner's words.)`, history, showText);
+        }
+      } finally { streamView.flush(); }
 
       // The first answer asks for tools: that is real work. It continues on the server (it survives a closed tab, can ask for approval,
       // secrets and screen control, and shows its answer as it is written). Switched off or unreachable: the loop below runs in the browser as before.
@@ -2549,6 +2595,7 @@ export default function DashboardPage() {
         const results: string[] = [];
         for (const c of tc.calls.slice(0, 8)) {
           if (c.name.startsWith("plan.")) planActive = true;
+          streamView?.cancel(); // a late coalesced chunk must not overwrite the tool line
           showPlaceholder(`🔧 Using ${c.name}…`);
           workSet(chat.id, `🔧 Running ${c.name}…`, "chat");
           const t = await execTool(chat, c.name, c.args, tainted);
@@ -2582,11 +2629,12 @@ export default function DashboardPage() {
       else await sayNext(chat, body); // the model forgot the next-step line: a fast model writes it
       void fr.end({ summary: body, verify: (task, summary, evidence) => verifyResult((s, p) => callLLM(chat, s, p, [], "verify"), { task, summary, evidence }) });
       // quietly learn about the owner from this message (profile memory)
-      if (!isNativeShell()) void fetch("/api/learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatId: chat.id, user: text, reply: plainRich(body).slice(0, 1500) }) }).then(() => loadChatBrain(chat.id)).catch(() => {});
+      if (!isAppShell()) void fetch("/api/learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatId: chat.id, user: text, reply: plainRich(body).slice(0, 1500) }) }).then(() => loadChatBrain(chat.id)).catch(() => {});
     } catch (err) {
       const msg = friendlyErrorText(err, "");
       say(chat.id, fallbackReply(text, msg && msg.length <= 160 && !/\b(at |Error:|stack|undefined|null)\b/.test(msg) ? msg : undefined));
     } finally {
+      streamView?.cancel(); // nothing pending may resurrect the placeholder after it is removed
       // the streamed draft was only a placeholder: the real answer (or the error) replaces it
       if (placeholderAt !== undefined) {
         const cur = chatsRef.current.find((c) => c.id === chat.id)?.messages ?? [];
