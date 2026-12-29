@@ -13,6 +13,8 @@ import BrandLogo from "@/components/rich/BrandLogo";
 import { brandByName } from "@/lib/brand-logos";
 import { SETUP_TOOLS, connectedSetupTools, firstTaskForTool, type SetupTool } from "@/lib/setup-minute-core";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { isDesktopShell } from "@/lib/app-home";
+import { openConnectSignIn } from "@/lib/auth-providers";
 
 type Card = { id: string; title: string; why: string; status: string; score?: number };
 
@@ -102,7 +104,8 @@ export default function SetupTools({
   async function connect(tool: SetupTool) {
     if (busy || connected.includes(tool.id)) return;
     setBusy(tool.id); setErr("");
-    const w = window.open("", "_blank"); // opened first so the browser does not block it
+    // PC app: no blank pre-opened window (black window, 29 Dec).
+    const w = isDesktopShell() ? null : window.open("", "_blank"); // opened first so the browser does not block it
     try {
       const r = await call("/api/composio", { action: "connect", app: tool.slug, scope: "universal" });
       if (r.noAuth || !r.url) {
@@ -111,7 +114,8 @@ export default function SetupTools({
         await refresh(true);
         void showFirstCard(tool);
       } else {
-        if (w) w.location.href = r.url; else window.location.assign(r.url);
+        if (w) w.location.href = r.url;
+        else if (!(await openConnectSignIn(r.url))) window.location.assign(r.url);
         setWaiting((x) => (x.includes(tool.id) ? x : [...x, tool.id]));
       }
     } catch (e) {

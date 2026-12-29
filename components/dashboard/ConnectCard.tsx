@@ -11,8 +11,8 @@ export type { ConnectCardData } from "@/lib/connect-card-core";
 export { extractConnectCards } from "@/lib/connect-card-core";
 import type { ConnectCardData } from "@/lib/connect-card-core";
 import { friendlyErrorText } from "@/lib/friendly-error";
-import { openExternalFullPage, openExternalPage } from "@/lib/auth-providers";
-import { isNativeShell } from "@/lib/app-home";
+import { openConnectSignIn, openExternalFullPage } from "@/lib/auth-providers";
+import { isDesktopShell, isNativeShell } from "@/lib/app-home";
 import { composioFetch } from "@/lib/postman-client";
 import { auth } from "@/lib/firebase";
 import RoutineSuggestCard from "@/components/dashboard/RoutineSuggestCard";
@@ -81,12 +81,15 @@ export default function ConnectCard({ card }: { card: ConnectCardData }) {
     // working keyboard (a sheet there may never show one). Browser: new tab,
     // opened inside the tap so it is never popup-blocked.
     const fullPage = openExternalFullPage();
-    const w = fullPage ? null : window.open("", "_blank");
+    // PC app: no blank pre-opened window (it turned black, 29 Dec);
+    // sign-in opens in the system browser, this card polls by itself.
+    const w = fullPage || isDesktopShell() ? null : window.open("", "_blank");
     try {
       const r = await api({ action: "connect", app: card.app, chatId: card.chatId, scope: "chat" });
       if (!r.url) throw new Error("No sign-in link came back.");
       if (fullPage) window.location.assign(r.url);
-      else if (w) w.location.href = r.url; else window.location.assign(r.url);
+      else if (w) w.location.href = r.url;
+      else if (!(await openConnectSignIn(r.url))) window.location.assign(r.url);
       setClicked(true);
     } catch (e) { w?.close(); setErr(friendlyErrorText(e, "Could not start the sign-in.")); }
     setBusy(false);

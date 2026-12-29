@@ -16,6 +16,10 @@ if (ownPage) contextBridge.exposeInMainWorld("venusDesktop", {
   takeLoginToken: () => ipcRenderer.invoke("venus:takeLoginToken"),
   // Start-up screen Retry: really restarts the bundled local server.
   retryStart: () => ipcRenderer.invoke("venus:retryStart"),
+  // Connector sign-in (Gmail etc.): opens the https link in the system
+  // browser. Main re-validates https-only; the app polls the connection
+  // state, so finishing there turns the connector green here.
+  openExternal: (url) => ipcRenderer.invoke("venus:openExternal", String(url)),
   // "Continue with Google / Apple / GitHub" needs no bridge: sign-in
   // is a full page inside the app window (28 Dec), never Edge/Chrome.
   // Sign in with ChatGPT without copy-paste: the app catches OpenAI's redirect on this PC. Resolves { ok, callback } or { ok:false, error, fallback }.

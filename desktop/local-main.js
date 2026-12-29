@@ -210,6 +210,10 @@ const AUTH_POPUP_HOSTS = [
   /^accounts\.youtube\.com$/i,
   /^appleid\.apple\.com$/i,
   /(^|\.)github\.com$/i,
+  // Composio's connect journey (backend/connect.composio.dev) may pass
+  // through a child window from older renderer code: let it navigate
+  // instead of silently stopping on a black blank page (29 Dec).
+  /(^|\.)composio\.dev$/i,
 ];
 function isAuthPopupUrl(url) {
   try {
@@ -229,6 +233,20 @@ function registerBridge() {
   ipcMain.on("venus:localKey", (e) => { e.returnValue = null; });
   ipcMain.handle("venus:takeLoginToken", () => null);
   ipcMain.handle("venus:retryStart", () => boot());
+  // Connector sign-in goes to the system browser (Google refuses OAuth
+  // in embedded windows, and a pre-opened blank child window pointed at
+  // Composio was silently navigation-blocked into a black window —
+  // Prince's 29 Dec photo). https only, own page only.
+  ipcMain.handle("venus:openExternal", async (e, url) => {
+    if (!win || win.isDestroyed() || e.sender !== win.webContents) return { ok: false };
+    try {
+      const u = new URL(String(url || ""));
+      if (u.protocol !== "https:") return { ok: false };
+      log("connector sign-in opened in system browser: " + u.hostname);
+      await shell.openExternal(u.href);
+      return { ok: true };
+    } catch { return { ok: false }; }
+  });
   ipcMain.handle("venus:chatgptSignIn", () => ({ ok: false, fallback: true, error: "ChatGPT sign-in is not available in this build yet. Use an API key, or sign in on the website." }));
   ipcMain.handle("venus:chatgptCancel", () => ({ ok: true }));
   ipcMain.handle("venus:openAgents", () => ({ ok: false, error: "Local coding agents are not available in this build yet." }));
@@ -303,7 +321,9 @@ function openMain() {
       log("sign-in popup requested");
       return { action: "allow", overrideBrowserWindowOptions: {
         width: 520, height: 680, minWidth: 380, minHeight: 480,
-        title: "Sign in — AgenticVenus", backgroundColor: "#0e0e0e", autoHideMenuBar: true,
+        // White, not black: sign-in pages are white, so a loading or
+        // blocked page must never read as a black window (29 Dec).
+        title: "Sign in — AgenticVenus", backgroundColor: "#ffffff", autoHideMenuBar: true,
         icon: path.join(__dirname, "build", "icon.png"),
         webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
       } };
@@ -364,10 +384,19 @@ function openMain() {
     child.show();
     child.focus();
     child.on("page-title-updated", (e) => e.preventDefault());
-    child.webContents.setWindowOpenHandler(({ url }) =>
-      isAuthPopupUrl(url) ? { action: "allow" } : { action: "deny" });
+    child.webContents.setWindowOpenHandler(({ url }) => {
+      if (isAuthPopupUrl(url)) return { action: "allow" };
+      // Never a silent dead end: anything else https continues in the
+      // system browser, where provider OAuth actually works.
+      if (/^https:\/\//i.test(url)) void shell.openExternal(url);
+      return { action: "deny" };
+    });
     child.webContents.on("will-navigate", (e, url) => {
-      if (!isAuthPopupUrl(url)) { e.preventDefault(); log("popup navigation outside auth stopped inside app"); }
+      if (!isAuthPopupUrl(url)) {
+        e.preventDefault();
+        log("popup navigation outside auth sent to system browser");
+        if (/^https:\/\//i.test(url)) void shell.openExternal(url);
+      }
     });
     child.webContents.on("render-process-gone", (_e, d) => {
       log(`sign-in popup renderer gone: ${d && d.reason}`);

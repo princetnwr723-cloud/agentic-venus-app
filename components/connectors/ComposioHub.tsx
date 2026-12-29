@@ -9,7 +9,8 @@ import { Check, ChevronLeft, ChevronRight, ExternalLink, Eye, LoaderCircle, Penc
 import AppLogo from "./AppLogo";
 import RoutineSuggestCard from "@/components/dashboard/RoutineSuggestCard";
 import { friendlyErrorText } from "@/lib/friendly-error";
-import { isAppShell } from "@/lib/app-home";
+import { isAppShell, isDesktopShell } from "@/lib/app-home";
+import { openConnectSignIn } from "@/lib/auth-providers";
 import { composioFetch } from "@/lib/postman-client";
 import {
   EMPTY_CONNECTORS_PAGE, EMPTY_CONNECTORS_STATE, normalizeConnectorTools,
@@ -170,7 +171,11 @@ export default function ComposioHub({
 
   async function connect(app: Toolkit) {
     setBusy(app.slug); setErr(""); setNote("");
-    const w = app.noAuth ? null : window.open("", "_blank"); // opened first so the browser does not block it (no-auth apps have no sign-in page)
+    // PC app: never pre-open a blank window — it became the black
+    // "Sign in" window (29 Dec). Sign-in opens in the system browser
+    // once the link arrives. Browser tab: opened first so it is not
+    // popup-blocked (no-auth apps have no sign-in page).
+    const w = app.noAuth || isDesktopShell() ? null : window.open("", "_blank");
     try {
       const r = await call<{ url?: unknown; noAuth?: unknown; ok?: unknown }>({ action: "connect", app: app.slug, scope: mode === "chat" ? "chat" : "universal" });
       if (r.noAuth === true) {
@@ -181,9 +186,10 @@ export default function ComposioHub({
         return;
       }
       if (typeof r.url !== "string" || !/^https:\/\//.test(r.url)) throw new Error("Could not start the sign-in. Try again.");
-      if (w) w.location.href = r.url; else window.location.assign(r.url);
+      if (w) w.location.href = r.url;
+      else if (!(await openConnectSignIn(r.url))) window.location.assign(r.url);
       setWatch((x) => (x.includes(app.slug) ? x : [...x, app.slug]));
-      setNote(`Finish signing in to ${app.name} in the new tab. This page updates by itself.`);
+      setNote(`Finish signing in to ${app.name} in your browser, then come back here. This page updates by itself.`);
       void refresh(true);
     } catch (e) { w?.close(); setErr(friendlyErrorText(e, "Could not start the sign-in.")); }
     setBusy("");
@@ -368,7 +374,7 @@ export default function ComposioHub({
                       {watch.includes(open.slug) ? "Waiting for sign-in…" : open.noAuth ? `Turn on ${open.name}` : `Connect ${open.name}`}
                     </button>
                     <p className="mt-3 text-xs leading-relaxed text-muted">
-                      {open.noAuth ? `${open.name} needs no sign-in or password.` : open.managed ? `You sign in on ${open.name}'s own page in a new tab. Your password never reaches AgenticVenus.` : `${open.name} may ask for your own app credentials on the sign-in page.`}
+                      {open.noAuth ? `${open.name} needs no sign-in or password.` : open.managed ? `You sign in on ${open.name}'s own page in your browser. Your password never reaches AgenticVenus.` : `${open.name} may ask for your own app credentials on the sign-in page.`}
                       {" "}{mode === "chat" ? `It will be on for ${chatName || "this chat"} right away.` : "It will be on for all your chats right away."}
                     </p>
                   </div>

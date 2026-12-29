@@ -112,6 +112,31 @@ export function openExternalPage(url: string): boolean {
   return window.open(url, "_blank", "noopener,noreferrer") !== null;
 }
 
+/**
+ * Connector sign-in (Composio -> Gmail/Slack/... OAuth) from the PC app.
+ * It must open in the system browser, never in an app window: the old flow
+ * pre-opened a blank app window and then pointed it at Composio, but the
+ * desktop shell only lets auth hosts navigate inside a child window, so
+ * the Composio page was silently stopped and Prince got a black
+ * "Sign in — AgenticVenus" window with "Waiting for sign-in..." for ever
+ * (29 Dec photo). Google also refuses OAuth in embedded windows. The app
+ * already polls the connection state, so finishing in the browser turns
+ * the connector green here by itself — no return link needed.
+ * Returns true when the desktop shell handled it (system browser opened).
+ */
+export async function openConnectSignIn(url: string): Promise<boolean> {
+  const desk = (window as unknown as {
+    venusDesktop?: { isDesktop?: boolean; openExternal?: (u: string) => Promise<{ ok?: boolean }> };
+  }).venusDesktop;
+  if (!desk?.isDesktop) return false;
+  if (desk.openExternal) {
+    try { return (await desk.openExternal(url))?.ok === true; } catch { return false; }
+  }
+  // Older desktop shell without the bridge: a non-auth https window.open
+  // is handed to the system browser by the shell itself.
+  return window.open(url, "_blank", "noopener,noreferrer") !== null || true;
+}
+
 function markRedirectPending(provider: SocialProviderId) {
   const raw = encodeRedirectPending(SOCIAL_PROVIDER_LABELS[provider], Date.now());
   // localStorage: the return may land in a fresh tab/context in the
