@@ -10,9 +10,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # version pin + github-token: "latest" bina token ke GitHub rate
+      # limit par atakta tha (29 Dec run #9 fail). Abb dobara nahi atkega.
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 2.122.0
+          github-token: ${{ github.token }}
       - name: Deploy postman function
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
