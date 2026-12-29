@@ -525,9 +525,24 @@ async function cxCached(key, ttlMs, load) {
 }
 const cxDrop = (prefix) => { for (const k of [...cxCache.keys()]) if (k.startsWith(prefix)) cxCache.delete(k); };
 function cxError(message, status = 502) { const e = new Error(message); e.status = status; return e; }
+/** Composio 401 = key invalid/revoked; 403 = key lacks permission (scoped or
+ * organization key, wrong project). They are different fixes, so never merge
+ * them into one "key rejected" line, and never name a secret/env var in text
+ * the model or the screen can repeat (29 Dec: agent told the owner the secret
+ * name). The upstream message is kept (sanitized) so the owner screen and the
+ * logs show the real reason instead of a guess. */
+export function composioRefusedMessage(status, upstream = "") {
+  const detail = str(upstream).replace(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g, "the service key")
+    .replace(/\S{40,}/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
+  const tail = detail ? ` (${status}: ${detail})` : ` (${status})`;
+  return status === 403
+    ? `Connected apps are paused: the connected-apps key does not have permission for this${tail}. Owner: use a full project API key from the same Composio project (not a scoped or organization key), then try again. Do not name any secret or environment variable to the user.`
+    : `Connected apps are paused: the connected-apps service refused its key${tail}. Owner: replace it with a full project API key from the same Composio project, then try again. Do not name any secret or environment variable to the user.`;
+}
+const cxNotSetUp = "Connected apps are not set up yet. Owner: add the connected-apps key in the postman secrets, then try again. Do not name any secret or environment variable to the user.";
 async function cxApi(env, path, o = {}) {
   const key = str(env.COMPOSIO_API_KEY).trim();
-  if (!key) throw cxError("Connectors are not set up yet. Owner: add the COMPOSIO_API_KEY secret in Supabase Edge Function secrets.", 503);
+  if (!key) throw cxError(cxNotSetUp, 503);
   const base = str(env.COMPOSIO_BASE_URL || "https://backend.composio.dev/api/v3").replace(/\/+$/, "");
   const url = new URL(base + path);
   for (const [k, v] of Object.entries(o.query ?? {})) {
@@ -548,8 +563,13 @@ async function cxApi(env, path, o = {}) {
     let j = null;
     try { j = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
     if (!res.ok) {
-      if (res.status === 401 || res.status === 403) throw cxError("Composio rejected the API key. Check COMPOSIO_API_KEY in the postman secrets.");
       const msg = str(j?.error?.message ?? j?.message ?? j?.error ?? text).slice(0, 200);
+      if (res.status === 401 || res.status === 403) {
+        console.error("composio refused", res.status, path, msg.slice(0, 160));
+        const e = cxError(composioRefusedMessage(res.status, msg), 502);
+        e.code = "composio_key_refused"; e.upstreamStatus = res.status;
+        throw e;
+      }
       throw cxError(msg ? `Composio: ${msg}` : "Composio request failed. Try again.", res.status === 404 ? 404 : 502);
     }
     return j;
@@ -791,7 +811,7 @@ async function handleComposio(env, req) {
       const apps = (await cxAllToolkits(env)).filter((t) => wanted.has(t.slug));
       return json({ ...base, connected, waiting, universal, chat, auto, apps });
     }
-    if (!isConfigured) return bad("Connectors are not set up yet. Owner: add the COMPOSIO_API_KEY secret in Supabase Edge Function secrets.", 503);
+    if (!isConfigured) return bad(cxNotSetUp, 503);
     if (action === "toolkits") {
       let only;
       if (b.filter === "connected") {
@@ -2674,7 +2694,7 @@ async function handleTools(env, req) {
       const approved = b.approved === true, force = b.force === true;
       let r;
       if (name.startsWith("composio.") || name.startsWith("composio_")) {
-        if (!str(env.COMPOSIO_API_KEY).trim()) r = { ok: false, text: "Connectors are not set up yet. Owner: add COMPOSIO_API_KEY in Supabase Edge Function secrets." };
+        if (!str(env.COMPOSIO_API_KEY).trim()) r = { ok: false, text: cxNotSetUp };
         else r = await cxRunTool(env, uid, chatId, name, args, approved, force);
       } else if (name === "meeting.join") {
         if (approvalNeeded("write", approved, force, false))
@@ -6361,13 +6381,37 @@ export function routePath(pathname) {
   const p = str(pathname).replace(/^.*\/functions\/v1\/postman(?=\/|$)/, "").replace(/^\/postman(?=\/|$)/, "");
   return p === "" ? "/" : p;
 }
+let cxKeyCheckCache = { at: 0, v: null };
+/** Live key probe for /health?check=composio (cached 60s): presence in
+ * `configured` only proves a value exists, not that Composio accepts it.
+ * Read-only probe; reports accepted / refused_401 / refused_403 so a replaced
+ * key can be verified without the owner's login. Never returns the key. */
+export async function composioKeyCheck(env, now = Date.now()) {
+  if (!str(env.COMPOSIO_API_KEY).trim()) return { composioKey: "not_configured" };
+  if (cxKeyCheckCache.v && now - cxKeyCheckCache.at < 60_000) return cxKeyCheckCache.v;
+  let v;
+  try {
+    await cxApi(env, "/toolkits", { query: { limit: 1 }, timeout: 10_000 });
+    v = { composioKey: "accepted" };
+  } catch (e) {
+    v = e?.code === "composio_key_refused"
+      ? { composioKey: `refused_${e.upstreamStatus}`, detail: str(e.message).slice(0, 240) }
+      : { composioKey: "unreachable", detail: str(e?.message || "").slice(0, 160) };
+  }
+  cxKeyCheckCache = { at: now, v };
+  return v;
+}
 export async function handleRequest(req, env) {
   const path = routePath(new URL(req.url).pathname);
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   // Heartbeat for the free-plan pause rule; never blocks the real answer.
   touchActivity(env).catch(() => {});
   try {
-    if (path === "/health") return json({ ok: true, role: "postman", host: "supabase", configured: configured(env) });
+    if (path === "/health") {
+      const check = new URL(req.url).searchParams.get("check");
+      const checks = check === "composio" ? await composioKeyCheck(env) : undefined;
+      return json({ ok: true, role: "postman", host: "supabase", configured: configured(env), ...(checks ? { checks } : {}) });
+    }
     if (path === "/checkout" && req.method === "POST") return await handleCheckout(env, req);
     if (path === "/billing/state" && req.method === "POST") return await handleState(env, req);
     if (path === "/billing/portal" && req.method === "POST") {

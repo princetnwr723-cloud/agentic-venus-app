@@ -9,9 +9,12 @@
 export type FriendlyKind =
   | "hydration" | "chunk" | "pc_off" | "pc_gone" | "offline" | "network" | "auth"
   | "rate_limit" | "provider_limit" | "no_credit" | "not_connected" | "timeout"
-  | "too_large" | "not_found" | "blocked" | "unknown";
+  | "too_large" | "not_found" | "blocked" | "connected_apps_paused" | "unknown";
 
 const RULES: Array<[FriendlyKind, RegExp]> = [
+  // connected-apps service key refused / not set up: calm owner sentence,
+  // never the secret or environment-variable name (29 Dec photo)
+  ["connected_apps_paused", /connected apps are (paused|not set up)|composio rejected|rejected the api key|service key|postman secrets|supabase edge function secrets/i],
   // React hydration / render mismatches and minified React errors (#425 etc.)
   ["hydration", /minified react error|hydration|did not match|text content does not match|server rendered|client rendered|react error #\d+/i],
   ["chunk", /chunkloaderror|loading chunk|dynamically imported module|importing a module script|failed to fetch dynamically/i],
@@ -19,7 +22,7 @@ const RULES: Array<[FriendlyKind, RegExp]> = [
   ["pc_gone", /sandbox_gone|sandbox (not found|expired|does not exist)|computer (has )?expired|old computer/i],
   ["pc_off", /(sandbox|computer|browser|pc|desktop|session).{0,40}(paused|asleep|sleeping|stopped|closed|not running|offline|disconnected|not started)|paused.{0,20}(sandbox|computer|browser)|no computer yet|computer is off/i],
   ["offline", /\boffline\b|no internet|internet (connection )?(lost|dropped|unavailable)/i],
-  ["auth", /server auth is not configured|FIREBASE_[A-Z_]+|postman environment|\b401\b|unauthori[sz]ed|token (expired|invalid|revoked)|session (missing|expired)|sign[- ]?in again|login (expired|is no longer valid)|invalid[_ ]api[_ ]key|api key not valid|permission[_ -]denied|firestore[\/-]permission|insufficient permissions|auth\//i],
+  ["auth", /\b401\b|unauthori[sz]ed|token (expired|invalid|revoked)|session (missing|expired)|sign[- ]?in again|login (expired|is no longer valid)|invalid[_ ]api[_ ]key|api key not valid|permission[_ -]denied|firestore[\/-]permission|insufficient permissions|auth\//i],
   ["no_credit", /insufficient[_ ](quota|balance|funds)|credit balance|out of credits?|no credits? (left|remaining)|payment required|\b402\b/i],
   ["provider_limit", /usage limit|quota exceeded|exceeded your current quota|spend limit|monthly limit|billing/i],
   ["rate_limit", /\b429\b|rate[_ -]?limit|too many requests|resource[_ ]exhausted|requests per (minute|second)/i],
@@ -52,12 +55,13 @@ const SENTENCE: Record<FriendlyKind, string> = {
   too_large: "That was too big to send. Please send a smaller file or a shorter message.",
   not_found: "That could not be found. It may have been moved or deleted.",
   blocked: "That action is not allowed for this account.",
+  connected_apps_paused: "Connected apps are paused right now. The owner needs to refresh the connected-apps key, then try again — your chats and work are safe.",
   unknown: "Something went wrong. Please try again in a moment — your work is safe.",
 };
 
 /** Text that must never be shown as-is: codes, stacks, JSON, ids, jargon, minified errors. */
 const TECHNICAL =
-  /minified react|react error #|hydration|chunkload|stack|undefined|\[object|nan\b|request_id|traceback|at\s+\S+\.(ts|tsx|js|mjs):\d+|\b[45]\d\d\b\s*[:(]|\{[^{}]*"[^"]+"\s*:|https?:\/\/\S{40,}|firestore\/|sandbox[_ -](gone|id)|webhook|bearer|jwt|FIREBASE_[A-Z_]+|server auth is not configured|postman environment|exception|errno|econn|enotfound|sql|postgres|next\.js|webpack|module not found|cannot read propert|is not a function|typeerror|referenceerror|syntaxerror/i;
+  /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){1,}\b|minified react|react error #|hydration|chunkload|stack|undefined|\[object|nan\b|request_id|traceback|at\s+\S+\.(ts|tsx|js|mjs):\d+|\b[45]\d\d\b\s*[:(]|\{[^{}]*"[^"]+"\s*:|https?:\/\/\S{40,}|firestore\/|sandbox[_ -](gone|id)|webhook|bearer|jwt|exception|errno|econn|enotfound|sql|postgres|next\.js|webpack|module not found|cannot read propert|is not a function|typeerror|referenceerror|syntaxerror/i;
 
 export function isTechnical(text: string): boolean {
   const t = String(text ?? "").trim();

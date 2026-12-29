@@ -9,7 +9,7 @@ import { Check, ChevronLeft, ChevronRight, ExternalLink, Eye, LoaderCircle, Penc
 import AppLogo from "./AppLogo";
 import RoutineSuggestCard from "@/components/dashboard/RoutineSuggestCard";
 import { friendlyErrorText } from "@/lib/friendly-error";
-import { isNativeShell } from "@/lib/app-home";
+import { isAppShell } from "@/lib/app-home";
 import { composioFetch } from "@/lib/postman-client";
 import {
   EMPTY_CONNECTORS_PAGE, EMPTY_CONNECTORS_STATE, normalizeConnectorTools,
@@ -74,7 +74,7 @@ export default function ComposioHub({
     // COMPOSIO_API_KEY as a Supabase secret. Only the action/app/chat id —
     // never a user API key, chat content or agent work. Website: /api as before.
     const payload = { ...body, chatId };
-    const res = isNativeShell()
+    const res = isAppShell()
       ? await composioFetch(payload, token)
       : await fetch("/api/composio", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(payload) });
     const d = await res.json().catch(() => ({}));
@@ -262,7 +262,7 @@ export default function ComposioHub({
       {!st.configured && (
         <div className="mb-5 rounded-2xl border border-gold/40 bg-goldSoft p-4 text-sm text-ink">
           <p className="font-medium">Connectors are not set up yet</p>
-          <p className="mt-1 text-muted">Owner: add the <code className="rounded bg-panel2 px-1.5 py-0.5 text-xs text-ink">COMPOSIO_API_KEY</code> secret in Supabase (Edge Functions → Secrets) — on the website, add it to the app environment instead. Then every app below can be connected.</p>
+          <p className="mt-1 text-muted">Owner: add the connected-apps key in Supabase (Edge Functions → Secrets) — on the website, add it to the app environment instead. Then every app below can be connected.</p>
         </div>
       )}
 

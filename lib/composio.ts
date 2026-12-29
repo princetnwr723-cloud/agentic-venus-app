@@ -21,7 +21,7 @@ type Q = Record<string, string | number | boolean | string[] | undefined>;
 
 async function cx<T = any>(path: string, o: { method?: string; query?: Q; body?: unknown; timeout?: number } = {}): Promise<T> {
   const key = (process.env.COMPOSIO_API_KEY || "").trim();
-  if (!key) throw new ComposioError("Composio is not set up yet: add COMPOSIO_API_KEY to the environment variables and redeploy.", 503);
+  if (!key) throw new ComposioError("Connected apps are not set up yet. Owner: add the connected-apps key, then try again. Do not name any secret or environment variable to the user.", 503);
   const url = new URL(BASE + path);
   for (const [k, v] of Object.entries(o.query ?? {})) {
     if (v === undefined || v === "") continue;
@@ -43,7 +43,12 @@ async function cx<T = any>(path: string, o: { method?: string; query?: Q; body?:
     try { json = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
     if (!res.ok) {
       const msg = String(json?.error?.message ?? json?.message ?? json?.error ?? text ?? "").slice(0, 300);
-      if (res.status === 401 || res.status === 403) throw new ComposioError("Composio rejected the API key. Check COMPOSIO_API_KEY.", 502);
+      if (res.status === 401 || res.status === 403) {
+        const detail = msg.replace(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g, "the service key").slice(0, 160);
+        throw new ComposioError(res.status === 403
+          ? `Connected apps are paused: the connected-apps key does not have permission for this (403${detail ? ": " + detail : ""}). Owner: use a full project API key from the same Composio project (not a scoped or organization key), then try again. Do not name any secret or environment variable to the user.`
+          : `Connected apps are paused: the connected-apps service refused its key (401${detail ? ": " + detail : ""}). Owner: replace it with a full project API key from the same Composio project, then try again. Do not name any secret or environment variable to the user.`, 502);
+      }
       throw new ComposioError(`Composio: ${msg || "HTTP " + res.status}`, res.status === 404 ? 404 : 502);
     }
     return json as T;

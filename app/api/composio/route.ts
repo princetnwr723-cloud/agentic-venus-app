@@ -41,7 +41,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ...base, connected, waiting, universal, chat, auto, apps });
     }
 
-    if (!configured) return bad("Composio is not set up yet. Add COMPOSIO_API_KEY to the environment variables and redeploy.", 503);
+    if (!configured) return bad("Connected apps are not set up yet. Owner: add the connected-apps key, then try again.", 503);
 
     if (action === "toolkits") {
       let only: string[] | undefined;

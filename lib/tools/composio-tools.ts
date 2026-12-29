@@ -43,7 +43,7 @@ export async function composioSpecs(c: Conn, uid?: string): Promise<{ specs: Too
   const errors: string[] = [];
   const apps = enabledApps(c);
   const state = new Map<string, ConnectedApp>();
-  if (!composioConfigured()) return { specs, errors: apps.length ? ["composio — COMPOSIO_API_KEY is not set on the server"] : errors, apps: [] };
+  if (!composioConfigured()) return { specs, errors: apps.length ? ["composio — connected apps are not set up yet; do not name any secret or environment variable to the user"] : errors, apps: [] };
   let live = apps;
   if (uid) {
     try {
@@ -133,7 +133,7 @@ async function search(args: Record<string, unknown>, c: Conn): Promise<ToolResul
 
 async function connect(args: Record<string, unknown>, c: Conn, ctx: ToolCtx | undefined): Promise<ToolResult> {
   if (!ctx) return fail("No signed-in owner for this call.");
-  if (!composioConfigured()) return fail("Composio is not set up on this server (COMPOSIO_API_KEY is missing). Tell the owner to add it in the environment variables and redeploy.");
+  if (!composioConfigured()) return fail("Connected apps are not set up yet. Tell the owner plainly that connected apps need attention; do not name any secret or environment variable.");
   const q = String(args.app ?? args.name ?? "").trim();
   if (!q) return fail('app is required, e.g. {"app":"gmail"}.');
   const t = await findApp(q);
