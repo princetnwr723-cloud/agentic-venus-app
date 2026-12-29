@@ -342,13 +342,13 @@ export async function verifyFirebaseToken(env, token) {
   // with somebody else's address must inherit neither (29 Dec).
   return { uid: payload.sub, email: payload.email_verified === true ? str(payload.email) : "" };
 }
-// Prince's own login emails are built in (SHA-256 hashes, same set as
-// lib/owner.ts) so he is owner — no plan/trial/token/cloud/dive limit — with
+// Prince's product login email is built in (SHA-256 hash, same set as
+// lib/owner.ts; product address only, corrected 29 Dec evening) so he
+// is owner — no plan/trial/token/cloud/dive limit — with
 // no OWNER_EMAILS secret to set (29 Dec). The secret still works for extra
 // owners. `email` here always comes from verifyFirebaseToken above, i.e. it
 // is already Firebase-verified.
 const BUILTIN_OWNER_EMAIL_HASHES = new Set([
-  "e017fc5bfdf20b2339de597a92c889e5afa5e0cafb3365912394e02a8d69d55a",
   "1ed5bd8770ba98228178343d3212e441cdbdb80931e673006b4ce93144cdd6c0",
 ]);
 export async function isOwner(env, email) {

@@ -47,7 +47,7 @@ test("child window can never sit black and silent again", () => {
   assert.doesNotMatch(main, /popup navigation outside auth stopped inside app/);
 });
 
-test("build version is 1.0.14 everywhere Prince can see it", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.14"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.14"/);
+test("build version is 1.0.15 everywhere Prince can see it", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.15"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.15"/);
 });

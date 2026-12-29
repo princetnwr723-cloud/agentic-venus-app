@@ -22,8 +22,10 @@ function ownerUids(): Set<string> {
 }
 const ownerEmails = (): Set<string> => new Set([...list(process.env.OWNER_EMAILS), ...list(process.env.VENUS_OWNER_EMAILS)].map((e) => e.toLowerCase()));
 
-// Built-in owner recognition: SHA-256 of Prince's two login emails (personal
-// + product), so his account is the owner even when OWNER_EMAILS was never set
+// Built-in owner recognition: SHA-256 of Prince's product login email
+// (the product address — he corrected it 29 Dec evening, so his
+// personal email is NOT owner), so his
+// account is the owner even when OWNER_EMAILS was never set
 // in the server environment / postman secrets (29 Dec: "meri email owner email
 // me set kr dete hai jisse mai apne app ko use kru to koi plan limit na
 // lage"). Hashes only — no plain email in the repo. For UNLIMITED access
@@ -31,7 +33,6 @@ const ownerEmails = (): Set<string> => new Set([...list(process.env.OWNER_EMAILS
 // can register his email unverified and inherit owner. isOwnerEmail (tijori
 // tab visibility only) stays lenient about verification, as before.
 const BUILTIN_OWNER_EMAIL_HASHES = new Set([
-  "e017fc5bfdf20b2339de597a92c889e5afa5e0cafb3365912394e02a8d69d55a",
   "1ed5bd8770ba98228178343d3212e441cdbdb80931e673006b4ce93144cdd6c0",
 ]);
 
