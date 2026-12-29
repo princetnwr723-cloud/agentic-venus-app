@@ -61,7 +61,7 @@ const SENTENCE: Record<FriendlyKind, string> = {
 
 /** Text that must never be shown as-is: codes, stacks, JSON, ids, jargon, minified errors. */
 const TECHNICAL =
-  /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){1,}\b|minified react|react error #|hydration|chunkload|stack|undefined|\[object|nan\b|request_id|traceback|at\s+\S+\.(ts|tsx|js|mjs):\d+|\b[45]\d\d\b\s*[:(]|\{[^{}]*"[^"]+"\s*:|https?:\/\/\S{40,}|firestore\/|sandbox[_ -](gone|id)|webhook|bearer|jwt|exception|errno|econn|enotfound|sql|postgres|next\.js|webpack|module not found|cannot read propert|is not a function|typeerror|referenceerror|syntaxerror/i;
+  /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){1,}\b|minified react|react error #|hydration|chunkload|stack|undefined|\[object|nan\b|request_id|traceback|at\s+\S+\.(ts|tsx|js|mjs):\d+|\b[45]\d\d\b\s*[:(]|\([45]\d\d\)|\{[^{}]*"[^"]+"\s*:|https?:\/\/\S{40,}|firestore\/|sandbox[_ -](gone|id)|webhook|bearer|jwt|exception|errno|econn|enotfound|sql|postgres|next\.js|webpack|module not found|cannot read propert|is not a function|typeerror|referenceerror|syntaxerror/i;
 
 export function isTechnical(text: string): boolean {
   const t = String(text ?? "").trim();

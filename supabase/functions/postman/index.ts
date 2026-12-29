@@ -961,11 +961,58 @@ async function e2bApi(env, method, path, body) {
   let j = {};
   try { j = JSON.parse(text); } catch { /* 204 etc */ }
   if (!r.ok) {
-    const err = new Error(r.status === 404 ? "SANDBOX_GONE" : `Cloud computer request failed (${r.status}).`);
+    // E2B's own words stay in the server log for debugging; the user only
+    // ever reads a calm sentence, never a technical number (29 Dec photo:
+    // "Cloud computer request failed (400)" on screen).
+    console.error("e2bApi", method, path, r.status, text.slice(0, 300));
+    const err = new Error(r.status === 404 ? "SANDBOX_GONE" : "The cloud computer could not start just now. Please try again in a moment.");
     err.status = r.status;
+    err.detail = text.slice(0, 300);
     throw err;
   }
   return j;
+}
+// Create bodies, strongest first. E2B templates are fixed-size: asking for
+// more cpuCount/memoryMB than the template allows is refused with 400
+// (docs.e2b.dev create-sandbox-v2, checked 29 Dec) — the desktop template
+// is smaller than the plan sizes above, so the first body can 400 while a
+// plain template-default body succeeds. Same fallback idea as the website
+// SDK path in lib/e2b-server.ts: never let a size/lifecycle wish stop the
+// computer from opening.
+export function cloudCreateAttempts(template, cpu, memoryMB, uid) {
+  const base = { templateID: template, timeout: 1800, metadata: { userId: uid }, network: { allowPublicTraffic: true } };
+  return [
+    { ...base, autoPause: true, autoResume: { enabled: true }, cpuCount: cpu, memoryMB },
+    { ...base, autoPause: true, autoResume: { enabled: true } },
+    { ...base, autoPause: true },
+    { ...base },
+  ];
+}
+async function createCloudSandbox(env, allow, uid) {
+  const wanted = str(env.E2B_TEMPLATE).trim() || "desktop";
+  const templates = wanted === "desktop" ? [wanted] : [wanted, "desktop"];
+  let lastErr = null;
+  for (const template of templates) {
+    for (const body of cloudCreateAttempts(template, allow.cpu, allow.memoryMB, uid)) {
+      try { return await e2bApi(env, "POST", "/v2/sandboxes", body); }
+      catch (e) {
+        lastErr = e;
+        // Only a refused request shape/size/template earns a weaker retry;
+        // auth/credit/server failures would fail every body the same way.
+        if (![400, 404, 422].includes(Number(e.status))) throw e;
+      }
+    }
+  }
+  throw lastErr || new Error("The cloud computer could not start just now. Please try again in a moment.");
+}
+// Connect to the saved computer; a stale/paused-gone sandbox can answer
+// 400 as well as 404 — either way a fresh computer beats a dead panel.
+async function connectCloudSandbox(env, sandboxId) {
+  try { return await e2bApi(env, "POST", `/v2/sandboxes/${sandboxId}/connect`, { timeout: 1800 }); }
+  catch (e) {
+    if ([400, 404, 410].includes(Number(e.status)) || /SANDBOX_GONE/.test(str(e.message))) return null;
+    throw e;
+  }
 }
 async function envdExec(env, sandboxId, token, cmd, timeoutMs = 60_000) {
   const payload = { process: { cmd: "/bin/bash", args: ["-l", "-c", cmd], envs: { DISPLAY: ":0" } }, stdin: false };
@@ -978,7 +1025,7 @@ async function envdExec(env, sandboxId, token, cmd, timeoutMs = 60_000) {
     },
     body: connectFrame(payload),
   });
-  if (!r.ok) throw new Error(`Cloud computer command failed (${r.status}).`);
+  if (!r.ok) { console.error("envdExec", sandboxId, r.status); throw new Error("The cloud computer could not do that. Please try again in a moment."); }
   const frames = parseConnectFrames(new Uint8Array(await r.arrayBuffer()));
   let stdout = "", stderr = "", exitCode = 0;
   for (const f of frames) {
@@ -1193,16 +1240,11 @@ async function handleCloud(env, req) {
       let sandboxId = str(b.sandboxId) || str(pcDoc.sandboxId);
       let info = null;
       if (sandboxId) {
-        try { info = await e2bApi(env, "POST", `/v2/sandboxes/${sandboxId}/connect`, { timeout: 1800 }); }
-        catch (e) { if (!/SANDBOX_GONE/.test(e.message)) throw e; sandboxId = ""; }
+        info = await connectCloudSandbox(env, sandboxId);
+        if (!info) sandboxId = "";
       }
       if (!sandboxId) {
-        info = await e2bApi(env, "POST", "/v2/sandboxes", {
-          templateID: str(env.E2B_TEMPLATE).trim() || "desktop", timeout: 1800,
-          autoPause: true, autoResume: { enabled: true },
-          cpuCount: allow.cpu, memoryMB: allow.memoryMB,
-          metadata: { userId: uid }, network: { allowPublicTraffic: true },
-        });
+        info = await createCloudSandbox(env, allow, uid);
         sandboxId = str(info.sandboxID || info.sandboxId);
       }
       const token = str(info.envdAccessToken);
@@ -3511,14 +3553,11 @@ async function cloudExecFor(env, uid, email) {
     : "Your cloud computer hours for this period are finished."), { status: 403 });
   let sandboxId = str(pcDoc.sandboxId), info = null;
   if (sandboxId) {
-    try { info = await e2bApi(env, "POST", `/v2/sandboxes/${sandboxId}/connect`, { timeout: 1800 }); }
-    catch (e) { if (!/SANDBOX_GONE/.test(str(e.message))) throw e; sandboxId = ""; }
+    info = await connectCloudSandbox(env, sandboxId);
+    if (!info) sandboxId = "";
   }
   if (!sandboxId) {
-    info = await e2bApi(env, "POST", "/v2/sandboxes", {
-      templateID: str(env.E2B_TEMPLATE).trim() || "desktop", timeout: 1800,
-      autoPause: true, autoResume: { enabled: true }, cpuCount: allow.cpu, memoryMB: allow.memoryMB,
-      metadata: { userId: uid }, network: { allowPublicTraffic: true } });
+    info = await createCloudSandbox(env, allow, uid);
     sandboxId = str(info.sandboxID || info.sandboxId);
     await patchDoc(env, `users/${uid}/cloud/pc`, { sandboxId, paused: false, startedAt: Date.now() }).catch(() => {});
   }
