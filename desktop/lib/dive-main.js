@@ -113,9 +113,9 @@ function createDive(deps = {}) {
       return { ok: true, shortcut: dive.shortcut };
     }
     const wa = screen.getPrimaryDisplay().workArea;
-    const width = Math.min(700, wa.width - 24);
+    const width = Math.min(600, wa.width - 24);
     diveWin = new BrowserWindow({
-      width, height: 460, x: Math.round(wa.x + (wa.width - width) / 2), y: wa.y + 10,
+      width, height: 250, x: Math.round(wa.x + (wa.width - width) / 2), y: wa.y + 10,
       frame: false, transparent: true, alwaysOnTop: true, resizable: false, skipTaskbar: true,
       hasShadow: false, title: "Venus Dive",
       webPreferences: { preload: path.join(__dirname, "..", "renderer", "dive-preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -562,7 +562,7 @@ function createDive(deps = {}) {
         const parsed = diveCore.parseActions(reply);
         if (parsed.done) { sendDive({ type: "done", text: parsed.summary || parsed.say || "Done." }); diveSummaryToChat("done", parsed.summary || parsed.say || "Done."); return { ok: true }; }
         if (parsed.status === "blocked" || parsed.status === "stuck") {
-          failDive(parsed.say || "Venus Dive is stuck. Your chat model could not finish this step — try again, or pick a stronger vision model in the chat (GPT-6.3 Astra / Fable 5.2 are recommended).");
+          failDive(parsed.say || "Venus Dive is stuck. Your chat model could not finish this step — try again, or pick a stronger vision model in the chat.");
           return { ok: true };
         }
         // No partial batches: one unusable action stops the whole step before anything runs.
@@ -570,7 +570,7 @@ function createDive(deps = {}) {
           || parsed.actions.some((a) => a.type === "drag" && process.platform === "darwin")
           || parsed.actions.some((a) => a.type === "open_app" && !validateOpenTarget(a.name, process.platform).ok);
         if (unusable || !parsed.actions.length) {
-          failDive("Your chat model sent a step Venus Dive could not use safely. Try again, or pick a stronger vision model in the chat (GPT-6.3 Astra / Fable 5.2 are recommended).");
+          failDive("Your chat model sent a step Venus Dive could not use safely. Try again, or pick a stronger vision model in the chat.");
           return { ok: true };
         }
         if (parsed.say) sendDive({ type: "status", text: parsed.say, state: parsed.needsApproval ? "approval" : "working" });

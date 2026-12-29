@@ -4,123 +4,81 @@
 <title>Venus Dive</title>
 <style>
   *{box-sizing:border-box}
-  html,body{margin:0;padding:0;background:transparent;font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:#eef4ff}
-  #pill{margin:6px;background:linear-gradient(160deg,rgba(10,22,44,.96),rgba(8,12,24,.95) 55%,rgba(10,18,38,.96));
-    border:1px solid rgba(96,180,255,.35);border-radius:24px;box-shadow:0 20px 55px rgba(0,20,60,.6),inset 0 1px 0 rgba(255,255,255,.08);
-    padding:13px 15px;-webkit-app-region:drag;transition:border-color .35s,box-shadow .35s}
-  #pill[data-state="listening"]{border-color:rgba(52,211,153,.65);box-shadow:0 20px 55px rgba(0,40,25,.55),0 0 0 1px rgba(52,211,153,.25)}
-  #pill[data-state="working"]{border-color:rgba(56,189,248,.7)}
-  #pill[data-state="approval"]{border-color:rgba(245,158,11,.8)}
-  .row{display:flex;gap:9px;align-items:center}
-  .logo{width:38px;height:38px;border-radius:12px;flex:0 0 auto;filter:drop-shadow(0 4px 14px rgba(56,150,255,.55))}
-  h1{font-size:15.5px;margin:0;letter-spacing:.2px}
-  .sub{font-size:11px;color:#9db8d8;margin-top:1px}
-  #liveBadge{margin-left:auto;display:none;align-items:center;gap:6px;background:rgba(220,38,38,.16);border:1px solid rgba(248,113,113,.5);
-    color:#fca5a5;border-radius:999px;padding:4px 11px;font-size:11px;font-weight:750;letter-spacing:.8px}
-  #liveBadge.on{display:flex}
-  #liveDot{width:7px;height:7px;border-radius:50%;background:#ef4444;animation:blink 1.1s infinite}
-  @keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
-  #close{-webkit-app-region:no-drag;background:#16233c;color:#c9dcf5;border:0;border-radius:50%;width:26px;height:26px;cursor:pointer;font-size:14px;line-height:1;flex:0 0 auto}
-  #cmdrow{margin-top:11px}
-  #cmd{flex:1;-webkit-app-region:no-drag;background:#081426;border:1px solid #24405f;border-radius:999px;padding:11px 16px;color:#fff;font-size:14px;outline:none;transition:border-color .25s}
-  #cmd:focus{border-color:#38bdf8}
-  button{-webkit-app-region:no-drag;border:0;border-radius:999px;cursor:pointer;font-weight:650;transition:transform .12s,opacity .2s,background .25s}
-  button:active{transform:scale(.96)}
-  #mic{background:#16233c;color:#fff;width:44px;height:44px;font-size:18px;flex:0 0 auto;position:relative}
+  html,body{margin:0;padding:0;background:transparent;font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:#f2f6ff}
+  #pill{margin:6px;background:rgba(16,20,28,.92);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.14);
+    border-radius:999px;box-shadow:0 18px 50px rgba(0,0,0,.55);padding:10px 12px;-webkit-app-region:drag;transition:border-color .3s}
+  #pill[data-state="listening"]{border-color:rgba(52,211,153,.7)}
+  #pill[data-state="working"]{border-color:rgba(45,212,191,.75)}
+  #pill[data-state="approval"]{border-color:rgba(245,158,11,.85)}
+  .row{display:flex;gap:8px;align-items:center}
+  .logo{width:30px;height:30px;border-radius:50%;flex:0 0 auto}
+  #cmd{flex:1;min-width:0;-webkit-app-region:no-drag;background:transparent;border:0;padding:8px 4px;color:#fff;font-size:15px;outline:none}
+  #cmd::placeholder{color:#8b98ad}
+  button{-webkit-app-region:no-drag;border:0;border-radius:999px;cursor:pointer;font-weight:650;transition:transform .12s,opacity .2s,background .2s}
+  button:active{transform:scale(.95)}
+  #mic{background:#232b3a;color:#fff;width:38px;height:38px;font-size:16px;flex:0 0 auto}
   #mic.live{background:#dc2626;box-shadow:0 0 0 5px rgba(220,38,38,.22)}
-  #go{background:linear-gradient(135deg,#0ea5e9,#2563eb 55%,#38bdf8);color:#fff;padding:11px 22px;font-size:14px;box-shadow:0 6px 20px rgba(14,116,233,.4)}
-  #go:disabled{opacity:.45;cursor:default}
-  #heard{display:none;margin-top:9px;align-items:center;gap:9px;background:rgba(6,40,30,.55);border:1px solid rgba(52,211,153,.35);
-    border-radius:14px;padding:8px 12px;font-size:13px;color:#bbf7d0;min-height:36px}
+  #go{background:#14b8a6;color:#04211d;padding:9px 18px;font-size:14px}
+  #go:disabled{opacity:.4;cursor:default}
+  #stop{display:none;background:#dc2626;color:#fff;width:38px;height:38px;font-size:13px;flex:0 0 auto}
+  #stop.on{display:block}
+  #close{background:transparent;color:#8b98ad;width:30px;height:30px;font-size:16px;flex:0 0 auto}
+  #heard{display:none;margin:8px 6px 0;align-items:center;gap:9px;font-size:13px;color:#bbf7d0}
   #heard.on{display:flex}
-  #wave{display:flex;gap:2.5px;align-items:center;height:18px;flex:0 0 auto}
-  #wave i{width:3px;border-radius:2px;background:#34d399;height:5px;animation:wave 0.9s ease-in-out infinite}
+  #wave{display:flex;gap:2.5px;align-items:center;height:16px;flex:0 0 auto}
+  #wave i{width:3px;border-radius:2px;background:#34d399;height:5px;animation:wave .9s ease-in-out infinite}
   #wave i:nth-child(2){animation-delay:.12s}#wave i:nth-child(3){animation-delay:.24s}
   #wave i:nth-child(4){animation-delay:.36s}#wave i:nth-child(5){animation-delay:.48s}
-  @keyframes wave{0%,100%{height:5px}50%{height:17px}}
-  #heardText{flex:1;line-height:1.4}
+  @keyframes wave{0%,100%{height:5px}50%{height:15px}}
+  #heardText{flex:1;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #heardText .interim{opacity:.65;font-style:italic}
-  #controls{margin-top:10px;flex-wrap:wrap}
-  select{-webkit-app-region:no-drag;background:#081426;color:#eef4ff;border:1px solid #24405f;border-radius:999px;padding:7px 10px;font-size:12.5px;max-width:190px}
-  .seg{display:flex;background:#081426;border:1px solid #24405f;border-radius:999px;padding:2px}
-  .seg button{background:transparent;color:#9db8d8;padding:5px 13px;font-size:12.5px}
-  .seg button.on{background:#0284c7;color:#fff}
-  #stop{margin-left:auto;background:#dc2626;color:#fff;padding:9px 22px;font-size:14px;letter-spacing:.6px;box-shadow:0 6px 18px rgba(220,38,38,.35)}
-  #stop:disabled{opacity:.35;box-shadow:none}
-  #meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
-  .metaChip{background:#0d1d36;border:1px solid #1e3a5f;color:#a9c8ec;border-radius:999px;padding:3px 10px;font-size:11px;font-variant-numeric:tabular-nums}
-  .metaChip b{color:#e0f2fe;font-weight:700}
-  #note{font-size:11.5px;color:#9db8d8;line-height:1.45;margin-top:8px}
-  #status{font-size:12.5px;color:#d7e7fa;margin-top:8px;min-height:17px;display:flex;gap:7px;align-items:center}
-  #dot{width:8px;height:8px;border-radius:50%;background:#47617f;flex:0 0 auto;transition:background .3s}
-  #dot.work{background:#38bdf8;animation:pulse .8s infinite alternate}
+  #status{margin:7px 6px 2px;font-size:12px;color:#a9b8cc;display:flex;gap:7px;align-items:center}
+  #dot{width:7px;height:7px;border-radius:50%;background:#47617f;flex:0 0 auto}
+  #dot.work{background:#2dd4bf;animation:pulse .8s infinite alternate}
   #dot.listen{background:#34d399;animation:pulse .8s infinite alternate}
   #dot.approve{background:#f59e0b;animation:pulse .6s infinite alternate}
-  #dot.err{background:#f87171} #dot.ok{background:#34d399}
+  #dot.err{background:#f87171}#dot.ok{background:#34d399}
   @keyframes pulse{from{opacity:.35}to{opacity:1}}
-  #confirm{display:none;margin-top:10px;background:#2a1d12;border:1px solid #b45309;border-radius:14px;padding:11px 12px}
-  #confirm b{color:#fbbf24}
-  #confirm p{margin:4px 0 9px;color:#fde68a;font-size:13px;line-height:1.45}
-  #yes{background:#f59e0b;color:#111;padding:8px 16px}
-  #no{background:#232836;color:#fff;padding:8px 16px;margin-left:7px}
-  #notes{display:none;margin-top:9px;flex-wrap:wrap;gap:6px}
-  .chip{background:#10263f;border:1px solid #2b4d75;color:#bae6fd;border-radius:999px;padding:4px 10px;font-size:11.5px}
-  #helpBtn{background:none;color:#7dd3fc;font-size:11.5px;padding:0;text-decoration:underline}
-  #help{display:none;font-size:12px;color:#b9cfe8;line-height:1.55;margin-top:7px;background:#081426;border:1px solid #1e3a5f;border-radius:12px;padding:10px 12px}
+  #statusText{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #mModel{color:#7dd3fc;font-weight:650;white-space:nowrap}
+  #mMins{white-space:nowrap}
+  #speedBtn{background:#232b3a;color:#a9b8cc;padding:3px 10px;font-size:11px}
+  #confirm{display:none;margin-top:9px;background:#2a1d12;border:1px solid #b45309;border-radius:16px;padding:10px 12px}
+  #confirm b{color:#fbbf24;font-size:13px}
+  #confirm p{margin:3px 0 8px;color:#fde68a;font-size:12.5px;line-height:1.4}
+  #yes{background:#f59e0b;color:#111;padding:7px 15px}
+  #no{background:#232836;color:#fff;padding:7px 15px;margin-left:7px}
+  #notes{display:none;margin-top:7px;flex-wrap:wrap;gap:6px}
+  .chip{background:#10263f;border:1px solid #2b4d75;color:#bae6fd;border-radius:999px;padding:3px 9px;font-size:11px}
+  #help{display:none;font-size:12px;color:#b9cfe8;line-height:1.5;margin-top:8px;background:#0b1220;border:1px solid #1e3a5f;border-radius:14px;padding:10px 12px}
   #help ol{margin:4px 0 4px 17px;padding:0}
 </style></head>
 <body>
 <div id="pill" data-state="ready">
   <div class="row">
     <img class="logo" src="venus-dive-logo.svg" alt="Venus Dive">
-    <div><h1>Venus Dive</h1><div class="sub" id="shortcut">Speak or type — it watches and listens live</div></div>
-    <div id="liveBadge"><span id="liveDot"></span>LIVE</div>
+    <input id="cmd" placeholder="Speak or type — Venus Dive is listening" autocomplete="off" maxlength="2000">
+    <button id="mic" title="Mic on/off (Ctrl/Cmd+M)" aria-label="Microphone">🎙</button>
+    <button id="go">Dive</button>
+    <button id="stop" title="Stop (Esc twice)" aria-label="Stop">■</button>
     <button id="close" title="Close Venus Dive" aria-label="Close Venus Dive">×</button>
   </div>
-  <div class="row" id="cmdrow">
-    <input id="cmd" placeholder="e.g. Open Chrome and search for flights to Delhi" autocomplete="off" maxlength="2000">
-    <button id="mic" title="Live mic on/off — speak mid-task to change direction" aria-label="Live microphone">🎙</button>
-    <button id="go">Dive</button>
-  </div>
   <div id="heard"><span id="wave"><i></i><i></i><i></i><i></i><i></i></span><span id="heardText">Listening… speak now.</span></div>
-  <div class="row" id="controls">
-    <select id="model" aria-label="Model"></select>
-    <div class="seg" role="group" aria-label="Speed">
-      <button id="fast" class="on">Fast</button><button id="balanced">Balanced</button>
-    </div>
-    <button id="stop" disabled>■ STOP</button>
-  </div>
-  <div id="meta">
-    <span class="metaChip">📹 <b id="mFps">— fps</b> live stream</span>
-    <span class="metaChip">⚡ <b id="mLat">— ms</b> response</span>
-    <span class="metaChip">▶ <b id="mPrep">prep — ms</b> while you speak</span>
-    <span class="metaChip">🧠 <b id="mModel">GPT-6.3 Astra</b></span>
-    <span class="metaChip">🎙 <b id="mMic">mic off</b></span>
-    <span class="metaChip">⏱ <b id="mMins">— min left</b></span>
-  </div>
-  <div id="note"></div>
-  <div id="status"><span id="dot"></span><span id="statusText">Ready. Tap the mic and speak, or type. Press Esc twice to stop.</span></div>
+  <div id="status"><span id="dot"></span><span id="statusText">Mic on — just speak, or type.</span><span id="mModel"></span><span id="mMins"></span><button id="speedBtn" title="Speed">Fast</button></div>
   <div id="confirm">
     <b>Pause — check this step</b>
     <p id="confirmText"></p>
     <button id="yes">Yes, do it</button><button id="no">No, stop</button>
   </div>
   <div id="notes"></div>
-  <div style="margin-top:7px"><button id="helpBtn">Permissions help</button></div>
   <div id="help"></div>
 </div>
 <script>
 const $ = (i) => document.getElementById(i);
 const D = window.venusDive;
-const MODEL_NOTE = "Venus Dive runs on the model selected in your chat — no separate model needed. GPT-6.3 Astra and Fable 5.2 are recommended for the best results, but they are only a recommendation: if your chat model is different, Venus Dive still runs on your chat model.";
-const MODELS = [
-  ["gpt-6.3-astra", "GPT-6.3 Astra ★"], ["fable-5.2", "Fable 5.2 ★"],
-  ["gpt-5.2", "GPT-5.2"], ["claude-sonnet-4.5", "Claude Sonnet 4.5"], ["gemini-3-pro", "Gemini 3 Pro"],
-];
-let speed = "fast", running = false;
-$("note").textContent = MODEL_NOTE + " Fast starts the safe part while you speak and uses a lighter frame; switch to Balanced when small text matters.";
-for (const [id, label] of MODELS) { const o = document.createElement("option"); o.value = id; o.textContent = label; $("model").append(o); }
-$("model").onchange = () => { $("mModel").textContent = $("model").selectedOptions[0].textContent.replace(" ★", ""); };
+// Chat wala model hi chalega aur wahi naam dikhega (Prince, 29 Dec).
+let speed = "fast", running = false, chatModel = "";
+function showModel(name) { if (name) { chatModel = name; $("mModel").textContent = name; } }
 
 function setState(state) { $("pill").dataset.state = state; }
 function setStatus(text, kind, state) {
@@ -131,12 +89,10 @@ function setStatus(text, kind, state) {
 function setRunning(on) {
   running = on;
   $("go").disabled = on;
-  $("stop").disabled = !on;
-  $("liveBadge").classList.toggle("on", on);
-  if (!on) { $("confirm").style.display = "none"; $("mFps").textContent = "— fps"; $("mLat").textContent = "— ms"; }
+  $("stop").classList.toggle("on", on);
+  if (!on) $("confirm").style.display = "none";
 }
-$("fast").onclick = () => { speed = "fast"; $("fast").classList.add("on"); $("balanced").classList.remove("on"); };
-$("balanced").onclick = () => { speed = "balanced"; $("balanced").classList.add("on"); $("fast").classList.remove("on"); };
+$("speedBtn").onclick = () => { speed = speed === "fast" ? "balanced" : "fast"; $("speedBtn").textContent = speed === "fast" ? "Fast" : "Balanced"; };
 
 async function dive(commandOverride) {
   const command = (commandOverride || $("cmd").value).trim();
@@ -146,7 +102,7 @@ async function dive(commandOverride) {
   prepStarted = false; // main hands the prep history to this command
   setRunning(true);
   setStatus("Live — watching your screen…", "work", "working");
-  const r = await D.command({ command, model: $("model").value, speed });
+  const r = await D.command({ command, model: chatModel, speed });
   if (!r || !r.ok) { setRunning(false); setStatus((r && r.error) || "Venus Dive could not start.", "err", "ready"); }
 }
 $("go").onclick = () => dive();
@@ -219,13 +175,11 @@ async function onFinalUtterance(text) {
 function startMic() {
   if (!SR) {
     setStatus("Voice is not available on this computer. Type instead — it is just as fast.", "err");
-    $("mMic").textContent = "no mic";
     return;
   }
   if (micDenied) { setStatus("Microphone permission is off. Allow the mic for AgenticVenus in your system settings, then tap again.", "err"); $("help").style.display = "block"; return; }
   micLive = true;
   $("mic").classList.add("live");
-  $("mMic").textContent = "mic live";
   setState("listening");
   heard("", "");
   setStatus(running ? "Live mic on — speak mid-task to change direction." : "Live mic on — speak and I will start while you talk.", "listen", "listening");
@@ -262,9 +216,8 @@ function spawnRecogniser() {
 function stopMic() {
   micLive = false;
   cancelPrepTimer(); lastPrepSent = "";
-  if (!running && prepStarted) { prepStarted = false; $("stop").disabled = true; void D.prepClear().catch(() => {}); }
+  if (!running && prepStarted) { prepStarted = false; void D.prepClear().catch(() => {}); }
   $("mic").classList.remove("live");
-  $("mMic").textContent = "mic off";
   $("heard").classList.remove("on");
   if (rec) { try { rec.stop(); } catch {} rec = null; }
   if (!running) setState("ready");
@@ -286,22 +239,16 @@ $("help").innerHTML = isMac
   : "<b>Windows:</b> no special permission is needed to see and control the screen; Windows itself blocks administrator windows and the sign-in screen. " +
     "For the live mic, Windows asks for microphone permission the first time — choose <b>Allow</b> (Settings → Privacy → Microphone). " +
     "Screen video and mic audio are never stored. While you speak it may start the safe part early (opening an app, a site or a search); it always asks for approval before sending, deleting or paying.";
-$("helpBtn").onclick = () => { $("help").style.display = $("help").style.display === "block" ? "none" : "block"; };
 
 D.onEvent((ev) => {
   if (!ev) return;
   if (ev.type === "telemetry") {
-    if (ev.minutesLeft != null) $("mMins").textContent = Math.max(0, Math.round(ev.minutesLeft)) + " min left" + (ev.warn1Min ? " — finishing this step, then stopping" : "");
-    if (ev.fps) $("mFps").textContent = ev.fps + " fps";
-    if (ev.latencyMs != null) $("mLat").textContent = ev.latencyMs + " ms";
-    if (ev.prepMs != null) $("mPrep").textContent = "prep " + ev.prepMs + " ms";
-    if (ev.model) $("mModel").textContent = ev.model;
-    $("liveBadge").classList.add("on");
+    if (ev.minutesLeft != null) $("mMins").textContent = "· " + Math.max(0, Math.round(ev.minutesLeft)) + " min left";
+    if (ev.model) showModel(ev.model);
   }
   else if (ev.type === "prep") {
     // Prep is not a dive: do not setRunning(true) or the final command could not start.
-    if (ev.latencyMs != null) $("mPrep").textContent = "prep " + ev.latencyMs + " ms";
-    if (ev.ok) { prepStarted = true; $("stop").disabled = false; setStatus(ev.text || "Started while you speak…", "listen", "listening"); }
+    if (ev.ok) { prepStarted = true; $("stop").classList.add("on"); setStatus(ev.text || "Started while you speak…", "listen", "listening"); }
     else setStatus(ev.text || "Could not start that yet.", "err", "listening");
   }
   else if (ev.type === "status") {
@@ -312,10 +259,10 @@ D.onEvent((ev) => {
   }
   else if (ev.type === "in-chat") {
     // Same agent from the chat: name in the pill, command prefilled, summary returns to chat.
-    document.querySelector("h1").textContent = (ev.agentName || "Agent") + " · Venus Dive";
     if (ev.command) $("cmd").value = ev.command;
-    if (ev.model) { $("mModel").textContent = ev.model; $("model").style.display = "none"; } // chat model hi chalega; picker sirf standalone ke liye
-    setStatus("In-chat dive — same agent, same task, starting now. Speak to redirect; Finish/STOP returns to your chat with a summary.", "work", "working");
+    showModel(ev.model);
+    setStatus("Working — speak to change direction, ■ to stop.", "work", "working");
+    if (!micLive) startMic();
     $("cmd").focus();
   }
   else if (ev.type === "done") { prepStarted = false; setRunning(false); setStatus(ev.text || "Done.", "ok", micLive ? "listening" : "ready"); }
@@ -334,13 +281,11 @@ D.onEvent((ev) => {
   } else if (ev.type === "permission") {
     setStatus(ev.text || "A permission is missing — see Permissions help.", "err");
     $("help").style.display = "block";
-  } else if (ev.type === "shortcut" && ev.label) {
-    $("shortcut").textContent = "Shortcut: " + ev.label + " · Ctrl/Cmd+M mic · Esc twice stops";
   }
 });
 D.state().then((s) => {
-  if (s && s.shortcut) $("shortcut").textContent = "Shortcut: " + s.shortcut + " · Ctrl/Cmd+M mic · Esc twice stops";
   if (s && s.permission) { setStatus(s.permission, "err"); $("help").style.display = "block"; }
 }).catch(() => {});
-$("cmd").focus();
+// Speak se kaam hoga, isliye mic khulte hi on (Prince, 29 Dec).
+startMic();
 </script></body></html>
