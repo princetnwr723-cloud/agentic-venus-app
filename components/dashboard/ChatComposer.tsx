@@ -154,7 +154,7 @@ function StopButton({ onStop }: { onStop: () => void }) {
 export default function ChatComposer({
   draft, setDraft, onSubmit, sending, agentName, attach, onPickFiles, onRemoveAttach,
   mentionables, onMention, replyTo, onClearReply, chatId, autoMode, onToggleAuto, modelSlot, variant = "dock",
-  diveContext, diveMembers, onDiveSummary, working, onStop,
+  diveContext, diveMembers, onDiveSummary, diveModel, diveProvider, working, onStop,
 }: {
   draft: string; setDraft: (v: string) => void; onSubmit: (e: React.FormEvent) => void; sending: boolean; agentName: string;
   attach: Attachment[]; onPickFiles: (f: File[]) => void; onRemoveAttach: (id: string) => void;
@@ -175,6 +175,9 @@ export default function ChatComposer({
   diveMembers?: Array<{ id: string; name: string }>;
   /** Called with the short English summary when a dive finishes/stops. */
   onDiveSummary?: (text: string) => void;
+  /** Chat ka chuna model/provider — Venus Dive isi se chalega (29 Dec). */
+  diveModel?: string;
+  diveProvider?: string;
   /** The agent is working on this chat: the round button becomes the blue square stop button
       (typing a new message still brings the send arrow back, so a follow-up can be sent). */
   working?: boolean;
@@ -546,6 +549,7 @@ export default function ChatComposer({
                 agentName={agentName} chatId={chatId}
                 context={diveContext ?? ""} draft={draft}
                 members={diveMembers} onSummary={onDiveSummary}
+                model={diveModel} provider={diveProvider}
               />
             )}
 

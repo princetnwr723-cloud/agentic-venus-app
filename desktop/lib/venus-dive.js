@@ -5,7 +5,7 @@
 // those actions, decides which ones must pause for the person's OK, and works out whether the
 // screen actually changed since the last frame (so unchanged frames are never re-sent: speed).
 
-const MODEL_NOTE = "Choose the best model — GPT-6.3 Astra and Fable 5.2 work best. If something goes wrong while working, it is usually the model, try the other one.";
+const MODEL_NOTE = "Venus Dive runs on the model selected in your chat — no separate model needed. GPT-6.3 Astra and Fable 5.2 are recommended for the best results, but they are only a recommendation: if your chat model is different, Venus Dive still runs on your chat model.";
 
 // The backend maps these ids to real providers; the desktop only ever sends the id.
 const MODELS = [
@@ -550,10 +550,14 @@ function streamingPrep(text, doneKeys) {
 // prepHistory lists what streaming prep already opened while the person was speaking, so the
 // model continues from there instead of repeating it (and follows the final command if the
 // finished sentence contradicts the prep).
-function buildStepRequest({ command, model, speed, step, frame, display, history, stream, redirect, prepHistory, bucket, sessionId, chatId, context, agentName, elements, crop }) {
+function buildStepRequest({ command, model, provider, speed, step, frame, display, history, stream, redirect, prepHistory, bucket, sessionId, chatId, context, agentName, elements, crop }) {
   return {
     command: String(command || "").slice(0, 2000),
-    model: modelById(model).id,
+    // Prince (29 Dec): dive runs on the CHAT's selected model, whatever it
+    // is. The recommended ids are only a recommendation — never swap a
+    // real chat model (e.g. gemini-3.5-flash) for a recommended one.
+    model: String(model || "").trim().slice(0, 120) || MODELS[0].id,
+    ...(provider ? { provider: String(provider).trim().toLowerCase().slice(0, 40) } : {}),
     speed: speedProfile(speed).id,
     step: Math.max(0, Math.round(Number(step) || 0)),
     coordinateSpace: 1000,

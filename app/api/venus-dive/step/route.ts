@@ -9,6 +9,7 @@ import {
   buildDivePrompt,
   parseDiveReply,
   validateDiveStep,
+  diveVisionErrorMessage,
 } from "@/lib/venus-dive-core.mjs";
 
 export const runtime = "nodejs";
@@ -123,8 +124,11 @@ export async function POST(req: Request) {
       usage = metered.usage;
     } catch (err) {
       const message = publicError(err, "The model request failed.");
+      const visionMsg = diveVisionErrorMessage(model, message);
       return NextResponse.json(
-        { error: `Venus Dive could not get an answer from ${model}: ${message} If something goes wrong while working, it is usually the model, try the other one.`, code: "MODEL_ERROR" },
+        visionMsg
+          ? { error: visionMsg, code: "NO_VISION_MODEL" }
+          : { error: `Venus Dive could not get an answer from your chat model ${model}: ${message}`, code: "MODEL_ERROR" },
         { status: 502 },
       );
     }

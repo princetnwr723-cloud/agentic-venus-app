@@ -3685,7 +3685,7 @@ const JOB_PROVIDER_URLS = {
 };
 /** One model call with the user's own key. Mirrors lib/direct-chat.ts endpoints.
  * Returns {text, tokens, estimated}. The key never appears in errors. */
-async function jobModelCall(provider, key, model, system, messages, image, imageMediaType = "image/jpeg") {
+async function jobModelCall(provider, key, model, system, messages, image, imageMediaType = "image/jpeg", opts = {}) {
   if (jobDepsForTest?.modelCall) return jobDepsForTest.modelCall({ provider, model, system, messages, image });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 90_000);
@@ -3696,7 +3696,9 @@ async function jobModelCall(provider, key, model, system, messages, image, image
     if (!r.ok) throw new Error(r.status === 401 || r.status === 403
       ? "Your saved API key was not accepted. Open Settings, check the key, then switch always-on on again."
       : r.status === 429 ? "Your AI provider is rate-limiting right now. The work will retry shortly."
-      : "Your AI provider could not answer just now. The work will retry shortly.");
+      : opts.surfaceError
+        ? (str(j?.error?.message || j?.error || j?.message) || `Your AI provider could not answer just now (${r.status}).`).slice(0, 300)
+        : "Your AI provider could not answer just now. The work will retry shortly.");
     return j;
   };
   try {
@@ -5778,11 +5780,22 @@ const DIVE_MAX_ACTIONS = 8;
  *  verified catalog entry. */
 export const DIVE_RECOMMENDED_MODELS = ["GPT-6.3 Astra", "Fable 5.2"];
 const DIVE_MODEL_GUIDANCE =
-  "Choose the best model — GPT-6.3 Astra and Fable 5.2 work best. If something goes wrong while working, it is usually the model, try the other one.";
+  "Venus Dive runs on the model selected in your chat — no separate model needed. GPT-6.3 Astra and Fable 5.2 are recommended for the best results, but they are only a recommendation: if your chat model is different, Venus Dive still runs on your chat model.";
 
 const diveClamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const dStr = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const dNum = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/** Chat model pehle (Prince, 29 Dec): dive hamesha chat ke model se koshish
+ *  karta hai. Agar wo model screen dekh hi nahi sakta (vision nahi), to
+ *  chup-chaap fail nahi — ye saaf message aata hai. Recommended model
+ *  sirf salah hai, majboori nahi. */
+export function diveVisionErrorMessagePure(model, errText) {
+  const t = String(errText || "");
+  if (!/(vision|image|multimodal|media|picture|screenshot)/i.test(t)) return null;
+  if (!/(support|unsupported|not|invalid|cannot|can't|unable|reject|unknown|bad request|400)/i.test(t)) return null;
+  return `Your chat model \u201c${model}\u201d could not see the screen \u2014 it may not support vision/images. Venus Dive tried your chat model first. Pick a vision model in the chat to dive (GPT-6.3 Astra / Fable 5.2 are recommended, not required).`;
+}
 
 /** Best-guess provider for a model name when the desktop does not send one. */
 export function diveInferProvider(model) {
@@ -6277,7 +6290,7 @@ async function handleDiveStep(env, req) {
   if (provider === "chatgpt")
     return json({ error: "Venus Dive in the app needs an API-key provider. Connect one in Settings (for example OpenAI, Anthropic or Gemini), then dive again.", code: "PLAN_PROVIDER" }, 400);
   if (provider === "cohere")
-    return json({ error: "Venus Dive needs a vision model it can call directly. Pick a vision provider (for example OpenAI, Anthropic or Gemini) in Settings, then dive again.", code: "PLAN_PROVIDER" }, 400);
+    return json({ error: `Your chat model \u201c${model}\u201d cannot see the screen \u2014 Venus Dive needs a vision model. Pick a vision model in the chat to dive (GPT-6.3 Astra / Fable 5.2 are recommended, not required).`, code: "NO_VISION_MODEL" }, 400);
   if (!provider || !JOB_PROVIDERS.includes(provider))
     return json({ error: `Venus Dive could not tell which AI provider runs “${model}”. Send \`provider\` with the model, or pick a connected model in Settings.`, code: "NO_PROVIDER" }, 400);
 
@@ -6310,9 +6323,11 @@ async function handleDiveStep(env, req) {
   });
   let out;
   try {
-    out = await jobModelCall(provider, apiKey, model, system, [{ role: "user", content: user }], v.frame, v.mediaType);
+    out = await jobModelCall(provider, apiKey, model, system, [{ role: "user", content: user }], v.frame, v.mediaType, { surfaceError: true });
   } catch (err) {
-    return json({ error: `Venus Dive could not get an answer from ${model}: ${str(err?.message || "The model request failed.")} If something goes wrong while working, it is usually the model, try the other one.`, code: "MODEL_ERROR" }, 502);
+    const visionMsg = diveVisionErrorMessagePure(model, err?.message);
+    if (visionMsg) return json({ error: visionMsg, code: "NO_VISION_MODEL" }, 502);
+    return json({ error: `Venus Dive could not get an answer from your chat model ${model}: ${str(err?.message || "The model request failed.")}`, code: "MODEL_ERROR" }, 502);
   }
   // Actual provider usage when reported; otherwise estimate + image
   // allowance. The frame itself is never kept.

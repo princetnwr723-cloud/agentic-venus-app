@@ -41,8 +41,12 @@ declare global {
   }
 }
 
-export default function InChatDive({ agentName, chatId, context, draft, members, onSummary }: {
+export default function InChatDive({ agentName, chatId, context, draft, members, onSummary, model, provider }: {
   agentName: string;
+  /** The chat's selected model/provider — Venus Dive runs on this model
+   *  (Prince, 29 Dec). Recommended models are only a recommendation. */
+  model?: string;
+  provider?: string;
   chatId?: string;
   context: string;
   draft: string;
@@ -206,6 +210,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
         // the chat minimises, summary returns here.
         const r = await window.venusDesktop.startDive({
           bucket: "in-chat", chatId, agentName: diveAs, context, command,
+          model: model || "", provider: provider || "",
         });
         if (r?.ok) {
           setPhase("diving");
@@ -318,6 +323,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
           bucket: "in-chat", sessionId: sessionRef.current,
           chatId: chatId || null,
           context, agentName: diveAs, history, step,
+          ...(model ? { model } : {}), ...(provider ? { provider } : {}),
           screen: { width: video.videoWidth, height: video.videoHeight },
           stream: { live: true, frameSeq: step },
           ...(redirect ? { redirect } : {}),

@@ -94,7 +94,7 @@ const FAQ = [
   },
   {
     q: "Which model should I choose?",
-    a: "Choose the best model — GPT-6.3 Astra and Fable 5.2 work best. If something goes wrong while working, it is usually the model, try the other one. Which models you can pick depends on the AI provider or plan you have connected in AgenticVenus; if a recommended model is not on your account yet, use the strongest vision model available to you.",
+    a: "Venus Dive runs on the model selected in your chat — no separate model needed. GPT-6.3 Astra and Fable 5.2 are recommended for the best results, but they are only a recommendation: if your chat model is different, Venus Dive still runs on your chat model. Your chat model just needs to be able to see images; if it cannot, Venus Dive says so clearly instead of failing quietly.",
   },
   {
     q: "What permissions does it need?",
@@ -106,7 +106,7 @@ const FAQ = [
   },
   {
     q: "What if it gets stuck or does the wrong thing?",
-    a: "Tap STOP in the overlay pill and it lets go instantly. It also pauses by itself for approval before anything that sends, deletes or pays, and it will say it is stuck rather than guess. If a task keeps going wrong, it is usually the model — try the other recommended one.",
+    a: "Tap STOP in the overlay pill and it lets go instantly. It also pauses by itself for approval before anything that sends, deletes or pays, and it will say it is stuck rather than guess. If a task keeps going wrong, a stronger vision model in the chat usually helps — GPT-6.3 Astra / Fable 5.2 are recommended, not required.",
   },
   {
     q: "How live is it, really?",
@@ -189,7 +189,7 @@ export default function VenusDivePage() {
             <div className="vd-model-in">
               <p className="vd-eyebrow" style={{ marginTop: 0 }}>Choosing your model</p>
               <p className="vd-model-quote" style={{ marginTop: 14 }}>
-                Choose the best model — GPT-6.3 Astra and Fable 5.2 work best. If something goes wrong while working, it is usually the model, try the other one.
+                Venus Dive runs on the model selected in your chat — no separate model needed. GPT-6.3 Astra and Fable 5.2 are recommended for the best results, but they are only a recommendation: if your chat model is different, Venus Dive still runs on your chat model.
               </p>
               <div className="vd-model-chips">
                 <span>GPT-6.3 Astra <small>Recommended</small></span>

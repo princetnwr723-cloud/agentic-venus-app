@@ -87,7 +87,9 @@ function createDive(deps = {}) {
     if (!dive.inChat || dive.running) return;
     const command = String(dive.inChat.command || "").trim();
     if (!command) return;
-    void runDive({ command, model: diveCore.MODELS[0].id, speed: "fast", prepHistory: takePrepHistory() });
+    // Chat model hi chalega (Prince, 29 Dec): recommended model sirf salah
+    // hai, rok nahi. Chat ne model nahi bheja to hi purana default.
+    void runDive({ command, model: dive.inChat.model || diveCore.MODELS[0].id, provider: dive.inChat.provider || "", speed: "fast", prepHistory: takePrepHistory() });
   }
 
   function openDive(ctx) {
@@ -97,6 +99,8 @@ function createDive(deps = {}) {
         agentName: String(ctx.agentName || "").slice(0, 80),
         context: String(ctx.context || "").slice(0, 3000),
         command: String(ctx.command || "").slice(0, 2000),
+        model: String(ctx.model || "").slice(0, 120),
+        provider: String(ctx.provider || "").toLowerCase().slice(0, 40),
       };
     }
     if (mainWin() && !mainWin().isDestroyed() && mainWin().isVisible()) mainWin().minimize(); // chat minimises, pill takes the screen
@@ -380,7 +384,7 @@ function createDive(deps = {}) {
     : a.type === "wait" ? "Waiting for the screen…"
     : "Working…";
 
-  async function runDive({ command, model, speed, prepHistory }) {
+  async function runDive({ command, model, provider, speed, prepHistory }) {
     if (dive.running) return { ok: false, error: "Venus Dive is already working. Press STOP first." };
     let text = String(command || "").trim().slice(0, 2000);
     if (!text) return { ok: false, error: "Type or speak a command first." };
@@ -455,7 +459,7 @@ function createDive(deps = {}) {
           if (started - lastTelemetryAt > 700) {
             lastTelemetryAt = started;
             const t = telemetry.snapshot(started);
-            sendDive({ type: "telemetry", live: true, fps: t.fps, latencyMs: t.latencyMs, prepMs: t.prepMs, model: diveCore.modelById(model).label, speed: profile.label });
+            sendDive({ type: "telemetry", live: true, fps: t.fps, latencyMs: t.latencyMs, prepMs: t.prepMs, model: (diveCore.MODELS.find((m) => m.id === model) || {}).label || model, speed: profile.label });
           }
         } catch (err) {
           captureFailures += 1;
@@ -520,7 +524,7 @@ function createDive(deps = {}) {
               method: "POST",
               headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, apikey: auth.anonKey },
               body: JSON.stringify(diveCore.buildStepRequest({
-                command: text, model, speed: profile.id, step, history, redirect, prepHistory: prep,
+                command: text, model, provider, speed: profile.id, step, history, redirect, prepHistory: prep,
                 frame: { width: got.frame.width, height: got.frame.height, data: got.frame.jpegBase64 },
                 display: { width: display.size.width, height: display.size.height, scaleFactor: display.scaleFactor },
                 stream: { frameSeq: got.meta.seq, capturedAt: got.meta.capturedAt, changedRatio: got.meta.changedRatio },
@@ -535,7 +539,7 @@ function createDive(deps = {}) {
             telemetry.noteLatency(Date.now() - sentAt);
             if (r.status === 404 || r.status === 501) throw new Error("Venus Dive is not switched on in the postman yet. Owner: deploy the updated postman (Supabase Edge Function), then dive again.");
             const j = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(j.error || ("Venus Dive step failed (" + r.status + "). Try the other model."));
+            if (!r.ok) throw new Error(j.error || ("Venus Dive step failed (" + r.status + ")."));
             reply = j;
             if (j.dive) sendDive({ type: "telemetry", minutesLeft: j.dive.minutesLeft, warn1Min: j.dive.warn1Min, sessionCapMinutes: j.dive.sessionCapMinutes });
           } catch (err) {
@@ -558,7 +562,7 @@ function createDive(deps = {}) {
         const parsed = diveCore.parseActions(reply);
         if (parsed.done) { sendDive({ type: "done", text: parsed.summary || parsed.say || "Done." }); diveSummaryToChat("done", parsed.summary || parsed.say || "Done."); return { ok: true }; }
         if (parsed.status === "blocked" || parsed.status === "stuck") {
-          failDive(parsed.say || "Venus Dive is stuck. Try the other model.");
+          failDive(parsed.say || "Venus Dive is stuck. Your chat model could not finish this step — try again, or pick a stronger vision model in the chat (GPT-6.3 Astra / Fable 5.2 are recommended).");
           return { ok: true };
         }
         // No partial batches: one unusable action stops the whole step before anything runs.
@@ -566,7 +570,7 @@ function createDive(deps = {}) {
           || parsed.actions.some((a) => a.type === "drag" && process.platform === "darwin")
           || parsed.actions.some((a) => a.type === "open_app" && !validateOpenTarget(a.name, process.platform).ok);
         if (unusable || !parsed.actions.length) {
-          failDive("The model sent a step Venus Dive could not use safely. Try the other model.");
+          failDive("Your chat model sent a step Venus Dive could not use safely. Try again, or pick a stronger vision model in the chat (GPT-6.3 Astra / Fable 5.2 are recommended).");
           return { ok: true };
         }
         if (parsed.say) sendDive({ type: "status", text: parsed.say, state: parsed.needsApproval ? "approval" : "working" });

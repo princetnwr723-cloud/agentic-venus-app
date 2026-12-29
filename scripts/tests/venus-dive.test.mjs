@@ -8,7 +8,7 @@ const core = require("../../desktop/lib/venus-dive.js");
 const exec = require("../../desktop/lib/dive-executor.js");
 
 test("model note is the exact guidance copy and both best models lead the list", () => {
-  assert.equal(core.MODEL_NOTE, "Choose the best model — GPT-6.3 Astra and Fable 5.2 work best. If something goes wrong while working, it is usually the model, try the other one.");
+  assert.equal(core.MODEL_NOTE, "Venus Dive runs on the model selected in your chat — no separate model needed. GPT-6.3 Astra and Fable 5.2 are recommended for the best results, but they are only a recommendation: if your chat model is different, Venus Dive still runs on your chat model.");
   assert.deepEqual(core.MODELS.slice(0, 2).map((m) => m.label), ["GPT-6.3 Astra", "Fable 5.2"]);
   assert.equal(core.modelById("nope").id, "gpt-6.3-astra");
   assert.ok(core.SPEED_PROFILES.fast.frameWidth < core.SPEED_PROFILES.balanced.frameWidth);

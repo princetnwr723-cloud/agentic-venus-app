@@ -18,7 +18,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (p) => readFileSync(join(root, p), "utf8");
 
 const GUIDANCE =
-  "Choose the best model — GPT-6.3 Astra and Fable 5.2 work best. If something goes wrong while working, it is usually the model, try the other one.";
+  "Venus Dive runs on the model selected in your chat — no separate model needed. GPT-6.3 Astra and Fable 5.2 are recommended for the best results, but they are only a recommendation: if your chat model is different, Venus Dive still runs on your chat model.";
 
 test("logo assets exist: blue glossy cloud blob, letter V point down, two ring eyes + smile", () => {
   for (const f of ["public/venus-dive-logo.svg", "public/venus-dive-mark.svg", "public/venus-dive-logo.png", "public/venus-dive-mark.png"]) {

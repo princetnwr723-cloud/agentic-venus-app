@@ -54,6 +54,7 @@ export const RECOMMENDED_DIVE_MODELS: string[];
 export const MODEL_GUIDANCE: string;
 
 export function inferDiveProvider(model: string): string;
+export function diveVisionErrorMessage(model: string, errText: string): string | null;
 export function validateDiveStep(
   body: unknown,
 ): { ok: true; value: DiveStepValue } | { ok: false; status: number; code: string; error: string };

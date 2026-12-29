@@ -112,7 +112,7 @@
 <script>
 const $ = (i) => document.getElementById(i);
 const D = window.venusDive;
-const MODEL_NOTE = "Choose the best model — GPT-6.3 Astra and Fable 5.2 work best. If something goes wrong while working, it is usually the model, try the other one.";
+const MODEL_NOTE = "Venus Dive runs on the model selected in your chat — no separate model needed. GPT-6.3 Astra and Fable 5.2 are recommended for the best results, but they are only a recommendation: if your chat model is different, Venus Dive still runs on your chat model.";
 const MODELS = [
   ["gpt-6.3-astra", "GPT-6.3 Astra ★"], ["fable-5.2", "Fable 5.2 ★"],
   ["gpt-5.2", "GPT-5.2"], ["claude-sonnet-4.5", "Claude Sonnet 4.5"], ["gemini-3-pro", "Gemini 3 Pro"],
@@ -314,11 +314,12 @@ D.onEvent((ev) => {
     // Same agent from the chat: name in the pill, command prefilled, summary returns to chat.
     document.querySelector("h1").textContent = (ev.agentName || "Agent") + " · Venus Dive";
     if (ev.command) $("cmd").value = ev.command;
+    if (ev.model) { $("mModel").textContent = ev.model; $("model").style.display = "none"; } // chat model hi chalega; picker sirf standalone ke liye
     setStatus("In-chat dive — same agent, same task, starting now. Speak to redirect; Finish/STOP returns to your chat with a summary.", "work", "working");
     $("cmd").focus();
   }
   else if (ev.type === "done") { prepStarted = false; setRunning(false); setStatus(ev.text || "Done.", "ok", micLive ? "listening" : "ready"); }
-  else if (ev.type === "error") { prepStarted = false; setRunning(false); setStatus(ev.text || "Something went wrong. Try the other model.", "err", micLive ? "listening" : "ready"); if (ev.permission) $("help").style.display = "block"; }
+  else if (ev.type === "error") { prepStarted = false; setRunning(false); setStatus(ev.text || "Something went wrong.", "err", micLive ? "listening" : "ready"); if (ev.permission) $("help").style.display = "block"; }
   else if (ev.type === "stopped") { prepStarted = false; setRunning(false); setStatus("Stopped.", "", micLive ? "listening" : "ready"); }
   else if (ev.type === "confirm") {
     $("confirmText").textContent = (ev.reasons || []).join(" ") + " Venus Dive is paused — nothing has happened yet.";

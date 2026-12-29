@@ -2810,6 +2810,7 @@ export default function DashboardPage() {
                       diveContext={diveContextFromChat({ agentName: activeChat.agentName, messages: activeChat.messages, draft })}
                       diveMembers={activeGroup ? activeMembers.map((m) => ({ id: m.id, name: m.agentName })) : undefined}
                       onDiveSummary={(text) => appendMessages(activeChat.id, [{ role: "assistant", content: text, at: Date.now() }])}
+                      diveModel={powerModel(power, activeChat.provider, activeChat.model)} diveProvider={activeChat.provider}
                       modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={handleModelChange} power={power} onPowerChange={handlePowerChange} />}
                     />
                   </NewChatScreen>
@@ -2892,6 +2893,7 @@ export default function DashboardPage() {
                     diveContext={diveContextFromChat({ agentName: activeChat.agentName, messages: activeChat.messages, draft })}
                     diveMembers={activeGroup ? activeMembers.map((m) => ({ id: m.id, name: m.agentName })) : undefined}
                     onDiveSummary={(text) => appendMessages(activeChat.id, [{ role: "assistant", content: text, at: Date.now() }])}
+                    diveModel={powerModel(power, activeChat.provider, activeChat.model)} diveProvider={activeChat.provider}
                     modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={handleModelChange} power={power} onPowerChange={handlePowerChange} />}
                   />
                 </>
