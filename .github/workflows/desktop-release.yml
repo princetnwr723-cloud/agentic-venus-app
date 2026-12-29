@@ -70,6 +70,8 @@ jobs:
             desktop/dist/*.dmg
             desktop/dist/*.AppImage
             desktop/dist/*.zip
+            desktop/dist/latest*.yml
+            desktop/dist/*.blockmap
 
   # The Android app is built by .github/workflows/android.yml (needs the secrets APP_URL and GOOGLE_SERVICES_JSON)
   android:
@@ -80,9 +82,10 @@ jobs:
   attach:
     needs: [build, android]
     # runs even if the Android build failed, so the PC installers still get attached
-    if: ${{ always() && github.event_name == 'release' && needs.build.result == 'success' }}
+    if: ${{ always() && needs.build.result == 'success' && (github.event_name == 'release' || github.event_name == 'push') }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: assets
@@ -93,8 +96,15 @@ jobs:
           if [ -f app-debug.apk ]; then mv app-debug.apk AgenticVenus-android.apk; else echo "::warning::The Android app was not built (check the secrets APP_URL and GOOGLE_SERVICES_JSON)."; fi
           ls -l
           sha256sum AgenticVenus-* > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - name: Attach everything to the release you published
+      - name: Publish release automatically (auto-updater reads this)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" assets/* --clobber --repo "${{ github.repository }}"
+        run: |
+          if [ -z "$TAG" ]; then
+            VERSION=$(node -p "require('./desktop/package.json').version")
+            TAG="v$VERSION"
+          fi
+          gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "${{ github.repository }}" --title "AgenticVenus $TAG" --notes "Automatic release. Installed apps update themselves."
+          gh release upload "$TAG" assets/* --clobber --repo "${{ github.repository }}"
