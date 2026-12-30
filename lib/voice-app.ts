@@ -12,6 +12,7 @@ import { directChat, DIRECT_PLAN_PROVIDERS, type DirectMsg } from "@/lib/direct-
 import { loadBrain, brainPrompt } from "@/lib/brain";
 import { postmanFetch } from "@/lib/postman-client";
 import { PROVIDERS, type ProviderId } from "@/lib/providers";
+import { isCustomProviderId, type CustomProvider } from "@/lib/custom-provider-core.mjs";
 
 export type VoicePending = { name: string; args: Record<string, unknown>; summary: string };
 export type VoiceTurnResult = {
@@ -120,6 +121,7 @@ async function callTool(chatId: string, name: string, args: Record<string, unkno
 /** One voice turn in the app. Mirrors the website call shape {say,pending,todos,hangup,audio}. */
 export async function voiceTurn(o: {
   uid: string; chatId: string; agentName: string; apiKeys: Keys;
+  customProviders?: CustomProvider[];
   payload: Record<string, unknown>; history: Array<{ role: string; content: string }>;
 }): Promise<VoiceTurnResult> {
   const chats = await listChats(o.uid).catch(() => []);
@@ -127,9 +129,14 @@ export async function voiceTurn(o: {
   const chatId = chat?.id ?? o.chatId;
   let provider = (chat?.provider ?? "openai") as ProviderId;
   let model = chat?.model ?? "";
-  if (DIRECT_PLAN_PROVIDERS.includes(provider) || !o.apiKeys[provider]) {
+  const customOf = (p: ProviderId) => {
+    const c = (o.customProviders ?? []).find((x) => x.providerId === p);
+    return c ? { name: c.name, baseUrl: c.baseUrl } : undefined;
+  };
+  if (DIRECT_PLAN_PROVIDERS.includes(provider) || !o.apiKeys[provider] ||
+      (isCustomProviderId(provider) && !customOf(provider))) {
     const fallback = (Object.keys(o.apiKeys) as ProviderId[])
-      .find((p) => o.apiKeys[p] && !DIRECT_PLAN_PROVIDERS.includes(p));
+      .find((p) => o.apiKeys[p] && !DIRECT_PLAN_PROVIDERS.includes(p) && !isCustomProviderId(p));
     if (!fallback)
       return { say: "Add your AI key in Settings first, then call me again. Voice runs with your own key.",
         pending: null, todos: [], hangup: false, audio: null };
@@ -170,7 +177,7 @@ export async function voiceTurn(o: {
   let say = "";
   let pending: VoicePending | null = null;
   for (let round = 0; round < 4; round++) {
-    say = (await directChat({ provider, apiKey, model, messages })).trim();
+    say = (await directChat({ provider, apiKey, model, messages, custom: customOf(provider) })).trim();
     const m = TOOL_RE.exec(say);
     if (!m) break;
     let parsed: { name?: string; args?: Record<string, unknown> } = {};

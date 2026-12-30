@@ -1,6 +1,21 @@
 // Server-only. Normalizes every provider to one callProvider() function,
 // plus fallback chains and streaming.
 import type { ProviderId } from "./providers";
+import { customChatUrl, customHttpError, isCustomProviderId, isPrivateHost } from "./custom-provider-core.mjs";
+
+/** A person's own "Add custom" endpoint (OpenAI-compatible). Server calls to
+ *  it are SSRF-guarded: https only, never a private/loopback/metadata host. */
+export type CustomEndpoint = { name: string; baseUrl: string };
+
+export function serverCustomChatUrl(custom: CustomEndpoint): string | null {
+  const url = customChatUrl(custom.baseUrl);
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:" || isPrivateHost(u.hostname)) return null;
+  } catch { return null; }
+  return url;
+}
 
 export type ChatImage = { mediaType: string; data: string };
 /** Provider-reported token usage for one call; null = provider did not report it (caller estimates, marked estimated). */
@@ -35,17 +50,24 @@ function openAIStyleContent(m: ChatMsg) {
   ];
 }
 
-async function callOpenAICompatible(provider: ProviderId, apiKey: string, model: string, messages: ChatMsg[], power = false) {
-  const url = OPENAI_COMPATIBLE_URLS[provider];
-  if (!url) throw new Error(`No endpoint configured for ${provider}`);
+async function callOpenAICompatible(provider: ProviderId, apiKey: string, model: string, messages: ChatMsg[], power = false, custom?: CustomEndpoint) {
+  const url = custom ? serverCustomChatUrl(custom) : OPENAI_COMPATIBLE_URLS[provider];
+  if (!url) throw new Error(custom
+    ? `The provider URL saved for ${custom.name} cannot be used here. Check it in Settings → API providers → ${custom.name} (an https address like https://api.example.com/v1).`
+    : `No endpoint configured for ${provider}`);
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ model, messages: messages.map((m) => ({ role: m.role, content: openAIStyleContent(m) })), ...(power && provider === "openai" && /^(o\d|gpt-5)/i.test(model) ? { reasoning_effort: "medium" } : {}) }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error?.message || data?.error || `${provider} request failed`);
-  return { text: data?.choices?.[0]?.message?.content ?? "", usage: usageOf(data?.usage?.prompt_tokens, data?.usage?.completion_tokens) } as Metered;
+  if (!res.ok) throw new Error(custom
+    ? customHttpError(custom.name, res.status, typeof data?.error?.message === "string" ? data.error.message : "", apiKey)
+    : data?.error?.message || data?.error || `${provider} request failed`);
+  const content = data?.choices?.[0]?.message?.content;
+  const text = typeof content === "string" ? content
+    : Array.isArray(content) ? content.map((part: { text?: string }) => String(part?.text ?? "")).join("") : "";
+  return { text, usage: usageOf(data?.usage?.prompt_tokens, data?.usage?.completion_tokens) } as Metered;
 }
 
 function anthropicMessages(messages: ChatMsg[]) {
@@ -213,10 +235,12 @@ const TRANSIENT = /(\b429\b|rate.?limit|overloaded|timeout|timed out|fetch faile
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function callProviderMetered({
-  provider, apiKey, model, messages, maxTokens = 8192, power = false,
+  provider, apiKey, model, messages, maxTokens = 8192, power = false, custom,
 }: {
   provider: ProviderId; apiKey: string; model: string; messages: ChatMsg[]; maxTokens?: number;
   power?: boolean;
+  /** Set when provider is a person's own "Add custom" endpoint. */
+  custom?: CustomEndpoint;
 }): Promise<Metered> {
   const run = (pw: boolean) => {
     switch (provider) {
@@ -224,7 +248,7 @@ export async function callProviderMetered({
       case "gemini": return callGemini(apiKey, model, messages, maxTokens, pw);
       case "cohere": return callCohere(apiKey, model, messages);
       case "chatgpt": return callChatGPT(apiKey, model, messages);
-      default: return callOpenAICompatible(provider, apiKey, model, messages, pw);
+      default: return callOpenAICompatible(provider, apiKey, model, messages, pw, isCustomProviderId(provider) ? custom : undefined);
     }
   };
   const once = async () => {
@@ -255,14 +279,14 @@ export async function callProvider(a: Parameters<typeof callProviderMetered>[0])
 // Fallback chain: rate-limited / overloaded / down -> try the next provider.
 // Bad keys and bad requests are NOT retried (that would hide a real problem).
 // ---------------------------------------------------------------------------
-export type Fallback = { provider: ProviderId; apiKey: string; model: string };
+export type Fallback = { provider: ProviderId; apiKey: string; model: string; custom?: CustomEndpoint };
 const RETRYABLE = /(\b429\b|rate.?limit|overloaded|timeout|timed out|fetch failed|ECONN|socket|\b5\d\d\b|unavailable|capacity)/i;
 
 export async function callWithFallback(
-  primary: { provider: ProviderId; apiKey: string; model: string; messages: ChatMsg[]; maxTokens?: number },
+  primary: { provider: ProviderId; apiKey: string; model: string; messages: ChatMsg[]; maxTokens?: number; custom?: CustomEndpoint },
   fallbacks: Fallback[] = []
 ): Promise<{ reply: string; used: string; usage: ProviderUsage }> {
-  const chain: Fallback[] = [{ provider: primary.provider, apiKey: primary.apiKey, model: primary.model }, ...fallbacks];
+  const chain: Fallback[] = [{ provider: primary.provider, apiKey: primary.apiKey, model: primary.model, custom: primary.custom }, ...fallbacks];
   let lastErr: unknown;
   for (const c of chain) {
     try {

@@ -26,8 +26,8 @@ const modelById = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
 // only the LATEST frame is ever sent — a stale frame is dropped, never queued. captureFps is
 // the target clock; the overlay telemetry reports the measured fps, which is lower on slow PCs.
 const SPEED_PROFILES = {
-  fast: { id: "fast", label: "Fast", frameWidth: 1024, jpegQuality: 45, intervalMs: 20, diffSampleWidth: 144, maxSteps: 80, stepTimeoutMs: 30000, captureFps: 10, diffThreshold: 0.0015, staleFrameMs: 1200 },
-  balanced: { id: "balanced", label: "Balanced", frameWidth: 1440, jpegQuality: 68, intervalMs: 180, diffSampleWidth: 176, maxSteps: 80, stepTimeoutMs: 30000, captureFps: 5, diffThreshold: 0.002, staleFrameMs: 3000 },
+  fast: { id: "fast", label: "Fast", frameWidth: 1280, jpegQuality: 58, intervalMs: 20, diffSampleWidth: 144, maxSteps: 80, stepTimeoutMs: 90000, captureFps: 10, diffThreshold: 0.0015, staleFrameMs: 1200 },
+  balanced: { id: "balanced", label: "Balanced", frameWidth: 1440, jpegQuality: 68, intervalMs: 180, diffSampleWidth: 176, maxSteps: 80, stepTimeoutMs: 90000, captureFps: 5, diffThreshold: 0.002, staleFrameMs: 3000 },
 };
 const speedProfile = (id) => SPEED_PROFILES[id] || SPEED_PROFILES.fast;
 
@@ -62,9 +62,11 @@ const coordOrNull = (v) => {
 function toScreenPoint(action, bounds) {
   const x = clampCoord(action && action.x), y = clampCoord(action && action.y);
   if (x == null || y == null || !bounds) return null;
+  // Map onto real pixels 0..width-1: x=1000 is the last pixel column, not
+  // one past the edge (that old mapping pushed edge clicks off-screen).
   return {
-    x: Math.round(bounds.x + (x / 1000) * bounds.width),
-    y: Math.round(bounds.y + (y / 1000) * bounds.height),
+    x: bounds.x + Math.round((x / 1000) * Math.max(0, bounds.width - 1)),
+    y: bounds.y + Math.round((y / 1000) * Math.max(0, bounds.height - 1)),
   };
 }
 
@@ -550,7 +552,7 @@ function streamingPrep(text, doneKeys) {
 // prepHistory lists what streaming prep already opened while the person was speaking, so the
 // model continues from there instead of repeating it (and follows the final command if the
 // finished sentence contradicts the prep).
-function buildStepRequest({ command, model, provider, speed, step, frame, display, history, stream, redirect, prepHistory, bucket, sessionId, chatId, context, agentName, elements, crop }) {
+function buildStepRequest({ command, model, provider, speed, step, frame, display, history, stream, redirect, prepHistory, bucket, sessionId, chatId, context, agentName, elements, crop, apiKey, customBaseUrl, customName }) {
   return {
     command: String(command || "").slice(0, 2000),
     // Prince (29 Dec): dive runs on the CHAT's selected model, whatever it
@@ -558,6 +560,13 @@ function buildStepRequest({ command, model, provider, speed, step, frame, displa
     // real chat model (e.g. gemini-3.5-flash) for a recommended one.
     model: String(model || "").trim().slice(0, 120) || MODELS[0].id,
     ...(provider ? { provider: String(provider).trim().toLowerCase().slice(0, 40) } : {}),
+    // Custom ("Add custom") chat provider only: its endpoint + key ride with
+    // the step (postman uses them once, never stores them). Absent otherwise.
+    ...(apiKey && customBaseUrl ? {
+      apiKey: String(apiKey).slice(0, 512),
+      customBaseUrl: String(customBaseUrl).slice(0, 500),
+      customName: String(customName || "").slice(0, 40),
+    } : {}),
     speed: speedProfile(speed).id,
     step: Math.max(0, Math.round(Number(step) || 0)),
     coordinateSpace: 1000,

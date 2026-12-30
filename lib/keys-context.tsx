@@ -17,6 +17,13 @@ import {
   MODEL_PREF_EVENT, applyRemoteModelPref, getModelPref, pushModelPref,
   watchModelPref, type ModelPref,
 } from "@/lib/model-pref";
+import {
+  customProvidersFromOpened, isCustomEntryName, newCustomEntryName,
+  serializeCustomProvider, validateCustomProviderInput,
+  type CustomProvider, type CustomProviderValue,
+} from "@/lib/custom-provider-core.mjs";
+
+export type { CustomProvider };
 
 // Every field is a vault placeholder ("vault:cred.site.e"), never the real login. Only the fields
 // the owner entered on the secure login card exist; once=true means delete after first use.
@@ -35,6 +42,10 @@ export const MODEL_SYNC_ERROR =
 
 type KeysState = {
   apiKeys: Partial<Record<ProviderId, string>>;
+  /** The person's own "Add custom" providers, opened from the sealed box.
+   *  Their keys also appear in apiKeys under "custom:<id>", so every existing
+   *  key lookup (chat, dive, browser task) finds them like a built-in key. */
+  customProviders: CustomProvider[];
   e2bKey: string | null;
   savedE2bKey: string | null;
   pcSandboxId: string | null;
@@ -45,6 +56,12 @@ type KeysState = {
   /** A key/model choice exists on this device but has not synced to the person's other devices. */
   syncError: string | null;
   saveProviderKey: (provider: ProviderId, key: string) => Promise<void>;
+  /** Add (or edit, with existingId) a custom provider. Sealed on this device
+   *  AND in Firebase like every key; usable the moment it saves, no test step.
+   *  Editing with a blank key keeps the saved key. */
+  saveCustomProvider: (input: { name: string; baseUrl: string; apiKey: string; model: string }, existingId?: string) => Promise<CustomProvider>;
+  /** Delete a custom provider everywhere (tombstone, like a deleted key). */
+  deleteCustomProvider: (id: string) => Promise<void>;
   /** Delete a saved key everywhere (tombstone: other devices drop it too, it cannot resurrect). */
   deleteProviderKey: (provider: ProviderId) => Promise<void>;
   /** After Sign in with ChatGPT / Disconnect: set (or clear with null) the reference the browser keeps for a provider. */
@@ -56,8 +73,8 @@ type KeysState = {
 };
 
 const KeysContext = createContext<KeysState>({
-  apiKeys: {}, e2bKey: null, savedE2bKey: null, pcSandboxId: null, pcCredentials: {}, loading: true, keysError: false, syncError: null,
-  saveProviderKey: async () => {}, deleteProviderKey: async () => {}, setProviderRef: () => {}, saveE2bKey: async () => {}, deleteE2bKey: async () => {}, savePcSandboxId: async () => {}, savePcCredential: async () => {},
+  apiKeys: {}, customProviders: [], e2bKey: null, savedE2bKey: null, pcSandboxId: null, pcCredentials: {}, loading: true, keysError: false, syncError: null,
+  saveProviderKey: async () => {}, saveCustomProvider: async () => { throw new Error("Not ready yet."); }, deleteCustomProvider: async () => {}, deleteProviderKey: async () => {}, setProviderRef: () => {}, saveE2bKey: async () => {}, deleteE2bKey: async () => {}, savePcSandboxId: async () => {}, savePcCredential: async () => {},
 });
 
 type UserDoc = {
@@ -93,6 +110,7 @@ async function vault(body: Record<string, unknown>) {
 export function KeysProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const [apiKeys, setApiKeys] = useState<Partial<Record<ProviderId, string>>>({});
+  const [customProviders, setCustomProviders] = useState<CustomProvider[]>([]);
   // The key the person saved themselves (Free plan). Paid plans use the platform's computer: the marker below, no key needed.
   const [savedE2bKey, setE2bKey] = useState<string | null>(null);
   const access = useAccess();
@@ -120,8 +138,14 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
       if (!sealedRef.current[name]) delete next[name as ProviderId];
     }
     for (const [name, e] of Object.entries(sealedRef.current)) {
-      if (name !== "e2b") next[name as ProviderId] = e.value;
+      // Custom providers are JSON in the sealed box, not a bare key: they are
+      // exposed below as customProviders + apiKeys["custom:<id>"], never as a
+      // raw entry a key lookup could mistake for a built-in provider's key.
+      if (name !== "e2b" && !isCustomEntryName(name)) next[name as ProviderId] = e.value;
     }
+    const customs = customProvidersFromOpened(sealedRef.current);
+    for (const c of customs) next[c.providerId as ProviderId] = c.apiKey;
+    setCustomProviders(customs);
     for (const [name, ref] of Object.entries(providerRefsRef.current)) {
       if (ref) next[name as ProviderId] = ref;
       else delete next[name as ProviderId];
@@ -138,7 +162,7 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
     if (!user) {
       profileKeysRef.current = {}; profileE2bRef.current = null;
       sealedRef.current = {}; tombstonesRef.current = {}; providerRefsRef.current = {};
-      setApiKeys({}); setE2bKey(null); setPcSandboxId(null); setPcCredentials({});
+      setApiKeys({}); setCustomProviders([]); setE2bKey(null); setPcSandboxId(null); setPcCredentials({});
       setLoading(false); setKeysError(false); setKeySyncError(null); setModelSyncError(null);
       return;
     }
@@ -231,7 +255,10 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
       // by itself on any device, so a saved key is never typed again. Legacy
       // plain device keys are sealed in once here, then the plain copy goes.
       const local = loadLocalKeys(user.uid);
-      const legacy: Record<string, string> = { ...local.apiKeys };
+      const legacy: Record<string, string> = {};
+      for (const [name, value] of Object.entries(local.apiKeys)) {
+        if (typeof value === "string" && value) legacy[name] = value;
+      }
       if (local.e2bKey) legacy.e2b = local.e2bKey;
       let opened: OpenedKeys = {};
       let tombstones: Tombstones = {};
@@ -312,6 +339,55 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
     void vault({ action: "delete", name: `provider.${provider}` }).catch(() => {});
   }
 
+  async function saveCustomProvider(
+    input: { name: string; baseUrl: string; apiKey: string; model: string },
+    existingId?: string,
+  ): Promise<CustomProvider> {
+    if (!user) throw new Error("You are signed out. Sign in again, then save the provider.");
+    const existing = existingId
+      ? customProvidersFromOpened(sealedRef.current).find((c) => c.id === existingId)
+      : undefined;
+    if (existingId && !existing) throw new Error("That custom provider is no longer saved. Add it again.");
+    const checked = validateCustomProviderInput(input, { keepKey: existing?.apiKey ?? "" });
+    if (!checked.ok) throw new Error(checked.error);
+    const value: CustomProviderValue = checked.value;
+    const entryName = existing ? existing.id : newCustomEntryName();
+    const sealedValue = serializeCustomProvider(value);
+    // Same sealed box as every key: encrypted on this device AND in Firebase,
+    // opens by itself after the same login on any device. No plain copy, and
+    // deliberately no website-vault mirror — the custom endpoint + key stay
+    // in the person's own sealed box only.
+    const { firebaseSynced } = await saveSealedKey(user.uid, entryName, sealedValue);
+    sealedRef.current = {
+      ...sealedRef.current,
+      [entryName]: { value: sealedValue, hint: value.apiKey.slice(-4), updatedAt: Date.now() },
+    };
+    delete tombstonesRef.current[entryName];
+    applyKeys();
+    if (!firebaseSynced) {
+      setKeySyncError(KEY_SYNC_ERROR);
+      throw new Error(KEY_SYNC_ERROR);
+    }
+    setKeySyncError(null);
+    return { id: entryName, providerId: `custom:${entryName}`, ...value, updatedAt: Date.now() };
+  }
+
+  async function deleteCustomProvider(id: string) {
+    if (!user) throw new Error("You are signed out. Sign in again, then remove the provider.");
+    if (!isCustomEntryName(id)) throw new Error("That custom provider is no longer saved.");
+    const { firebaseSynced } = await deleteSealedKey(user.uid, id);
+    const nextSealed = { ...sealedRef.current };
+    delete nextSealed[id];
+    sealedRef.current = nextSealed;
+    tombstonesRef.current = { ...tombstonesRef.current, [id]: Date.now() };
+    applyKeys();
+    if (!firebaseSynced) {
+      setKeySyncError(KEY_DELETE_SYNC_ERROR);
+      throw new Error(KEY_DELETE_SYNC_ERROR);
+    }
+    setKeySyncError(null);
+  }
+
   function setProviderRef(provider: ProviderId, ref: string | null) {
     if ((providerRefsRef.current[provider] ?? undefined) === (ref ?? undefined) &&
         (apiKeys[provider] ?? null) === ref) return; // no change, no re-render loop
@@ -373,9 +449,9 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <KeysContext.Provider value={{
-      apiKeys, e2bKey, savedE2bKey, pcSandboxId, pcCredentials, loading, keysError,
+      apiKeys, customProviders, e2bKey, savedE2bKey, pcSandboxId, pcCredentials, loading, keysError,
       syncError: keySyncError ?? modelSyncError,
-      saveProviderKey, deleteProviderKey, setProviderRef, saveE2bKey, deleteE2bKey,
+      saveProviderKey, saveCustomProvider, deleteCustomProvider, deleteProviderKey, setProviderRef, saveE2bKey, deleteE2bKey,
       savePcSandboxId, savePcCredential,
     }}>
       {children}

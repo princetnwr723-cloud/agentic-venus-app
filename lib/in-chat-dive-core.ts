@@ -70,9 +70,12 @@ export function diveSummaryMessage(o: {
   detail?: string;
   minutesUsed?: number;
 }): string {
-  const detail = String(o.detail ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
-  const mins = o.minutesUsed !== undefined && o.minutesUsed > 0
-    ? ` (${Math.max(1, Math.round(o.minutesUsed))} dive minute${Math.round(o.minutesUsed) === 1 ? "" : "s"} used)` : "";
+  const detail = String(o.detail ?? "").replace(/\s+/g, " ").trim().slice(0, 260);
+  // Minute sirf asal kaam par aur aadha minute se zyada chala ho tabhi
+  // (30 Dec: har chhote fail par "1 dive minute used" aa raha tha).
+  // Caller minutesUsed=0 bhejta hai jab koi action hua hi nahi.
+  const mins = o.minutesUsed !== undefined && o.minutesUsed >= 0.5
+    ? ` (${Math.round(o.minutesUsed)} dive minute${Math.round(o.minutesUsed) === 1 ? "" : "s"} used)` : "";
   switch (o.outcome) {
     case "done": return `Venus Dive finished${mins}. ${detail || "Done."}`;
     case "stopped": return `Venus Dive stopped${mins}. ${detail || "Nothing else was changed."} Tell me here if you want me to continue.`;

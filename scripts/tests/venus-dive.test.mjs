@@ -107,7 +107,7 @@ test("batching merges waits/scrolls and isolates risky actions behind the confir
 
 test("coordinate mapping lands inside the display bounds", () => {
   assert.deepEqual(core.toScreenPoint({ x: 500, y: 500 }, { x: 0, y: 0, width: 1920, height: 1080 }), { x: 960, y: 540 });
-  assert.deepEqual(core.toScreenPoint({ x: 1000, y: 0 }, { x: 100, y: 50, width: 800, height: 600 }), { x: 900, y: 50 });
+  assert.deepEqual(core.toScreenPoint({ x: 1000, y: 0 }, { x: 100, y: 50, width: 800, height: 600 }), { x: 899, y: 50 });
   assert.equal(core.toScreenPoint({ x: "x", y: 1 }, { x: 0, y: 0, width: 10, height: 10 }), null);
 });
 
@@ -257,7 +257,7 @@ test("speed profiles: Fast 10fps lighter frame, Balanced 5fps sharper frame", ()
   const f = core.SPEED_PROFILES.fast, b = core.SPEED_PROFILES.balanced;
   assert.deepEqual(
     { fps: f.captureFps, w: f.frameWidth, q: f.jpegQuality, stale: f.staleFrameMs },
-    { fps: 10, w: 1024, q: 45, stale: 1200 },
+    { fps: 10, w: 1280, q: 58, stale: 1200 },
   );
   assert.ok(f.intervalMs >= 0 && f.intervalMs <= 30, `fast interval ${f.intervalMs}`);
   assert.equal(b.captureFps, 5);
@@ -346,8 +346,8 @@ test("telemetry reports prep latency alongside measured fps/latency", () => {
 test("executor speed: 45ms batch gap and reduced Windows click sleeps", () => {
   assert.equal(exec.BATCH_GAP_MS, 45);
   const click = exec.buildWinScript({ type: "click", x: 10, y: 10, button: "left", double: true }, { x: 10, y: 10 });
-  assert.match(click, /Start-Sleep -Milliseconds 25/); // cursor settle
+  assert.match(click, /Start-Sleep -Milliseconds 45/); // cursor settle (30 Dec: accuracy)
   assert.match(click, /Start-Sleep -Milliseconds 20/); // button hold
   assert.match(click, /Start-Sleep -Milliseconds 60/); // double-click gap
-  assert.doesNotMatch(click, /Start-Sleep -Milliseconds (90|40)\b/);
+  assert.doesNotMatch(click, /Start-Sleep -Milliseconds (90|40|25)\b/);
 });

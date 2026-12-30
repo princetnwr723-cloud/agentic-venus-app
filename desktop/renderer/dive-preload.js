@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("venusDive", {
   command: (o) => ipcRenderer.invoke("dive:command", {
     command: String((o && o.command) || "").slice(0, 2000),
     model: String((o && o.model) || ""),
+    provider: String((o && o.provider) || "").toLowerCase().slice(0, 40),
     speed: o && o.speed === "balanced" ? "balanced" : "fast",
   }),
   stop: () => ipcRenderer.invoke("dive:stop"),

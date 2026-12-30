@@ -1,12 +1,18 @@
 import { NextResponse } from "next/server";
 import { callProviderMetered, type ChatMsg } from "@/lib/ai-providers-server";
 import { readBody, requestStatus, publicError } from "@/lib/request";
-import { addTokens, assertTokens, estTokens, meterDiveStep } from "@/lib/billing-server";
+import { addTokens, assertTokens, chargeDiveStep, estTokens, meterDiveStep } from "@/lib/billing-server";
 import { PROVIDERS, type ProviderId } from "@/lib/providers";
+import { isCustomProviderId } from "@/lib/custom-provider-core.mjs";
 import { loadAgent } from "@/lib/voice-calls";
 import {
   applyDiveSafetyGate,
   buildDivePrompt,
+  diveBusyMessage,
+  diveFallbackModels,
+  diveRetryableModelError,
+  diveWorkedReply,
+  mapDiveCropCoords,
   parseDiveReply,
   validateDiveStep,
   diveVisionErrorMessage,
@@ -59,6 +65,17 @@ export async function POST(req: Request) {
     }
     const { command, frame, mediaType, history, screen, step, redirect, platform, provisional, bucket, sessionId, context, agentName, elements, crop } = checked.value;
     let { model, provider, apiKey } = checked.value;
+    // Custom ("Add custom") chat provider: endpoint + key ride with the step
+    // (sealed box opens only on the person's device), used once, never stored.
+    const custom = isCustomProviderId(provider)
+      ? { name: checked.value.customName || "Your custom provider", baseUrl: checked.value.customBaseUrl }
+      : undefined;
+    if (custom && (!apiKey || !custom.baseUrl)) {
+      return NextResponse.json(
+        { error: `This chat runs on ${custom.name}, but Venus Dive could not get its saved key. Reopen AgenticVenus and dive again, or check it in Settings → API providers.`, code: "NO_PROVIDER_KEY" },
+        { status: 400 },
+      );
+    }
 
     // The desktop overlay never holds an API key: it sends only the model it picked.
     // Resolve the signed-in user's connected provider key on the server.
@@ -73,7 +90,10 @@ export async function POST(req: Request) {
         }
         provider = agent.provider;
         apiKey = agent.apiKey;
-        if (!checked.value.provider) model = agent.model;
+        // Explicit chat model kabhi swap nahi hota (30 Dec: provider girne
+        // par dusri chat ka model ghus gaya tha). Sirf placeholder/
+        // recommended naam agent ke model se badalta hai.
+        if (!checked.value.modelProvided || model === "GPT-6.3 Astra" || model === "Fable 5.2") model = agent.model;
       } catch {
         return NextResponse.json(
           { error: "No AI provider is connected for Venus Dive yet. Connect one in Settings (API key or Sign in with ChatGPT), choose the best model, then try again.", code: "NO_PROVIDER_KEY" },
@@ -81,7 +101,7 @@ export async function POST(req: Request) {
         );
       }
     }
-    if (!provider || !PROVIDERS.some((p) => p.id === provider)) {
+    if (!custom && (!provider || !PROVIDERS.some((p) => p.id === provider))) {
       return NextResponse.json(
         { error: `Venus Dive could not tell which AI provider runs “${model}”. Send \`provider\` with the model, or pick a connected model in Settings.`, code: "NO_PROVIDER" },
         { status: 400 },
@@ -99,8 +119,9 @@ export async function POST(req: Request) {
     // session cap, 1-minute warning. A new session with an empty bucket is
     // refused here; a running session that crosses the line finishes its
     // current action, then stops cleanly with this message.
-    const dive = await meterDiveStep(String(body.uid), bucket, sessionId);
-    if (dive.exhausted && !dive.isNewSession) {
+    let dive: Awaited<ReturnType<typeof meterDiveStep>> | Awaited<ReturnType<typeof chargeDiveStep>> =
+      await meterDiveStep(String(body.uid), bucket, sessionId);
+    if (dive.exhausted && !("isNewSession" in dive && dive.isNewSession)) {
       return NextResponse.json({
         status: "done",
         annotation: dive.sessionMinutesLeft !== null && dive.sessionMinutesLeft <= 0
@@ -116,19 +137,44 @@ export async function POST(req: Request) {
       { role: "user", content: user, image: { mediaType, data: frame } },
     ];
 
-    let raw: string;
+    // Chat model first, backup models on the same key when it is busy /
+    // rate-limited / high demand (30 Dec) — user ko fail nahi dikhta.
+    let raw = "";
     let usage: { totalTokens: number } | null = null;
-    try {
-      const metered = await callProviderMetered({ provider: provider as ProviderId, apiKey, model, messages, maxTokens: 700 });
-      raw = metered.text;
-      usage = metered.usage;
-    } catch (err) {
-      const message = publicError(err, "The model request failed.");
+    let usedModel = model;
+    let lastErr: unknown = null;
+    const models = custom ? [model] : diveFallbackModels(provider, model);
+    for (let i = 0; i < models.length && !raw; i++) {
+      for (let attempt = 0; attempt < 2 && !raw; attempt++) {
+        try {
+          const metered = await callProviderMetered({ provider: provider as ProviderId, apiKey, model: models[i], messages, maxTokens: 700, custom });
+          raw = metered.text;
+          usage = metered.usage;
+          usedModel = models[i];
+        } catch (err) {
+          lastErr = err;
+          if (!diveRetryableModelError(err)) { i = models.length; break; }
+          const fastBusy = /high demand|overloaded|rate.?limit|\b429\b|\b503\b/i.test(publicError(err, ""));
+          if (attempt === 0 && fastBusy) {
+            await new Promise((r) => setTimeout(r, 900));
+            continue;
+          }
+          break;
+        }
+      }
+      if (!raw && i + 1 < models.length && diveRetryableModelError(lastErr))
+        await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+    }
+    if (!raw) {
+      // Failed step: interval maaf, ek saaf message, minute nahi kata.
+      await chargeDiveStep(String(body.uid), sessionId, false).catch(() => null);
+      const message = publicError(lastErr, "The model request failed.");
       const visionMsg = diveVisionErrorMessage(model, message);
+      if (visionMsg) return NextResponse.json({ error: visionMsg, code: "NO_VISION_MODEL" }, { status: 502 });
+      if (diveRetryableModelError(lastErr))
+        return NextResponse.json({ error: diveBusyMessage(model), code: "MODEL_BUSY" }, { status: 503 });
       return NextResponse.json(
-        visionMsg
-          ? { error: visionMsg, code: "NO_VISION_MODEL" }
-          : { error: `Venus Dive could not get an answer from your chat model ${model}: ${message}`, code: "MODEL_ERROR" },
+        { error: `Venus Dive could not get an answer from your chat model ${model}: ${message}`, code: "MODEL_ERROR" },
         { status: 502 },
       );
     }
@@ -138,8 +184,9 @@ export async function POST(req: Request) {
     if (usage) await addTokens(String(body.uid), usage.totalTokens, { surface: "venus-dive" });
     else await addTokens(String(body.uid), estTokens(system.length + user.length + raw.length) + 1500, { estimated: true, surface: "venus-dive" });
 
-    const gated = applyDiveSafetyGate(parseDiveReply(raw), { provisional });
-    return NextResponse.json({ ...gated, model, provider, platform, provisional, dive });
+    const gated = mapDiveCropCoords(applyDiveSafetyGate(parseDiveReply(raw), { provisional }), crop);
+    dive = (await chargeDiveStep(String(body.uid), sessionId, diveWorkedReply(gated)).catch(() => null)) ?? dive;
+    return NextResponse.json({ ...gated, model: usedModel, requestedModel: model, provider, platform, provisional, dive });
   } catch (err) {
     return NextResponse.json(
       { error: publicError(err, "Something went wrong.") },

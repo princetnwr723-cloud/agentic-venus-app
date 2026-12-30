@@ -38,7 +38,9 @@ export default function LimitsBars() {
   if (!access) return null;
   if (!l) return null;
   const t = l.tokens;
-  const diveDetail = l.dive.combined
+  const diveDetail = l.dive.sessionCapMinutes === 0
+    ? "Unlimited Venus Dive minutes · no session limit"
+    : l.dive.combined
     ? `${Math.round(l.dive.inChat.usedMinutes)} of ${l.dive.inChat.limitMinutes ?? "∞"} minutes this month · up to ${l.dive.sessionCapMinutes} min per session`
     : `In-chat ${Math.round(l.dive.inChat.usedMinutes)}/${l.dive.inChat.limitMinutes ?? "∞"} min · standalone ${Math.round(l.dive.standalone.usedMinutes)}/${l.dive.standalone.limitMinutes ?? "∞"} min this month`;
   const divePctLeft = l.dive.combined ? l.dive.inChat.pctLeft : Math.min(l.dive.inChat.pctLeft, l.dive.standalone.pctLeft);

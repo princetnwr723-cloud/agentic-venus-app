@@ -48,9 +48,9 @@ test("chat se dive tak model/provider ka rasta juda hai", () => {
 
 test("postman: chat model pehle, vision fail par saaf code", () => {
   const postman = read("supabase/functions/postman/index.ts");
-  assert.match(postman, /diveVisionErrorMessagePure\(model, err\?\.message\)/);
+  assert.match(postman, /diveVisionErrorMessagePure\(model, lastErr\?\.message\)/);
   assert.match(postman, /code: "NO_VISION_MODEL"/);
   assert.match(postman, /surfaceError: true/);
   // explicit real chat model swap nahi hota: swap sirf desktop/recommended ids par
-  assert.match(postman, /DIVE_DESKTOP_MODEL_IDS\.has\(model\) \|\| DIVE_RECOMMENDED_MODELS\.includes\(model\)/);
+  assert.match(postman, /const placeholderModel = !v\.modelProvided \|\| DIVE_DESKTOP_MODEL_IDS\.has\(model\) \|\| DIVE_RECOMMENDED_MODELS\.includes\(model\)/);
 });

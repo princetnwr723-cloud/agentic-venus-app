@@ -105,7 +105,8 @@ import { MAX_CHAT_MESSAGE_CHARS, endWork, mergeServerMessages, pushWork, setWork
 import { ensureReply, fallbackReply, isBlankReply } from "@/lib/reply-guard-core";
 import { embedConnectCards } from "@/lib/connect-card-core";
 import { isAppShell, signInPath } from "@/lib/app-home";
-import { directChat, directChatStream } from "@/lib/direct-chat";
+import { directChat, directChatStream, type DirectCustom } from "@/lib/direct-chat";
+import { isCustomProviderId } from "@/lib/custom-provider-core.mjs";
 import { composioFetch, cloudFetch, postmanFetch } from "@/lib/postman-client";
 import CloudJobDock from "@/components/dashboard/CloudJobDock";
 import { bridgeConfigured, enqueueJob, stopJob, CloudAgentUnavailable } from "@/lib/cloud-agent/client";
@@ -151,7 +152,13 @@ type Work = WorkEntry;
 
 export default function DashboardPage() {
   const { user, loading: authLoading } = useAuth();
-  const { apiKeys, e2bKey, pcCredentials, savePcCredential, loading: keysLoading } = useKeys();
+  const { apiKeys, customProviders, e2bKey, pcCredentials, savePcCredential, loading: keysLoading } = useKeys();
+  // A chat on the person's own "Add custom" provider: its endpoint + chosen
+  // name, for the direct call (chat/stream/browser task) and its errors.
+  const customFor = (provider: ProviderId): DirectCustom | undefined => {
+    const c = customProviders.find((x) => x.providerId === provider);
+    return c ? { name: c.name, baseUrl: c.baseUrl } : undefined;
+  };
   // Cloud computer availability: on the web it needs the user's own E2B key;
   // in the phone/PC app the owner key lives in the postman (plan-gated there),
   // so the app always has the cloud computer. Routing rule stays: simple chat
@@ -736,7 +743,7 @@ export default function DashboardPage() {
 
   async function handlePickAgent(agent: { name: string; color: AvatarColor }) {
     if (!user) return;
-    const { provider, model } = defaultProviderAndModel(apiKeys);
+    const { provider, model } = defaultProviderAndModel(apiKeys, customProviders);
     const workspace = getActiveWorkspace();
     const chat = await createChat(user.uid, { agentName: agent.name, agentColor: agent.color, provider, model, ...(workspace ? { workspace } : {}) });
     setChats((prev) => [chat, ...prev]); setActiveId(chat.id); setNewChatOpen(false);
@@ -746,7 +753,7 @@ export default function DashboardPage() {
     if (!user) return;
     const existing = chatsRef.current.find((c) => isMainChat(c) && !c.archived);
     if (existing) { setActiveId(existing.id); return; }
-    const { provider, model } = defaultProviderAndModel(apiKeys);
+    const { provider, model } = defaultProviderAndModel(apiKeys, customProviders);
     const chat = await createChat(user.uid, { agentName: MAIN_CHAT_NAME, agentColor: "bd.cw-orb:#7c6cff" as AvatarColor, provider, model, main: true });
     chatsRef.current = [chat, ...chatsRef.current];
     setChats((prev) => [chat, ...prev]);
@@ -907,7 +914,7 @@ export default function DashboardPage() {
     });
     if (ids.length < 2) { toast("A group needs at least 2 agents."); return null; }
     const members = ids.map((id) => chatsRef.current.find((c) => c.id === id)!);
-    const { provider, model } = defaultProviderAndModel(apiKeys);
+    const { provider, model } = defaultProviderAndModel(apiKeys, customProviders);
     const agentName = name.trim() || autoGroupName(members.map((m) => m.agentName));
     const workspace = getActiveWorkspace();
     const welcome: ChatMessage = {
@@ -1307,6 +1314,9 @@ export default function DashboardPage() {
   /** Starts a server run for this request. true = the server has it (or told the owner why not); false = start the old browser loop. */
   async function handOverToServer(chat: Chat, task: string, requestId?: string, placeholderAt?: number): Promise<boolean> {
     if (isAppShell()) return false; // no server in the bundled app
+    // Custom provider: the endpoint/key live in the person's sealed box, so
+    // the in-browser loop calls it directly instead of the server agent.
+    if (isCustomProviderId(chat.provider)) return false;
     if (!user) return false;
     const key = apiKeys[chat.provider];
     if (!key) return false;
@@ -1356,7 +1366,7 @@ export default function DashboardPage() {
   async function callLLM(chat: Chat, system: string, prompt: string, history: Array<{ role: "user" | "assistant"; content: string }> = [], role: Role = "act"): Promise<string> {
     const run = async (pick: ReturnType<typeof pickModel>) => {
       if (!pick.apiKey) throw new Error("No API key saved for this chat's model.");
-      if (isAppShell()) {
+      if (isAppShell() || isCustomProviderId(pick.provider)) {
         // Phone app: direct to the provider on the user's own key. Backup
         // model = the user's other saved keys, only when the first is
         // limited/down/out of credit (never for a wrong key).
@@ -1364,11 +1374,11 @@ export default function DashboardPage() {
           ...(system ? [{ role: "system" as const, content: system }] : []),
           ...history, { role: "user" as const, content: prompt },
         ];
-        const chain = [{ provider: pick.provider, apiKey: pick.apiKey, model: pick.model }, ...fallbackChain(apiKeys, pick.provider)];
+        const chain = [{ provider: pick.provider, apiKey: pick.apiKey, model: pick.model, custom: customFor(pick.provider) }, ...fallbackChain(apiKeys, pick.provider).map((f) => ({ ...f, custom: undefined as DirectCustom | undefined }))];
         let lastErr: unknown;
         for (const c of chain) {
           try {
-            const reply = (await directChat({ provider: c.provider, apiKey: c.apiKey, model: c.model, messages })).trim();
+            const reply = (await directChat({ provider: c.provider, apiKey: c.apiKey, model: c.model, messages, custom: c.custom })).trim();
             addUsage(chat.id, c.model, system.length + prompt.length + history.reduce((n, m) => n + m.content.length, 0), reply.length);
             return reply;
           } catch (e) {
@@ -1406,9 +1416,10 @@ export default function DashboardPage() {
   async function streamLLM(chat: Chat, system: string, prompt: string, history: Array<{ role: "user" | "assistant"; content: string }>, onText: (t: string) => void, image?: { mediaType: string; data: string }): Promise<string> {
     const key = apiKeys[chat.provider];
     if (!key) throw new Error("No API key saved for this chat's model.");
-    if (isAppShell()) {
+    if (isAppShell() || isCustomProviderId(chat.provider)) {
       const full = await directChatStream({
         provider: chat.provider, apiKey: key, model: powerModel(power, chat.provider, chat.model),
+        custom: customFor(chat.provider),
         messages: [
           ...(system ? [{ role: "system" as const, content: system }] : []),
           ...history, { role: "user" as const, content: prompt, ...(image ? { image } : {}) },
@@ -1602,6 +1613,7 @@ export default function DashboardPage() {
         model: async (system, prompt, imageB64) => {
           const reply = await directChat({
             provider: chat.provider, apiKey: key, model: powerModel(power, chat.provider, chat.model),
+            custom: customFor(chat.provider),
             messages: [
               { role: "system", content: system },
               { role: "user", content: prompt, ...(imageB64 ? { image: { mediaType: "image/png", data: imageB64 } } : {}) },
@@ -1657,7 +1669,7 @@ export default function DashboardPage() {
   ): Promise<string> {
     const chatId = chat.id;
     if (!user) return "";
-    if (isAppShell()) return runNativePcTask(chat, task, logTask, opts);
+    if (isAppShell() || isCustomProviderId(chat.provider)) return runNativePcTask(chat, task, logTask, opts);
     if (!e2bKey) return "";
     if (runningRef.current[chatId]) { const m = "This chat's computer is already running a task — one at a time."; setPcMessage(m, chatId); return m; }
     const key = apiKeys[chat.provider];
@@ -2455,7 +2467,7 @@ export default function DashboardPage() {
     // agent. Gate refusals (trial-only, limits) are calm answers shown here —
     // never a reason to run the same work around them. Bridge NOT configured:
     // this branch never runs and the existing path below is untouched.
-    if (shouldUseCloudJob({ bridgeConfigured: bridgeConfigured(), isGroup: isGroupChat(chat), hasVision: Boolean(vision), computerMode })) {
+    if (!isCustomProviderId(chat.provider) && shouldUseCloudJob({ bridgeConfigured: bridgeConfigured(), isGroup: isGroupChat(chat), hasVision: Boolean(vision), computerMode })) {
       try {
         if (!brains.current[chat.id]) await loadChatBrain(chat.id);
         const prompt = (text + fileLinks + extraSystem + brainPrompt(brainOf(chat.id), text)).slice(0, 32_000);

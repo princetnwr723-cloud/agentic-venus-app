@@ -17,6 +17,7 @@ export type DiveStepValue = {
   frame: string;
   mediaType: string;
   model: string;
+  modelProvided: boolean;
   provider: string;
   apiKey: string;
   history: string[];
@@ -32,6 +33,8 @@ export type DiveStepValue = {
   agentName: string | null;
   elements: Array<{ label: string; role: string; x: number; y: number }>;
   crop: { x: number; y: number; w: number; h: number } | null;
+  customBaseUrl: string;
+  customName: string;
 };
 export type DiveStepResult = {
   status: DiveStatus;
@@ -73,3 +76,8 @@ export function buildDivePrompt(input: {
 }): { system: string; user: string };
 export function parseDiveReply(text: string): DiveStepResult;
 export function applyDiveSafetyGate(result: DiveStepResult, opts?: { provisional?: boolean }): DiveStepResult;
+export function diveFallbackModels(provider: string, model: string): string[];
+export function diveRetryableModelError(err: unknown): boolean;
+export function diveBusyMessage(model: string): string;
+export function diveWorkedReply(gated: DiveStepResult): boolean;
+export function mapDiveCropCoords(result: DiveStepResult, crop: { x: number; y: number; w: number; h: number } | null): DiveStepResult;

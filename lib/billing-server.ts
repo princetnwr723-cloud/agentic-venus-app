@@ -16,7 +16,7 @@ import { RequestError } from "@/lib/request";
 import { fmtDuration, fullName, isPaid, machineForPlan, nextPlan, planById, type PlanDef, type PlanId } from "@/lib/plans";
 import { createStore, type DbLike } from "@/lib/agent/store";
 import { envFailOpen, guarded, type Lost, type Mode } from "@/lib/billing-policy";
-import { isOwner } from "@/lib/owner";
+import { isOwnerAccess } from "@/lib/owner";
 import { assertPaidAccess, clearPaidAccessCache } from "@/lib/paid-access-server";
 
 export { assertPaidAccess } from "@/lib/paid-access-server";
@@ -45,7 +45,7 @@ const MAX_JOB_MS = 130 * 60_000; // a computer job never runs longer than ~2h
  * The OWNER of the deployment is never limited (tokens, computer time, daily videos / websites).
  * Who the owner is comes from lib/owner.ts (OWNER_EMAILS or OWNER_UIDS in the server environment).
  */
-const unlimitedUser = (uid: string): Promise<boolean> => isOwner(uid);
+const unlimitedUser = (uid: string): Promise<boolean> => isOwnerAccess(uid); // owner: no limit, verified or not (30 Dec)
 
 export type PlanDoc = {
   plan?: PlanId;
@@ -77,7 +77,7 @@ export type PlanDoc = {
 export type Access = "free" | "paid";
 type Open = { sandboxId: string; since: number; seen: number };
 type FeatDoc = { since?: number; count?: number; recent?: string[]; reuse?: Record<string, number> };
-type DiveSession = { bucket: DiveBucket; startedAt: number; lastSeen: number };
+type DiveSession = { bucket: DiveBucket; startedAt: number; lastSeen: number; chargedUntil?: number; worked?: boolean };
 type UsageDoc = {
   windowStart?: number; tokens?: number; pcSeconds?: number; pcOpen?: Record<string, Open>; feat?: Record<string, FeatDoc>;
   /** Weekly token pool (all surfaces), resets Monday UTC. */
@@ -275,15 +275,17 @@ const diveOf = (c: Ctx, bucket: DiveBucket, sessionElapsedMinutes?: number): Div
 });
 
 /**
- * Meter one dive step and return the bucket state (minutes left, 1-min warning).
- * A NEW session is refused when the bucket is empty; a running session that
- * crosses the line gets `exhausted: true` so the caller finishes the current
- * action and stops cleanly instead of being cut mid-click.
+ * Gate one dive step and return the bucket state (minutes left, 1-min
+ * warning). Charges NOTHING: minutes settle in chargeDiveStep after the
+ * model answers, and only for real work (30 Dec: har fail par minute kat
+ * raha tha). A NEW session is refused when the bucket is empty; a running
+ * session that crosses the line gets `exhausted: true` so the caller
+ * finishes the current action and stops cleanly.
  */
 export async function meterDiveStep(uid: string, bucket: DiveBucket, sessionId: string): Promise<DiveState & { isNewSession: boolean }> {
   if (await unlimitedUser(uid)) {
     const st = diveState({ plan: "max", bucket, usedInChatMinutes: 0, usedStandaloneMinutes: 0 });
-    return { ...st, limitMinutes: 0, minutesLeft: 9999, pctLeft: 100, warn1Min: false, exhausted: false, isNewSession: false };
+    return { ...st, limitMinutes: 0, minutesLeft: 9999, pctLeft: 100, warn1Min: false, exhausted: false, isNewSession: false, sessionCapMinutes: 0, sessionMinutesLeft: null };
   }
   const id = String(sessionId || "default").slice(0, 80);
   // Trial-only: a NEW dive session needs a plan/trial. A session already
@@ -295,18 +297,13 @@ export async function meterDiveStep(uid: string, bucket: DiveBucket, sessionId: 
   return guard("gate", "meterDiveStep", uid, () =>
     tx(uid, (c) => {
       const existing = c.n.diveSessions[id];
-      const isNew = !existing;
-      if (isNew) {
+      if (!existing) {
         const before = diveOf(c, bucket, 0);
         if (before.minutesLeft <= 0) throw new RequestError(diveExhaustedMessage(c.plan.id, bucket, c.trialing), 402);
-        c.patch.diveSessions = { [id]: { bucket, startedAt: c.now, lastSeen: c.now } };
+        c.patch.diveSessions = { [id]: { bucket, startedAt: c.now, lastSeen: c.now, chargedUntil: c.now, worked: false } };
+        c.dirty = true;
         return { ...before, isNewSession: true };
       }
-      const elapsedSec = Math.max(0, Math.min(600, (c.now - existing.lastSeen) / 1000));
-      if (existing.bucket === "in-chat") c.n.diveInChatSec += elapsedSec; else c.n.diveStandaloneSec += elapsedSec;
-      if (c.trialing) c.n.trialDiveSec += elapsedSec;
-      c.patch.diveSessions = { [id]: { ...existing, lastSeen: c.now } };
-      c.dirty = true;
       const sessionMin = (c.now - existing.startedAt) / 60000;
       return { ...diveOf(c, existing.bucket, sessionMin), isNewSession: false };
     }),
@@ -314,21 +311,52 @@ export async function meterDiveStep(uid: string, bucket: DiveBucket, sessionId: 
   );
 }
 
-/** End a dive session (STOP/Finish): final seconds are metered, session forgotten. */
-export const endDiveSession = (uid: string, sessionId: string) =>
-  guard("meter", "endDiveSession", uid, () =>
+/**
+ * Settle one step AFTER the model answered. worked=true charges the time
+ * since chargedUntil; worked=false (busy/stuck/blocked/unusable) forgives
+ * that interval — a failed step never eats a dive minute.
+ */
+export async function chargeDiveStep(uid: string, sessionId: string, worked: boolean): Promise<DiveState | null> {
+  if (await unlimitedUser(uid)) return null;
+  const id = String(sessionId || "default").slice(0, 80);
+  return guard("meter", "chargeDiveStep", uid, () =>
+    tx(uid, (c) => {
+      const existing = c.n.diveSessions[id];
+      if (!existing) return null;
+      if (worked) {
+        const elapsedSec = Math.max(0, Math.min(600, (c.now - (existing.chargedUntil ?? existing.lastSeen)) / 1000));
+        if (existing.bucket === "in-chat") c.n.diveInChatSec += elapsedSec; else c.n.diveStandaloneSec += elapsedSec;
+        if (c.trialing) c.n.trialDiveSec += elapsedSec;
+      }
+      c.patch.diveSessions = { [id]: { ...existing, lastSeen: c.now, chargedUntil: c.now, worked: Boolean(existing.worked || worked) } };
+      c.dirty = true;
+      const sessionMin = (c.now - existing.startedAt) / 60000;
+      return diveOf(c, existing.bucket, sessionMin);
+    }),
+    null, { sessionId, worked }
+  );
+}
+
+/** End a dive session (STOP/Finish): final seconds only when real work
+ *  happened, short tail only; session forgotten either way. */
+export const endDiveSession = async (uid: string, sessionId: string) => {
+  if (await unlimitedUser(uid)) return; // owner dive unlimited: nothing to settle
+  return guard("meter", "endDiveSession", uid, () =>
     tx(uid, (c) => {
       const id = String(sessionId || "default").slice(0, 80);
       const existing = c.n.diveSessions[id];
       if (!existing) return;
-      const elapsedSec = Math.max(0, Math.min(600, (c.now - existing.lastSeen) / 1000));
-      if (existing.bucket === "in-chat") c.n.diveInChatSec += elapsedSec; else c.n.diveStandaloneSec += elapsedSec;
-      if (c.trialing) c.n.trialDiveSec += elapsedSec;
+      if (existing.worked) {
+        const elapsedSec = Math.max(0, Math.min(120, (c.now - (existing.chargedUntil ?? existing.lastSeen)) / 1000));
+        if (existing.bucket === "in-chat") c.n.diveInChatSec += elapsedSec; else c.n.diveStandaloneSec += elapsedSec;
+        if (c.trialing) c.n.trialDiveSec += elapsedSec;
+      }
       c.patch.diveSessions = { [id]: FieldValue.delete() };
       c.dirty = true;
     }),
     undefined, { sessionId }
   );
+};
 
 // ---------------- parallel cloud browsers / storage / own PC ----------------
 const freshOpen = (open: Record<string, Open>, now: number) =>
@@ -647,7 +675,7 @@ export async function billingSummary(uid: string) {
         },
         dive: {
           combined: lim.diveMinutesPerMonth.combined,
-          sessionCapMinutes: lim.diveSessionCapMinutes,
+          sessionCapMinutes: unlimited ? 0 : lim.diveSessionCapMinutes,
           inChat: { usedMinutes: diveIn.usedMinutes, limitMinutes: unlimited ? null : diveIn.limitMinutes, minutesLeft: unlimited ? null : diveIn.minutesLeft, pctLeft: diveIn.pctLeft },
           standalone: { usedMinutes: diveOut.usedMinutes, limitMinutes: unlimited ? null : diveOut.limitMinutes, minutesLeft: unlimited ? null : diveOut.minutesLeft, pctLeft: diveOut.pctLeft },
           resetsAt: diveIn.resetsAt,

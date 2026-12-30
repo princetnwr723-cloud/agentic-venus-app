@@ -133,11 +133,14 @@ function buildWinScript(action, point) {
     const down = action.button === "right" ? "0x0008" : "0x0002";
     const up = action.button === "right" ? "0x0010" : "0x0004";
     const once = `[V.M]::mouse_event(${down},0,0,0,[System.IntPtr]::Zero); Start-Sleep -Milliseconds 20; [V.M]::mouse_event(${up},0,0,0,[System.IntPtr]::Zero)`;
-    return [WIN_MOUSE, `[V.M]::SetCursorPos(${int(point.x)},${int(point.y)}) | Out-Null; Start-Sleep -Milliseconds 25; ${once}${action.double ? "; Start-Sleep -Milliseconds 60; " + once : ""}`].join("\n");
+    return [WIN_MOUSE, `[V.M]::SetCursorPos(${int(point.x)},${int(point.y)}) | Out-Null; Start-Sleep -Milliseconds 45; ${once}${action.double ? "; Start-Sleep -Milliseconds 60; " + once : ""}`].join("\n");
   }
   if (action.type === "drag") {
+    // Intermediate points: many apps ignore a single teleport drag.
+    const steps = [0.25, 0.5, 0.75, 1].map((f) =>
+      `[V.M]::SetCursorPos(${int(Math.round(point.x + (action.x2px - point.x) * f))},${int(Math.round(point.y + (action.y2px - point.y) * f))}) | Out-Null; Start-Sleep -Milliseconds 50`).join("; ");
     return [WIN_MOUSE,
-      `[V.M]::SetCursorPos(${int(point.x)},${int(point.y)}) | Out-Null; Start-Sleep -Milliseconds 25; [V.M]::mouse_event(0x0002,0,0,0,[System.IntPtr]::Zero); Start-Sleep -Milliseconds 60; [V.M]::SetCursorPos(${int(action.x2px)},${int(action.y2px)}) | Out-Null; Start-Sleep -Milliseconds 60; [V.M]::mouse_event(0x0004,0,0,0,[System.IntPtr]::Zero)`,
+      `[V.M]::SetCursorPos(${int(point.x)},${int(point.y)}) | Out-Null; Start-Sleep -Milliseconds 45; [V.M]::mouse_event(0x0002,0,0,0,[System.IntPtr]::Zero); Start-Sleep -Milliseconds 80; ${steps}; Start-Sleep -Milliseconds 60; [V.M]::mouse_event(0x0004,0,0,0,[System.IntPtr]::Zero)`,
     ].join("\n");
   }
   if (action.type === "scroll") {

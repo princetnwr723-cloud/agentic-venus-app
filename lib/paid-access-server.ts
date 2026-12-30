@@ -12,7 +12,7 @@
 // CLOSED: if the billing record cannot be read, work does not start and the
 // person sees one calm "try again" line instead of a raw error.
 import { getAdminDb } from "@/lib/firebase-admin";
-import { isOwner } from "@/lib/owner";
+import { isOwnerAccess } from "@/lib/owner";
 import { RequestError } from "@/lib/request";
 import { TRIAL_ONLY_MESSAGE, runDecision, type PlanDocLike } from "@/lib/trial-only-core";
 
@@ -43,7 +43,7 @@ async function decision(uid: string): Promise<boolean> {
 export async function hasRunAccess(uid: string): Promise<boolean> {
   if (!uid) return false;
   try {
-    if (await isOwner(uid)) return true;
+    if (await isOwnerAccess(uid)) return true;
     return await decision(uid);
   } catch {
     return false;
@@ -56,7 +56,7 @@ export async function hasRunAccess(uid: string): Promise<boolean> {
  */
 export async function assertPaidAccess(uid: string): Promise<void> {
   if (!uid) throw new RequestError(TRIAL_ONLY_MESSAGE, 402);
-  if (await isOwner(uid)) return;
+  if (await isOwnerAccess(uid)) return;
   let ok: boolean;
   try {
     ok = await decision(uid);

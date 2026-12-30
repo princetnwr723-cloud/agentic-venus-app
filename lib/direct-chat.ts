@@ -7,6 +7,13 @@
 // Endpoints mirror lib/ai-providers-server.ts (the server chat code).
 import type { ProviderId } from "./providers.ts";
 import { providerMeta } from "./providers.ts";
+import {
+  customChatUrl, customHttpError, customUnreachableError, isCustomProviderId,
+} from "./custom-provider-core.mjs";
+
+/** A person's own "Add custom" endpoint (OpenAI-compatible). The name is the
+ *  one they chose; it is what errors call the provider, never a technical id. */
+export type DirectCustom = { name: string; baseUrl: string };
 
 export type DirectImage = { mediaType: string; data: string };
 export type DirectMsg = { role: "system" | "user" | "assistant"; content: string; image?: DirectImage };
@@ -84,6 +91,7 @@ function openAIStyleContent(m: DirectMsg) {
 /** Pure request mapping (tested with mock fetch). Throws plain English only. */
 export function buildDirectRequest(
   provider: ProviderId, apiKey: string, model: string, messages: DirectMsg[], stream = false,
+  custom?: DirectCustom,
 ): DirectRequest {
   const key = String(apiKey ?? "").trim();
   if (!key) throw new Error("No API key saved for this chat's model. Add your key in Settings, then try again.");
@@ -140,6 +148,22 @@ export function buildDirectRequest(
   if (provider === "cohere") {
     return {
       url: "https://api.cohere.com/v2/chat",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: {
+        model, ...(stream ? { stream: true } : {}),
+        messages: [...(system ? [{ role: "system" as const, content: system }] : []), ...rest].map((m) => ({ role: m.role, content: openAIStyleContent(m) })),
+      },
+    };
+  }
+  // Custom provider: the person's own OpenAI-compatible endpoint. The URL was
+  // normalised when saved (/v1 added if missing); normalise again here so a
+  // value saved by an older build still lands on …/chat/completions.
+  if (isCustomProviderId(provider)) {
+    const url = custom ? customChatUrl(custom.baseUrl) : null;
+    if (!url)
+      throw new Error("This chat's custom provider is no longer saved. Add it again in Settings → API providers → Add custom, or pick another model.");
+    return {
+      url,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
       body: {
         model, ...(stream ? { stream: true } : {}),
@@ -205,7 +229,9 @@ function providerMessage(data: unknown): string {
 }
 
 /** Plain-English provider failure. The key is stripped even if a provider echoes it. */
-export function directError(provider: ProviderId, status: number, data: unknown, apiKey = ""): Error {
+export function directError(provider: ProviderId, status: number, data: unknown, apiKey = "", custom?: DirectCustom): Error {
+  if (isCustomProviderId(provider))
+    return new Error(customHttpError(custom?.name ?? "Your custom provider", status, providerMessage(data), apiKey));
   const label = providerMeta(provider).label;
   let detail = providerMessage(data);
   if (apiKey) detail = detail.split(apiKey).join("•••");
@@ -223,18 +249,23 @@ export function directError(provider: ProviderId, status: number, data: unknown,
   return new Error(detail ? `${label} could not answer: ${detail}` : `${label} could not answer. Please try again.`);
 }
 
-async function send(req: DirectRequest, fetchImpl?: FetchImpl, signal?: AbortSignal): Promise<Response> {
+async function send(req: DirectRequest, fetchImpl?: FetchImpl, signal?: AbortSignal, custom?: DirectCustom): Promise<Response> {
   const f = fetchImpl ?? fetch;
   try {
     return await f(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body), ...(signal ? { signal } : {}) });
   } catch (e) {
     if ((e as { name?: string })?.name === "AbortError") throw e;
+    // For a custom endpoint this is usually a wrong provider URL (or the
+    // provider does not allow browser calls) — say where to fix it, plainly.
+    if (custom) throw new Error(customUnreachableError(custom.name));
     throw new Error("No internet connection reached the AI provider. Check your connection and try again.");
   }
 }
 
 export type DirectChatInput = {
   provider: ProviderId; apiKey: string; model: string; messages: DirectMsg[];
+  /** Set when provider is a person's own "Add custom" endpoint. */
+  custom?: DirectCustom;
   fetchImpl?: FetchImpl; signal?: AbortSignal; retryDelayMs?: number;
 };
 
@@ -270,10 +301,10 @@ function withStatus(e: Error, status: number): StatusError {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function directChatOnce(input: DirectChatInput, model: string): Promise<string> {
-  const req = buildDirectRequest(input.provider, input.apiKey, model, input.messages, false);
-  const res = await send(req, input.fetchImpl, input.signal);
+  const req = buildDirectRequest(input.provider, input.apiKey, model, input.messages, false, input.custom);
+  const res = await send(req, input.fetchImpl, input.signal, input.custom);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw withStatus(directError(input.provider, res.status, data, input.apiKey), res.status);
+  if (!res.ok) throw withStatus(directError(input.provider, res.status, data, input.apiKey, input.custom), res.status);
   return parseDirectReply(input.provider, data).trim();
 }
 
@@ -293,7 +324,7 @@ export async function directChat(input: DirectChatInput): Promise<string> {
         lastErr = e;
         const err = e as StatusError;
         if ((e as { name?: string })?.name === "AbortError") throw e;
-        const network = /No internet connection/.test(err?.message ?? "");
+        const network = /No internet connection|Could not reach/.test(err?.message ?? "");
         if (!err?.retryable && !network) throw e;
         if (attempt === 0 && (network || err.status === 429 || (err.status ?? 0) >= 500))
           await sleep(input.retryDelayMs ?? 900);
@@ -317,11 +348,11 @@ export async function directChatStream(input: DirectChatInput & { onText: (full:
   for (const model of models) {
     let full = "";
     try {
-      const req = buildDirectRequest(input.provider, input.apiKey, model, input.messages, true);
-      const res = await send(req, input.fetchImpl, input.signal);
+      const req = buildDirectRequest(input.provider, input.apiKey, model, input.messages, true, input.custom);
+      const res = await send(req, input.fetchImpl, input.signal, input.custom);
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw withStatus(directError(input.provider, res.status, data, input.apiKey), res.status);
+        throw withStatus(directError(input.provider, res.status, data, input.apiKey, input.custom), res.status);
       }
       if (!res.body) {
         const text = await directChat({ ...input, model });
@@ -356,7 +387,7 @@ export async function directChatStream(input: DirectChatInput & { onText: (full:
       if ((e as { name?: string })?.name === "AbortError") throw e;
       if (full.trim()) throw e; // already streaming: never restart
       const err = e as StatusError;
-      const network = /No internet connection/.test(err?.message ?? "");
+      const network = /No internet connection|Could not reach/.test(err?.message ?? "");
       if (!err?.retryable && !network) throw e;
       await sleep(input.retryDelayMs ?? 600);
     }

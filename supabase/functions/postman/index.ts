@@ -337,10 +337,15 @@ export async function verifyFirebaseToken(env, token) {
   const sig = Uint8Array.from(atob(parts[2].replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
   const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, enc.encode(`${parts[0]}.${parts[1]}`));
   if (!ok) throw new Error("Please sign in again.");
-  // Email counts ONLY when Firebase says it is verified. Owner access and the
-  // trial-email index key off this value; an unverified email/password signup
-  // with somebody else's address must inherit neither (29 Dec).
-  return { uid: payload.sub, email: payload.email_verified === true ? str(payload.email) : "" };
+  // Email counts ONLY when Firebase says it is verified. The trial-email
+  // index and sensitive owner powers key off `email`; an unverified
+  // email/password signup with somebody else's address inherits neither
+  // (29 Dec). `emailAny` is the raw token email, used ONLY by
+  // isOwnerAccess below (plan/limit access for the built-in owner address:
+  // 30 Dec the owner, signed in with email+password so email_verified=false,
+  // was told the computer needs a paid plan).
+  return { uid: payload.sub, email: payload.email_verified === true ? str(payload.email) : "",
+    emailAny: str(payload.email), emailVerified: payload.email_verified === true };
 }
 // Prince's product login email is built in (SHA-256 hash, same set as
 // lib/owner.ts; product address only, corrected 29 Dec evening) so he
@@ -355,6 +360,23 @@ export async function isOwner(env, email) {
   const e = str(email).trim().toLowerCase();
   if (!e) return false;
   if (str(env.OWNER_EMAILS).split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).includes(e)) return true;
+  const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(e)))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  return BUILTIN_OWNER_EMAIL_HASHES.has(h);
+}
+/**
+ * Owner for plan/limit ACCESS only (dive, cloud computer, trial gate,
+ * billing state): the built-in owner address counts even when Firebase has
+ * not verified it (email+password login never sends a verification mail in
+ * this app, so the owner was locked out of his own product — 30 Dec).
+ * Firebase allows one account per email, so while the owner's account
+ * exists nobody else can register that address. Sensitive powers (tijori,
+ * checkout block, trial-email index) keep using verified-only isOwner.
+ */
+export async function isOwnerAccess(env, email, emailAny) {
+  if (await isOwner(env, email)) return true;
+  const e = str(emailAny).trim().toLowerCase();
+  if (!e) return false;
   const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(e)))]
     .map((b) => b.toString(16).padStart(2, "0")).join("");
   return BUILTIN_OWNER_EMAIL_HASHES.has(h);
@@ -422,11 +444,11 @@ async function handleCheckout(env, req) {
              chargeAt: Date.now() + TRIAL_DAYS * DAY } });
 }
 async function handleState(env, req) {
-  const { uid, email } = await verifyFirebaseToken(env, str(req.headers.get("authorization")).replace(/^Bearer\s+/i, ""));
+  const { uid, email, emailAny } = await verifyFirebaseToken(env, str(req.headers.get("authorization")).replace(/^Bearer\s+/i, ""));
   const cur = await getDoc(env, `users/${uid}/billing/plan`);
   const usage = await getDoc(env, `users/${uid}/billing/usage`).catch(() => null);
   const now = Date.now(), plan = effectivePlan(cur, now), paid = plan !== "free";
-  const owner = await isOwner(env, email); // owner always has full access, like the server
+  const owner = await isOwnerAccess(env, email, emailAny); // owner always has full access, like the server
   const trialing = paid && Boolean(cur?.trialing);
   const limitSec = paid ? (trialing ? PLANS[plan].trialHours : PLANS[plan].hours) * 3600 : null;
   const usedSec = Number(usage?.pcSeconds || 0);
@@ -1216,13 +1238,13 @@ async function cloudWriteBinary(env, sandboxId, token, path, bytes) {
 const cloudB64Bytes = (s) => Uint8Array.from(atob(str(s)), (c) => c.charCodeAt(0));
 
 async function handleCloud(env, req) {
-  const { uid, email } = await verifyFirebaseToken(env, str(req.headers.get("authorization")).replace(/^Bearer\s+/i, ""));
+  const { uid, email, emailAny } = await verifyFirebaseToken(env, str(req.headers.get("authorization")).replace(/^Bearer\s+/i, ""));
   const b = await req.json().catch(() => ({}));
   const action = str(b.action);
   if (!str(env.E2B_API_KEY).trim()) return json({ configured: false, error: "The cloud computer is not set up yet." }, 503);
   const cur = await getDoc(env, `users/${uid}/billing/plan`);
   const plan = effectivePlan(cur, Date.now());
-  const owner = await isOwner(env, email);
+  const owner = await isOwnerAccess(env, email, emailAny);
   const trialing = Boolean(cur?.trialing) && Number(cur?.trialEndsAt || 0) > Date.now();
   const pcDoc = (await getDoc(env, `users/${uid}/cloud/pc`)) || {};
   const usedSec = Number(pcDoc.usedSec || 0) + (pcDoc.startedAt ? Math.floor((Date.now() - Number(pcDoc.startedAt)) / 1000) : 0);
@@ -2889,8 +2911,8 @@ const sha256hex = async (s) => [...new Uint8Array(await crypto.subtle.digest("SH
 const randTok = (prefix, n = 32) => prefix + b64url(crypto.getRandomValues(new Uint8Array(n)));
 const clipS = (v, n) => str(v).replace(/\s+/g, " ").trim().slice(0, n);
 const errJson = (m, s = 400) => json({ ok: false, error: clipS(m, 300) || "Something went wrong." }, s);
-async function planOf(env, uid, email) {
-  if (await isOwner(env, email)) return { plan: "max", owner: true, trialing: false };
+async function planOf(env, uid, email, emailAny) {
+  if (await isOwnerAccess(env, email, emailAny)) return { plan: "max", owner: true, trialing: false };
   const cur = await getDoc(env, `users/${uid}/billing/plan`).catch(() => null);
   return { plan: effectivePlan(cur, Date.now()), owner: false,
     trialing: Boolean(cur?.trialing) && Number(cur?.trialEndsAt || 0) > Date.now() };
@@ -3543,11 +3565,11 @@ async function handleDeviceRun(env, req) {
 // ---- cloud sandbox exec for plan-engine / repo / computer-setup / vpass ----
 // Reuses the user's included cloud computer (same doc as /cloud). Creates a
 // light sandbox only when the plan allows it; never wakes a desktop GUI.
-async function cloudExecFor(env, uid, email) {
+async function cloudExecFor(env, uid, email, emailAny) {
   if (!str(env.E2B_API_KEY).trim()) throw Object.assign(new Error("The cloud computer is not set up yet. Owner: add the cloud key in the postman secrets."), { status: 503 });
   const cur = await getDoc(env, `users/${uid}/billing/plan`).catch(() => null);
   const plan = effectivePlan(cur, Date.now());
-  const owner = await isOwner(env, email);
+  const owner = await isOwnerAccess(env, email, emailAny);
   const pcDoc = (await getDoc(env, `users/${uid}/cloud/pc`)) || {};
   const usedSec = Number(pcDoc.usedSec || 0) + (pcDoc.startedAt ? Math.floor((Date.now() - Number(pcDoc.startedAt)) / 1000) : 0);
   const trialing = Boolean(cur?.trialing) && Number(cur?.trialEndsAt || 0) > Date.now();
@@ -3782,17 +3804,33 @@ const JOB_PROVIDER_URLS = {
 async function jobModelCall(provider, key, model, system, messages, image, imageMediaType = "image/jpeg", opts = {}) {
   if (jobDepsForTest?.modelCall) return jobDepsForTest.modelCall({ provider, model, system, messages, image });
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 90_000);
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs || 90_000);
   const post = async (url, headers, body) => {
-    const r = await fetch(url, { method: "POST", signal: ctrl.signal,
-      headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+    let r;
+    try {
+      r = await fetch(url, { method: "POST", signal: ctrl.signal,
+        headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+    } catch (e) {
+      // Our own per-attempt deadline (dive steps) vs a dead network: both
+      // are retryable, and the caller decides about backup models.
+      const timedOut = e && e.name === "AbortError";
+      throw Object.assign(new Error(timedOut
+        ? "The model took too long to answer."
+        : "The AI provider could not be reached just now."),
+        { status: timedOut ? 504 : 503, retryable: true });
+    }
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(r.status === 401 || r.status === 403
+    if (!r.ok) throw Object.assign(new Error(opts.customName
+      ? customHttpErrorPure(opts.customName, r.status, str(j?.error?.message || j?.error || j?.message), key)
+      : r.status === 401 || r.status === 403
       ? "Your saved API key was not accepted. Open Settings, check the key, then switch always-on on again."
       : r.status === 429 ? "Your AI provider is rate-limiting right now. The work will retry shortly."
       : opts.surfaceError
         ? (str(j?.error?.message || j?.error || j?.message) || `Your AI provider could not answer just now (${r.status}).`).slice(0, 300)
-        : "Your AI provider could not answer just now. The work will retry shortly.");
+        : "Your AI provider could not answer just now. The work will retry shortly."),
+      // Keep the upstream status: dive fallback (busy -> backup model)
+      // must tell 429/503 apart from a refused key (30 Dec).
+      { status: r.status, retryable: r.status === 404 || r.status === 429 || r.status >= 500 });
     return j;
   };
   try {
@@ -3800,7 +3838,7 @@ async function jobModelCall(provider, key, model, system, messages, image, image
     if (provider === "anthropic") {
       const j = await post("https://api.anthropic.com/v1/messages",
         { "x-api-key": key, "anthropic-version": "2023-06-01" },
-        { model, max_tokens: 4096, system, messages: messages.map((m, i) => ({
+        { model, max_tokens: opts.maxTokens || 4096, ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}), system, messages: messages.map((m, i) => ({
           role: m.role, content: image && i === messages.length - 1
             ? [{ type: "image", source: { type: "base64", media_type: imageMediaType, data: image } }, { type: "text", text: m.content }]
             : m.content })) });
@@ -3816,7 +3854,7 @@ async function jobModelCall(provider, key, model, system, messages, image, image
             parts: image && i === messages.length - 1
               ? [{ inline_data: { mime_type: imageMediaType, data: image } }, { text: m.content }]
               : [{ text: m.content }] })),
-          generationConfig: { maxOutputTokens: 4096 } });
+          generationConfig: { maxOutputTokens: opts.maxTokens || 4096, ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}) } });
       const text = (j.candidates?.[0]?.content?.parts || []).map((p) => str(p.text)).join("");
       const tokens = Number(j.usageMetadata?.totalTokenCount || 0);
       return { text, tokens: tokens || est(text), estimated: !tokens };
@@ -3828,14 +3866,18 @@ async function jobModelCall(provider, key, model, system, messages, image, image
       const tokens = Number(j.usage?.tokens?.input_tokens || 0) + Number(j.usage?.tokens?.output_tokens || 0);
       return { text, tokens: tokens || est(text), estimated: !tokens };
     }
-    const url = JOB_PROVIDER_URLS[provider];
+    const url = opts.customUrl || JOB_PROVIDER_URLS[provider];
     if (!url) throw new Error("This provider cannot run in the background. Pick another provider in Settings → Always-on.");
     const j = await post(url, { Authorization: `Bearer ${key}` },
-      { model, messages: [{ role: "system", content: system },
+      { model, ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
+        ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+        messages: [{ role: "system", content: system },
         ...messages.map((m, i) => ({ role: m.role, content: image && i === messages.length - 1
           ? [{ type: "text", text: m.content }, { type: "image_url", image_url: { url: `data:${imageMediaType};base64,${image}` } }]
           : m.content }))] });
-    const text = str(j.choices?.[0]?.message?.content);
+    const rawContent = j.choices?.[0]?.message?.content;
+    const text = typeof rawContent === "string" ? rawContent
+      : Array.isArray(rawContent) ? rawContent.map((part) => str(part?.text)).join("") : "";
     const tokens = Number(j.usage?.total_tokens || 0);
     return { text, tokens: tokens || est(text), estimated: !tokens };
   } finally { clearTimeout(timer); }
@@ -5891,6 +5933,122 @@ export function diveVisionErrorMessagePure(model, errText) {
   return `Your chat model \u201c${model}\u201d could not see the screen \u2014 it may not support vision/images. Venus Dive tried your chat model first. Pick a vision model in the chat to dive (GPT-6.3 Astra / Fable 5.2 are recommended, not required).`;
 }
 
+/** Backup models on the SAME key when the chat model is busy/limited/high
+ *  demand (30 Dec: flash said "high demand", whole dive failed + minute
+ *  charged). Mirror of lib/venus-dive-core.mjs diveFallbackModels and
+ *  lib/direct-chat.ts fallbackModels. Chat model always first. */
+export function diveFallbackModels(provider, model) {
+  const m = String(model ?? "").trim();
+  const out = m ? [m] : [];
+  const add = (x) => { if (x && !out.includes(x)) out.push(x); };
+  if (provider === "gemini") {
+    if (/-flash$/.test(m)) add(`${m}-lite`);
+    if (/-pro$/.test(m)) add(m.replace(/-pro$/, "-flash"));
+    add("gemini-2.5-flash");
+    add("gemini-2.5-flash-lite");
+  } else if (provider === "openai") add("gpt-4o-mini");
+  else if (provider === "anthropic") add("claude-haiku-4-5-20251001");
+  else if (provider === "grok") add("grok-4-fast");
+  return out;
+}
+/** Busy/limited/down = next backup model. Refused key / no-vision never
+ *  fall back silently. Mirror of diveRetryableModelError. */
+export function diveRetryableModelError(err) {
+  const status = Number(err?.status) || 0;
+  if (status === 401 || status === 403) return false;
+  if (status === 404 || status === 408 || status === 429 || status >= 500) return true;
+  const t = String(err?.message || err || "");
+  if (diveVisionErrorMessagePure("model", t)) return false;
+  return /(high demand|overloaded|rate.?limit|too many requests|capacity|unavailable|timed? ?out|took too long|fetch failed|network|econn|socket|aborted|try again later|\b429\b|\b50[0234]\b)/i.test(t);
+}
+/** One clean line when every model is busy: names the CHAT model picked,
+ *  never a backup, and says no minute was charged. */
+export function diveBusyMessage(model) {
+  return `Your chat model ${model} is busy right now (high demand), and its backup models are busy too. Wait a minute and dive again. No dive minutes were used for this failed step.`;
+}
+/** Real work worth metering: done / actions / proposed approval batch.
+ *  Stuck, blocked, unusable reply = no charge (30 Dec). */
+export function diveWorkedReply(gated) {
+  if (!gated || gated.parseError) return false;
+  if (gated.status === "done") return true;
+  if (Array.isArray(gated.actions) && gated.actions.length) return true;
+  return Boolean(gated.approval && Array.isArray(gated.approval.proposed) && gated.approval.proposed.length);
+}
+/** Model answers in the shown image's space; map a crop back to full-screen
+ *  0..1000 in code (model doing that arithmetic = wrong clicks). */
+export function mapDiveCropCoords(result, crop) {
+  if (!result || !crop || !(crop.w > 0) || !(crop.h > 0) || (crop.w >= 1000 && crop.h >= 1000)) return result;
+  const mx = (x) => Math.round(diveClamp(crop.x + (x / 1000) * crop.w, 0, 1000));
+  const my = (y) => Math.round(diveClamp(crop.y + (y / 1000) * crop.h, 0, 1000));
+  const mapAction = (a) => {
+    if (!a || typeof a !== "object") return a;
+    const out = { ...a };
+    if (Number.isFinite(out.x)) out.x = mx(out.x);
+    if (Number.isFinite(out.y)) out.y = my(out.y);
+    if (Number.isFinite(out.x2)) out.x2 = mx(out.x2);
+    if (Number.isFinite(out.y2)) out.y2 = my(out.y2);
+    return out;
+  };
+  return {
+    ...result,
+    actions: Array.isArray(result.actions) ? result.actions.map(mapAction) : result.actions,
+    ...(result.approval && Array.isArray(result.approval.proposed)
+      ? { approval: { ...result.approval, proposed: result.approval.proposed.map(mapAction) } }
+      : {}),
+  };
+}
+
+// ---- Custom ("Add custom") provider in Venus Dive ----
+// The chat may run on the person's own OpenAI-compatible endpoint. Its key
+// and URL ride with the step (the sealed box only opens on their device);
+// they are used for this one call, never stored or logged here. The URL is
+// re-normalised and SSRF-guarded server-side: https only, never a private,
+// loopback, link-local or metadata address. Mirrors
+// lib/custom-provider-core.mjs — keep in sync.
+export function isPrivateHostPure(hostname) {
+  const h = str(hostname).trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h) return true;
+  if (h === "localhost" || h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".home") || h.endsWith(".lan")) return true;
+  if (h.includes(":")) return h === "::" || h === "::1" || /^fe[89ab]/.test(h) || /^f[cd]/.test(h) || h.startsWith("::ffff:");
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const a = Number(m[1]), b = Number(m[2]);
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) || a >= 224;
+}
+/** Base URL -> chat-completions URL (/v1 added when missing), or null. */
+export function customChatUrlPure(baseUrl) {
+  const raw = str(baseUrl).trim();
+  if (!raw || raw.length > 500 || /\s/.test(raw)) return null;
+  let url;
+  try { url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return null; }
+  if (url.protocol !== "https:" || url.username || url.password) return null;
+  if (!url.hostname.includes(".") || isPrivateHostPure(url.hostname)) return null;
+  url.search = ""; url.hash = "";
+  let path = url.pathname.replace(/\/+$/, "");
+  if (/\/chat\/completions$/i.test(path)) { /* already the full address */ }
+  else if (/\/v\d+([.-]\d+)?$/i.test(path)) path = `${path}/chat/completions`;
+  else path = `${path}/v1/chat/completions`;
+  url.pathname = path;
+  return url.toString();
+}
+export function customHttpErrorPure(name, status, detail = "", apiKey = "") {
+  const label = str(name).trim().slice(0, 40) || "Your custom provider";
+  let d = str(detail).replace(/\s+/g, " ").trim().slice(0, 200);
+  if (apiKey && d.includes(apiKey)) d = "";
+  if (/sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{8,}/.test(d)) d = "";
+  if (status === 401 || status === 403)
+    return `${label} refused this API key. Check the key in Settings \u2192 API providers \u2192 ${label}, then dive again.`;
+  if (status === 404)
+    return `${label} could not find that model or address. Check the model id and provider URL in Settings \u2192 API providers \u2192 ${label}, then dive again.`;
+  if (status === 429) return `${label} is limiting requests right now. Wait a minute and dive again.`;
+  if (status === 402) return `Your ${label} account has no credit left. Add credit with the provider, or pick another model in the chat.`;
+  if (status >= 500) return `${label} is having trouble right now. Please try again in a few minutes.`;
+  return d ? `${label} could not answer: ${d}` : `${label} could not answer. Check its URL, key and model id in Settings, then dive again.`;
+}
+export const isCustomProviderPure = (provider) => /^custom:cx[0-9a-f]{14}$/.test(str(provider).trim().toLowerCase());
+
 /** Best-guess provider for a model name when the desktop does not send one. */
 export function diveInferProvider(model) {
   const m = String(model || "").toLowerCase();
@@ -5947,9 +6105,12 @@ export function validateDiveStepBody(body) {
   if (frame.data.length > DIVE_MAX_FRAME_B64_CHARS) return { ok: false, status: 413, code: "FRAME_TOO_LARGE", error: "Screenshot frame is too large. Send a smaller JPEG (max ~3 MB)." };
   if (!/^[A-Za-z0-9+/=]+$/.test(frame.data)) return { ok: false, status: 400, code: "BAD_FRAME", error: "`frame` must be base64 image data." };
 
+  const modelProvided = Boolean(dStr(b.model, 120));
   const model = dStr(b.model, 120) || DIVE_RECOMMENDED_MODELS[0];
   const provider = dStr(b.provider, 40).toLowerCase() || diveInferProvider(model);
   const apiKey = typeof b.apiKey === "string" ? b.apiKey.trim() : "";
+  const customBaseUrl = dStr(b.customBaseUrl, 500);
+  const customName = dStr(b.customName, 40);
   const screen = b.screen && typeof b.screen === "object"
     ? { width: diveClamp(Math.round(dNum(b.screen.width) || 0), 0, 16384), height: diveClamp(Math.round(dNum(b.screen.height) || 0), 0, 16384) }
     : null;
@@ -5961,8 +6122,11 @@ export function validateDiveStepBody(body) {
       frame: frame.data,
       mediaType: frame.mediaType,
       model,
+      modelProvided,
       provider,
       apiKey,
+      customBaseUrl,
+      customName,
       history: diveNormaliseHistory(b.history),
       screen: screen && screen.width && screen.height ? screen : null,
       step: diveClamp(Math.round(dNum(b.step) || 0), 0, 10000),
@@ -6014,9 +6178,10 @@ export function buildDivePromptPure({ command, history = [], screen = null, step
     '{"type":"scroll","x":0,"y":0,"dy":-600,"label":"what you scroll"} (dy negative = up)',
     '{"type":"wait","ms":800,"label":"what you wait for"}',
     '{"type":"open_app","name":"Chrome","label":"why"} (app name or https URL)',
-    "Coordinates are integers 0..1000 across the screenshot (x: 0 left, 1000 right; y: 0 top, 1000 bottom).",
+    "Coordinates are integers 0..1000 across the image you are shown (x: 0 left, 1000 right; y: 0 top, 1000 bottom). Always answer in that image's space, even when it is a crop of the screen.",
     "Give at most 4 actions: batch the predictable ones together (click field + type + Enter in ONE reply) instead of one action per screenshot; stop the batch before anything you must verify first.",
-    "ACCURACY: aim at the centre of the exact element you can see; never repeat a click that history shows already happened; numbers/names in the annotation must match the screenshot text exactly (531M stays 531M).",
+    "ACCURACY: aim at the centre of the exact element you can see, not its edge or icon alone; read the label under/inside it before clicking. Never repeat a click that history shows already happened — if the screen did not change after a click, that click missed or did nothing: aim again more precisely or choose a different route, do not click the same point again. Numbers/names in the annotation must match the screenshot text exactly (531M stays 531M).",
+    "Before typing, click the exact field first in the same batch. If a menu/list must open before you can see the target, click it and stop the batch there so the next frame shows the opened menu.",
     "The annotation is one short, human sentence for the overlay (what you are doing now), max 90 characters.",
     "SAFETY: never click Send, Delete, Pay, Buy, Checkout, Transfer or Submit, and never type a password, OTP or card number.",
     "FORM FIELDS: read the field label in the screenshot before typing. A field that asks for a USERNAME takes only a username (no @, never an email address); an email field takes only an email; a combined 'phone, email, or username' field accepts any. If the site shows a validation error, read it and change the value or stop as blocked - never submit the same value again, and never loop on a login screen. Never write a password, OTP or key in the annotation, and never repeat one the user said.",
@@ -6028,12 +6193,19 @@ export function buildDivePromptPure({ command, history = [], screen = null, step
   if (agentName) lines.push(`You are ${agentName}, diving in from the chat with the same task and memory.`);
   if (context) lines.push(`Chat context:\n${context}`);
   lines.push(`Command: ${command}`);
-  if (crop && crop.w > 0 && crop.h > 0 && (crop.w < 1000 || crop.h < 1000)) {
-    lines.push(`This frame is a crop of the changed region (x ${crop.x}, y ${crop.y}, w ${crop.w}, h ${crop.h} in 0..1000 screen space). Give coordinates in full-screen 0..1000 space.`);
+  const cropped = crop && crop.w > 0 && crop.h > 0 && (crop.w < 1000 || crop.h < 1000);
+  if (cropped) {
+    lines.push("This frame is a zoomed crop of the part of the screen that changed. Give coordinates in THIS image's 0..1000 space (0,0 = top-left of the image you see); they are mapped back to the full screen for you.");
   }
   if (Array.isArray(elements) && elements.length) {
-    lines.push("Screen elements (accessibility/text map — aim clicks at these coordinates):",
-      ...elements.slice(0, 40).map((e) => `- "${e.label}"${e.role ? ` (${e.role})` : ""} at ${e.x},${e.y}`));
+    const shown = elements
+      .map((e) => cropped
+        ? { ...e, x: Math.round(((e.x - crop.x) / crop.w) * 1000), y: Math.round(((e.y - crop.y) / crop.h) * 1000) }
+        : e)
+      .filter((e) => e.x >= 0 && e.x <= 1000 && e.y >= 0 && e.y <= 1000)
+      .slice(0, 40);
+    if (shown.length) lines.push("Screen elements (accessibility/text map — aim clicks at these coordinates):",
+      ...shown.map((e) => `- "${e.label}"${e.role ? ` (${e.role})` : ""} at ${e.x},${e.y}`));
   }
   if (redirect) lines.push(`The user just spoke mid-task and redirected you: "${redirect}". Follow this newest instruction first; abandon the old plan where it conflicts.`);
   if (provisional) lines.push("This command is still being spoken (streaming). Do only safe preparation: open the named app/site or start a search. Never send, delete, pay, submit, or type into an unknown field until the final command arrives.");
@@ -6277,11 +6449,15 @@ const diveStateOf = (planInfo, n, bucket, now, sessionElapsedMinutes) => diveMin
   now, trialing: planInfo.trialing, trialUsedMinutes: n.trialDiveSec / 60,
   sessionElapsedMinutes,
 });
-async function diveMeterStep(env, uid, planInfo, bucket, sessionId) {
-  if (planInfo.owner) {
-    const st = diveMinutesState({ plan: "max", bucket, usedInChatMinutes: 0, usedStandaloneMinutes: 0 });
-    return { ...st, limitMinutes: 0, minutesLeft: 9999, pctLeft: 100, warn1Min: false, exhausted: false, isNewSession: false };
-  }
+const diveOwnerState = (bucket) => {
+  const st = diveMinutesState({ plan: "max", bucket, usedInChatMinutes: 0, usedStandaloneMinutes: 0 });
+  return { ...st, limitMinutes: 0, minutesLeft: 9999, pctLeft: 100, warn1Min: false, exhausted: false, isNewSession: false, sessionCapMinutes: 0, sessionMinutesLeft: null, unlimited: true };
+};
+/** Gate only — charges nothing. A new session with an empty bucket is
+ *  refused; the session row remembers chargedUntil/worked so a failed step
+ *  can be forgiven instead of billed. */
+async function diveCheckStep(env, uid, planInfo, bucket, sessionId) {
+  if (planInfo.owner) return diveOwnerState(bucket);
   const id = str(sessionId || "default").slice(0, 80);
   const now = Date.now();
   const usage = (await getDoc(env, `users/${uid}/billing/usage`).catch(() => null)) || {};
@@ -6291,28 +6467,49 @@ async function diveMeterStep(env, uid, planInfo, bucket, sessionId) {
     const before = diveStateOf(planInfo, n, bucket, now, 0);
     if (before.minutesLeft <= 0)
       throw Object.assign(new Error(diveExhaustedMessagePure(planInfo.plan, bucket, planInfo.trialing)), { status: 402, code: "DIVE_MINUTES" });
-    n.diveSessions = { ...n.diveSessions, [id]: { bucket, startedAt: now, lastSeen: now } };
+    n.diveSessions = { ...n.diveSessions, [id]: { bucket, startedAt: now, lastSeen: now, chargedUntil: now, worked: false } };
     await patchDoc(env, `users/${uid}/billing/usage`, { ...n });
     return { ...before, isNewSession: true };
   }
-  const elapsedSec = Math.max(0, Math.min(600, (now - Number(existing.lastSeen || now)) / 1000));
-  if (existing.bucket === "in-chat") n.diveInChatSec += elapsedSec; else n.diveStandaloneSec += elapsedSec;
-  if (planInfo.trialing) n.trialDiveSec += elapsedSec;
-  n.diveSessions = { ...n.diveSessions, [id]: { ...existing, lastSeen: now } };
-  await patchDoc(env, `users/${uid}/billing/usage`, { ...n });
   const sessionMin = (now - Number(existing.startedAt || now)) / 60000;
   return { ...diveStateOf(planInfo, n, existing.bucket, now, sessionMin), isNewSession: false };
 }
+/** Settle one step AFTER the model answered. worked=true charges the time
+ *  since chargedUntil; worked=false (busy/stuck/blocked/unusable) forgives
+ *  that interval — a failed step never eats a dive minute. */
+async function diveChargeStep(env, uid, planInfo, sessionId, worked) {
+  if (planInfo.owner) return diveOwnerState("in-chat");
+  const id = str(sessionId || "default").slice(0, 80);
+  const now = Date.now();
+  const usage = (await getDoc(env, `users/${uid}/billing/usage`).catch(() => null)) || {};
+  const n = diveNormUsage(usage, now);
+  const existing = n.diveSessions[id];
+  if (!existing) return diveStateOf(planInfo, n, "standalone", now, 0);
+  if (worked) {
+    const elapsedSec = Math.max(0, Math.min(600, (now - Number(existing.chargedUntil || existing.lastSeen || now)) / 1000));
+    if (existing.bucket === "in-chat") n.diveInChatSec += elapsedSec; else n.diveStandaloneSec += elapsedSec;
+    if (planInfo.trialing) n.trialDiveSec += elapsedSec;
+  }
+  n.diveSessions = { ...n.diveSessions, [id]: { ...existing, lastSeen: now, chargedUntil: now, worked: Boolean(existing.worked || worked) } };
+  await patchDoc(env, `users/${uid}/billing/usage`, { ...n });
+  const sessionMin = (now - Number(existing.startedAt || now)) / 60000;
+  return diveStateOf(planInfo, n, existing.bucket, now, sessionMin);
+}
 async function diveEndSession(env, uid, planInfo, sessionId) {
+  if (planInfo.owner) return;
   const id = str(sessionId || "default").slice(0, 80);
   const now = Date.now();
   const usage = (await getDoc(env, `users/${uid}/billing/usage`).catch(() => null)) || {};
   const n = diveNormUsage(usage, now);
   const existing = n.diveSessions[id];
   if (!existing) return;
-  const elapsedSec = Math.max(0, Math.min(600, (now - Number(existing.lastSeen || now)) / 1000));
-  if (existing.bucket === "in-chat") n.diveInChatSec += elapsedSec; else n.diveStandaloneSec += elapsedSec;
-  if (planInfo.trialing) n.trialDiveSec += elapsedSec;
+  // Final seconds only when real work happened in this session, and only a
+  // short tail since the last settled step — idle pill time is not work.
+  if (existing.worked) {
+    const elapsedSec = Math.max(0, Math.min(120, (now - Number(existing.chargedUntil || existing.lastSeen || now)) / 1000));
+    if (existing.bucket === "in-chat") n.diveInChatSec += elapsedSec; else n.diveStandaloneSec += elapsedSec;
+    if (planInfo.trialing) n.trialDiveSec += elapsedSec;
+  }
   const sessions = { ...n.diveSessions };
   delete sessions[id];
   n.diveSessions = sessions;
@@ -6331,16 +6528,28 @@ const DIVE_PROVIDER_ORDER = Object.keys(DIVE_DEFAULT_MODELS);
 // Desktop overlay model ids are preference labels, not provider model
 // names: resolve them to the connected agent's real model.
 const DIVE_DESKTOP_MODEL_IDS = new Set(["gpt-6.3-astra", "fable-5.2", "gpt-5.2", "claude-sonnet-4.5", "gemini-3-pro"]);
-async function diveLoadAgent(env, uid, chatId) {
+async function diveLoadAgent(env, uid, chatId, wantProvider = "") {
   const user = (await getDoc(env, `users/${uid}`).catch(() => null)) || {};
   const apiKeys = obj(user.apiKeys);
   let chat = null;
   const wanted = chatIdOk(str(chatId));
   if (wanted) chat = await getDoc(env, `users/${uid}/chats/${wanted}`).catch(() => null);
-  if (!chat) {
+  if (!chat && !wantProvider) {
     const chats = await listDocs(env, `users/${uid}/chats`, 60).catch(() => []);
     chats.sort((a, b) => Number(b.data.createdAt || 0) - Number(a.data.createdAt || 0));
     chat = chats[0]?.data || null;
+  }
+  // Explicit chat model (30 Dec jad): the caller named the model, so only
+  // that provider's key is needed — never borrow the newest chat's model
+  // (that is how a dive on gemini-3.5-flash errored as gemini-3.6-flash).
+  if (wantProvider) {
+    if (!str(apiKeys[wantProvider]))
+      throw Object.assign(new Error(`No ${wantProvider} key is connected for Venus Dive yet. Connect ${wantProvider} in Settings (API key), then dive again.`), { status: 400, code: "NO_PROVIDER_KEY" });
+    let apiKey;
+    try { apiKey = await resolveStored(env, uid, str(apiKeys[wantProvider])); }
+    catch { throw Object.assign(new Error("Your saved AI key could not be opened. Reconnect it in Settings, then dive again."), { status: 400, code: "NO_PROVIDER_KEY" }); }
+    if (!apiKey) throw Object.assign(new Error(`No ${wantProvider} key is connected for Venus Dive yet. Connect ${wantProvider} in Settings (API key), then dive again.`), { status: 400, code: "NO_PROVIDER_KEY" });
+    return { provider: wantProvider, model: str(chat?.model), apiKey };
   }
   if (!chat) throw Object.assign(new Error("No AI provider is connected for Venus Dive yet. Connect one in Settings (API key), choose the best model, then try again."), { status: 400, code: "NO_PROVIDER_KEY" });
   let provider = str(chat.provider).toLowerCase();
@@ -6358,23 +6567,46 @@ async function diveLoadAgent(env, uid, chatId) {
   return { provider, model: model || DIVE_DEFAULT_MODELS[provider] || "", apiKey };
 }
 async function handleDiveStep(env, req) {
-  const { uid, email } = await authUid(env, req);
+  const { uid, email, emailAny } = await authUid(env, req);
   const body = await readJson(req);
   const checked = validateDiveStepBody(body);
   if (!checked.ok) return json({ error: checked.error, code: checked.code }, checked.status);
   const v = checked.value;
   const explicitProvider = str(body.provider).trim().toLowerCase();
   let model = v.model, provider = v.provider, apiKey = v.apiKey;
+  // A real chat model was named (not a desktop/recommended placeholder):
+  // it is NEVER swapped for another chat's model, provider or no provider
+  // (30 Dec: chat gemini-3.5-flash, error named gemini-3.6-flash because
+  // the overlay voice path dropped `provider` and this handler borrowed
+  // the newest chat's model).
+  const placeholderModel = !v.modelProvided || DIVE_DESKTOP_MODEL_IDS.has(model) || DIVE_RECOMMENDED_MODELS.includes(model);
+  // Custom chat provider: endpoint + key must ride with the step. Never fall
+  // back to a different connected provider behind the person's back.
+  const customProvider = isCustomProviderPure(explicitProvider || provider);
+  let customUrl = "";
+  if (customProvider) {
+    const label = v.customName || "Your custom provider";
+    if (!apiKey || !v.customBaseUrl)
+      return json({ error: `This chat runs on ${label}, but Venus Dive could not get its saved key. Reopen AgenticVenus and dive again, or check it in Settings \u2192 API providers.`, code: "NO_PROVIDER_KEY" }, 400);
+    customUrl = customChatUrlPure(v.customBaseUrl) || "";
+    if (!customUrl)
+      return json({ error: `The provider URL saved for ${label} cannot be used by Venus Dive. Check it in Settings \u2192 API providers \u2192 ${label} (it should be an https address like https://api.example.com/v1), then dive again.`, code: "BAD_CUSTOM_URL" }, 400);
+    provider = explicitProvider || provider;
+  }
   try {
     if (apiKey && apiKey.startsWith("vault:")) apiKey = await resolveStored(env, uid, apiKey);
     if (!apiKey) {
-      const agent = await diveLoadAgent(env, uid, v.chatId);
-      if (explicitProvider && agent.provider !== explicitProvider)
-        return json({ error: `“${model}” needs a ${explicitProvider} key, but your connected provider is ${agent.provider}. Connect ${explicitProvider} in Settings or pick a ${agent.provider} model in Venus Dive.`, code: "NO_PROVIDER_KEY" }, 400);
-      provider = agent.provider;
-      apiKey = agent.apiKey;
-      if (!explicitProvider || DIVE_DESKTOP_MODEL_IDS.has(model) || DIVE_RECOMMENDED_MODELS.includes(model))
+      if (!placeholderModel && provider) {
+        const agent = await diveLoadAgent(env, uid, v.chatId, provider);
+        apiKey = agent.apiKey; // model stays exactly the chat's model
+      } else {
+        const agent = await diveLoadAgent(env, uid, v.chatId);
+        if (explicitProvider && agent.provider !== explicitProvider)
+          return json({ error: `“${model}” needs a ${explicitProvider} key, but your connected provider is ${agent.provider}. Connect ${explicitProvider} in Settings or pick a ${agent.provider} model in Venus Dive.`, code: "NO_PROVIDER_KEY" }, 400);
+        provider = agent.provider;
+        apiKey = agent.apiKey;
         model = agent.model;
+      }
     }
   } catch (e) {
     return json({ error: str(e?.message || "No AI provider is connected for Venus Dive yet."), code: e?.code || "NO_PROVIDER_KEY" }, e?.status || 400);
@@ -6385,12 +6617,13 @@ async function handleDiveStep(env, req) {
     return json({ error: "Venus Dive in the app needs an API-key provider. Connect one in Settings (for example OpenAI, Anthropic or Gemini), then dive again.", code: "PLAN_PROVIDER" }, 400);
   if (provider === "cohere")
     return json({ error: `Your chat model \u201c${model}\u201d cannot see the screen \u2014 Venus Dive needs a vision model. Pick a vision model in the chat to dive (GPT-6.3 Astra / Fable 5.2 are recommended, not required).`, code: "NO_VISION_MODEL" }, 400);
-  if (!provider || !JOB_PROVIDERS.includes(provider))
+  if (!customProvider && (!provider || !JOB_PROVIDERS.includes(provider)))
     return json({ error: `Venus Dive could not tell which AI provider runs “${model}”. Send \`provider\` with the model, or pick a connected model in Settings.`, code: "NO_PROVIDER" }, 400);
 
-  const planInfo = await planOf(env, uid, email);
+  const planInfo = await planOf(env, uid, email, emailAny);
   // Trial-only (mirror assertTokens -> assertPaidAccess): no plan/trial,
-  // no agent work — dive included. Owner is never limited.
+  // no agent work — dive included. Owner is never limited (isOwnerAccess:
+  // built-in owner address counts even unverified, 30 Dec).
   if (!planInfo.owner && planInfo.plan === "free")
     return json({ error: "Start your trial to run your agent: $1 for 3 days, then $29/mo. Your chats, files and settings stay safe — you can view and export them anytime.", code: "TRIAL_ONLY" }, 402);
   if (!planInfo.owner) {
@@ -6399,7 +6632,7 @@ async function handleDiveStep(env, req) {
       return json({ error: jobLimitMessage(planInfo.plan, planInfo.trialing), code: "TOKENS" }, 402);
   }
   let dive;
-  try { dive = await diveMeterStep(env, uid, planInfo, v.bucket, v.sessionId); }
+  try { dive = await diveCheckStep(env, uid, planInfo, v.bucket, v.sessionId); }
   catch (e) { return json({ error: str(e?.message || "Venus Dive minutes could not be checked. Try again in a moment."), code: e?.code || "DIVE_MINUTES" }, e?.status || 503); }
   if (dive.exhausted && !dive.isNewSession) {
     return json({
@@ -6415,24 +6648,62 @@ async function handleDiveStep(env, req) {
     redirect: v.redirect, platform: v.platform, provisional: v.provisional,
     context: v.context, agentName: v.agentName, elements: v.elements, crop: v.crop,
   });
-  let out;
-  try {
-    out = await jobModelCall(provider, apiKey, model, system, [{ role: "user", content: user }], v.frame, v.mediaType, { surfaceError: true });
-  } catch (err) {
-    const visionMsg = diveVisionErrorMessagePure(model, err?.message);
+  // Chat model first, backup models on the same key when it is busy /
+  // rate-limited / high demand — the user sees a working step, not a fail
+  // (30 Dec). Per-attempt deadline + total budget keep one step inside the
+  // desktop timeout; short JSON output keeps each attempt fast.
+  const models = diveFallbackModels(provider, model);
+  const deadline = Date.now() + 70_000;
+  let out = null, usedModel = model, lastErr = null;
+  for (let i = 0; i < models.length && !out; i++) {
+    const attemptModel = models[i];
+    for (let attempt = 0; attempt < 2 && !out; attempt++) {
+      const leftMs = deadline - Date.now();
+      if (leftMs < 3000) break;
+      try {
+        out = await jobModelCall(provider, apiKey, attemptModel, system,
+          [{ role: "user", content: user }], v.frame, v.mediaType,
+          { surfaceError: true, timeoutMs: Math.min(25_000, leftMs), maxTokens: 700, temperature: 0.2,
+            ...(customProvider ? { customUrl, customName: v.customName || "Your custom provider" } : {}) });
+        usedModel = attemptModel;
+      } catch (err) {
+        lastErr = err;
+        if (!diveRetryableModelError(err)) { i = models.length; break; }
+        // One quick retry of the SAME model only for a fast busy answer;
+        // a slow timeout goes straight to the backup model.
+        const fastBusy = [429, 502, 503].includes(Number(err?.status))
+          || /high demand|overloaded|rate.?limit/i.test(str(err?.message));
+        if (attempt === 0 && fastBusy && Date.now() + 4000 < deadline) {
+          await new Promise((r) => setTimeout(r, 900));
+          continue;
+        }
+        break; // next backup model
+      }
+    }
+    if (!out && i + 1 < models.length && diveRetryableModelError(lastErr) && Date.now() + 4000 < deadline)
+      await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+  }
+  if (!out) {
+    // Failed step: forgive the interval, one clean message, no minute cut.
+    await diveChargeStep(env, uid, planInfo, v.sessionId, false).catch(() => {});
+    const visionMsg = diveVisionErrorMessagePure(model, lastErr?.message);
     if (visionMsg) return json({ error: visionMsg, code: "NO_VISION_MODEL" }, 502);
-    return json({ error: `Venus Dive could not get an answer from your chat model ${model}: ${str(err?.message || "The model request failed.")}`, code: "MODEL_ERROR" }, 502);
+    if (diveRetryableModelError(lastErr))
+      return json({ error: diveBusyMessage(model), code: "MODEL_BUSY" }, 503);
+    return json({ error: `Venus Dive could not get an answer from your chat model ${model}: ${str(lastErr?.message || "The model request failed.")}`, code: "MODEL_ERROR" }, 502);
   }
   // Actual provider usage when reported; otherwise estimate + image
   // allowance. The frame itself is never kept.
   await meterJobTokens(env, uid, out.tokens + (out.estimated ? 1500 : 0), out.estimated).catch(() => {});
-  const gated = applyDiveSafetyGatePure(parseDiveModelReply(out.text), { provisional: v.provisional });
-  return json({ ...gated, model, provider, platform: v.platform, provisional: v.provisional, dive });
+  const gated = mapDiveCropCoords(
+    applyDiveSafetyGatePure(parseDiveModelReply(out.text), { provisional: v.provisional }), v.crop);
+  dive = await diveChargeStep(env, uid, planInfo, v.sessionId, diveWorkedReply(gated)).catch(() => dive);
+  return json({ ...gated, model: usedModel, requestedModel: model, provider, platform: v.platform, provisional: v.provisional, dive });
 }
 async function handleDiveEnd(env, req) {
-  const { uid, email } = await authUid(env, req);
+  const { uid, email, emailAny } = await authUid(env, req);
   const body = await readJson(req);
-  const planInfo = await planOf(env, uid, email);
+  const planInfo = await planOf(env, uid, email, emailAny);
   await diveEndSession(env, uid, planInfo, str(body.sessionId || "default"));
   return json({ ok: true });
 }

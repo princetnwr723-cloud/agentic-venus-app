@@ -58,7 +58,8 @@ function createDive(deps = {}) {
     running: false, stopFlag: false, executor: null, confirmResolve: null, shortcut: null, shortcutAccel: null, lastEsc: 0,
     abortCtrl: null, redirectText: null, generation: 0,
     prepHistory: [], prepKeys: new Set(), prepExecutor: null, prepChain: null, prepGeneration: 0,
-    inChat: null, sessionId: null, startedAt: 0, lastError: null,
+    inChat: null, inChatCustom: null, lastInChat: null, sessionId: null, startedAt: 0, lastError: null,
+    workedActions: 0, summarySentFor: null,
   };
 
   // ---- Venus Dive: overlay pill at the top-centre that sees the screen and works on it ----
@@ -89,7 +90,7 @@ function createDive(deps = {}) {
     if (!command) return;
     // Chat model hi chalega (Prince, 29 Dec): recommended model sirf salah
     // hai, rok nahi. Chat ne model nahi bheja to hi purana default.
-    void runDive({ command, model: dive.inChat.model || diveCore.MODELS[0].id, provider: dive.inChat.provider || "", speed: "fast", prepHistory: takePrepHistory() });
+    void runDive({ command, model: dive.inChat.model || diveCore.MODELS[0].id, provider: dive.inChat.provider || "", speed: "fast", prepHistory: takePrepHistory(), custom: dive.inChatCustom });
   }
 
   function openDive(ctx) {
@@ -102,6 +103,18 @@ function createDive(deps = {}) {
         model: String(ctx.model || "").slice(0, 120),
         provider: String(ctx.provider || "").toLowerCase().slice(0, 40),
       };
+      // Custom provider config lives OUTSIDE dive.inChat: inChat is spread
+      // to the overlay renderer, and the key must never reach it. Memory
+      // only, cleared with the in-chat session below.
+      // Yaad rakho: pill par voice/typed command baad me aaye to wahi chat
+      // model+provider+chatId chale (30 Dec jad: provider gir gaya, server
+      // ne dusri chat ka model utha liya).
+      dive.lastInChat = { ...dive.inChat };
+      dive.inChatCustom = ctx.apiKey && ctx.customBaseUrl ? {
+        apiKey: String(ctx.apiKey).slice(0, 512),
+        customBaseUrl: String(ctx.customBaseUrl).slice(0, 500),
+        customName: String(ctx.customName || "").slice(0, 40),
+      } : null;
     }
     if (mainWin() && !mainWin().isDestroyed() && mainWin().isVisible()) mainWin().minimize(); // chat minimises, pill takes the screen
     if (diveWin && !diveWin.isDestroyed()) {
@@ -160,23 +173,34 @@ function createDive(deps = {}) {
   // In-chat dive ended: post the short summary back into the chat and restore it.
   function diveSummaryToChat(outcome, detail) {
     if (!dive.inChat) return;
-    const mins = dive.startedAt ? Math.max(1, Math.round((Date.now() - dive.startedAt) / 60000)) : 0;
+    // Ek dive = chat me ek hi summary (30 Dec: bade fail message ki bheed).
+    const summaryKey = dive.sessionId || dive.inChat.chatId;
+    if (summaryKey && dive.summarySentFor === summaryKey) { dive.inChat = null; dive.inChatCustom = null; return; }
+    dive.summarySentFor = summaryKey;
+    // Minute sirf asal kaam par: koi action execute hi nahi hua to minute
+    // ka zikr hi nahi (pehle Math.max(1,...) har 5-second fail par bhi
+    // "1 dive minute used" bolta tha).
+    const elapsedMin = dive.startedAt ? (Date.now() - dive.startedAt) / 60000 : 0;
+    const mins = dive.workedActions > 0 && elapsedMin >= 0.5 ? Math.round(elapsedMin) : 0;
+    const clean = String(detail || "").replace(/\s+/g, " ").trim().slice(0, 260);
     const text = outcome === "done"
-      ? `Venus Dive finished${mins ? ` (${mins} dive minute${mins === 1 ? "" : "s"} used)` : ""}. ${detail || "Done."}`
+      ? `Venus Dive finished${mins ? ` (${mins} dive minute${mins === 1 ? "" : "s"} used)` : ""}. ${clean || "Done."}`
       : outcome === "error"
-        ? `Venus Dive could not finish${mins ? ` (${mins} dive minute${mins === 1 ? "" : "s"} used)` : ""}. ${detail || "Something went wrong."} Tell me here if you want me to try again.`
-        : `Venus Dive stopped${mins ? ` (${mins} dive minute${mins === 1 ? "" : "s"} used)` : ""}. ${detail || "Nothing else was changed."} Tell me here if you want me to continue.`;
+        ? `Venus Dive could not finish${mins ? ` (${mins} dive minute${mins === 1 ? "" : "s"} used)` : ""}. ${clean || "Something went wrong."} Tell me here if you want me to try again.`
+        : `Venus Dive stopped${mins ? ` (${mins} dive minute${mins === 1 ? "" : "s"} used)` : ""}. ${clean || "Nothing else was changed."} Tell me here if you want me to continue.`;
     if (mainWin() && !mainWin().isDestroyed()) {
       mainWin().webContents.send("venus:diveSummary", { chatId: dive.inChat.chatId, text });
       if (mainWin().isMinimized && mainWin().isMinimized()) mainWin().restore();
       mainWin().show(); mainWin().focus();
     }
     dive.inChat = null;
+    dive.inChatCustom = null;
   }
 
   // Terminal failure: overlay shows it AND the chat gets the summary, so the
   // chat never sits stuck in "diving" with no explanation.
   function failDive(text, permission) {
+    if (dive.lastError === text && dive.summarySentFor === (dive.sessionId || (dive.inChat && dive.inChat.chatId))) return;
     dive.lastError = text;
     sendDive({ type: "error", text, permission: permission || null });
     diveSummaryToChat("error", text);
@@ -385,7 +409,7 @@ function createDive(deps = {}) {
     : a.type === "wait" ? "Waiting for the screen…"
     : "Working…";
 
-  async function runDive({ command, model, provider, speed, prepHistory }) {
+  async function runDive({ command, model, provider, speed, prepHistory, custom }) {
     if (dive.running) return { ok: false, error: "Venus Dive is already working. Press STOP first." };
     let text = String(command || "").trim().slice(0, 2000);
     if (!text) return { ok: false, error: "Type or speak a command first." };
@@ -398,6 +422,7 @@ function createDive(deps = {}) {
     dive.running = true;
     dive.stopFlag = false;
     dive.lastError = null;
+    dive.workedActions = 0;
     dive.sessionId = "dive-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
     dive.startedAt = Date.now();
     const bucket = dive.inChat ? "in-chat" : "standalone";
@@ -460,7 +485,7 @@ function createDive(deps = {}) {
           if (started - lastTelemetryAt > 700) {
             lastTelemetryAt = started;
             const t = telemetry.snapshot(started);
-            sendDive({ type: "telemetry", live: true, fps: t.fps, latencyMs: t.latencyMs, prepMs: t.prepMs, model: (diveCore.MODELS.find((m) => m.id === model) || {}).label || model, speed: profile.label });
+            sendDive({ type: "telemetry", live: true, fps: t.fps, latencyMs: t.latencyMs, prepMs: t.prepMs, model, speed: profile.label });
           }
         } catch (err) {
           captureFailures += 1;
@@ -507,7 +532,7 @@ function createDive(deps = {}) {
           if (dive.executor) dive.executor.clearInterrupt();
         }
         const generation = dive.generation;
-        const got = await waitForFrame(step === 0 || Boolean(redirect));
+        let got = await waitForFrame(step === 0 || Boolean(redirect)); // retry par naya frame
         if (!got || dive.stopFlag) { if (dive.stopFlag) sendDive({ type: "stopped" }); else failDive("Venus Dive could not capture the screen. Check the Screen Recording permission (Mac) and try again.", divePermissionNote() ? "screen" : null); return { ok: true }; }
         if (generation !== dive.generation) { step -= 1; continue; } // redirected while waiting: never act on the old plan
         sendDive({ type: "status", text: step === 0 ? "Looking at your screen…" : "Checking the result…", state: "working" });
@@ -516,6 +541,9 @@ function createDive(deps = {}) {
         // or STOP aborts instantly and the stale reply is discarded by generation check.
         for (let attempt = 0; attempt < 4 && !reply; attempt++) {
           try {
+            // Retry par purana frame nahi: capture loop ka sabse naya frame.
+            if (attempt > 0 && newestFrame && newestFrame.seq !== got.meta.seq)
+              got = { meta: { seq: newestFrame.seq, capturedAt: newestFrame.capturedAt, changedRatio: newestFrame.changedRatio }, frame: newestFrame };
             const token = auth && auth.token;
             const ctrl = new AbortController();
             dive.abortCtrl = ctrl;
@@ -529,30 +557,40 @@ function createDive(deps = {}) {
                 frame: { width: got.frame.width, height: got.frame.height, data: got.frame.jpegBase64 },
                 display: { width: display.size.width, height: display.size.height, scaleFactor: display.scaleFactor },
                 stream: { frameSeq: got.meta.seq, capturedAt: got.meta.capturedAt, changedRatio: got.meta.changedRatio },
-                bucket, sessionId: dive.sessionId, chatId: dive.inChat ? dive.inChat.chatId : null,
-                context: dive.inChat ? dive.inChat.context : null,
-                agentName: dive.inChat ? dive.inChat.agentName : null,
+                bucket, sessionId: dive.sessionId,
+                chatId: (dive.inChat || dive.lastInChat) ? (dive.inChat || dive.lastInChat).chatId : null,
+                context: (dive.inChat || dive.lastInChat) ? (dive.inChat || dive.lastInChat).context : null,
+                agentName: (dive.inChat || dive.lastInChat) ? (dive.inChat || dive.lastInChat).agentName : null,
                 elements: await collectElementMap(display).catch(() => []),
                 crop: got.frame.crop || null,
+                ...(custom || {}),
               })),
               signal: ctrl.signal,
             }).finally(() => clearTimeout(timer));
             telemetry.noteLatency(Date.now() - sentAt);
             if (r.status === 404 || r.status === 501) throw new Error("Venus Dive is not switched on in the postman yet. Owner: deploy the updated postman (Supabase Edge Function), then dive again.");
             const j = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(j.error || ("Venus Dive step failed (" + r.status + ")."));
+            if (!r.ok) throw Object.assign(new Error(j.error || ("Venus Dive step failed (" + r.status + ").")), { status: r.status, code: j.code || "" });
             reply = j;
             if (j.dive) sendDive({ type: "telemetry", minutesLeft: j.dive.minutesLeft, warn1Min: j.dive.warn1Min, sessionCapMinutes: j.dive.sessionCapMinutes });
           } catch (err) {
             if (dive.stopFlag) { sendDive({ type: "stopped" }); return { ok: true }; }
             if (generation !== dive.generation) break; // redirected: discard, loop re-looks fresh
             const networky = err && (err.name === "TypeError" || /fetch|network|ECONN|socket/i.test(err.message || ""));
-            if (networky && attempt < 3) {
-              sendDive({ type: "status", text: "Connection dropped — reconnecting…", state: "watching" });
-              await diveSleep(600 * (attempt + 1));
+            // Busy model / timeout / network: khud dobara koshish, backoff
+            // ke saath (30 Dec: ek timeout = poora dive fail). Server apne
+            // backup model bhi chalata hai; ye uske upar ki safety hai.
+            const busy = err && (err.name === "AbortError" || err.code === "MODEL_BUSY"
+              || [408, 429, 502, 503, 504].includes(Number(err.status))
+              || /high demand|overloaded|rate.?limit|took too long/i.test(err.message || ""));
+            if ((networky || busy) && attempt < 3) {
+              sendDive({ type: "status", text: networky ? "Connection dropped — reconnecting…" : "Model busy — trying again…", state: "working" });
+              await diveSleep([700, 1500, 3000][attempt] || 3000);
               continue;
             }
-            failDive(err && err.name === "AbortError" ? "That step took too long. Try again, or try the other model." : (err.message || "Venus Dive could not reach the server."));
+            failDive(err && err.name === "AbortError"
+              ? "That step took too long even after retrying. No dive minutes were used for it — dive again in a moment."
+              : (err.message || "Venus Dive could not reach the server."));
             return { ok: true };
           } finally {
             if (dive.abortCtrl && dive.abortCtrl.signal.aborted) dive.abortCtrl = null;
@@ -599,6 +637,7 @@ function createDive(deps = {}) {
               else if (a.type !== "done") sendDive({ type: "status", text: describeAction(a), state: "working" });
             },
           });
+          if (r.ok) dive.workedActions += batch.filter((a) => a.type !== "annotate" && a.type !== "wait").length;
           if (!r.ok) {
             if (r.interrupted || generation !== dive.generation) break; // redirect: re-look, do not error
             if (r.stopped || dive.stopFlag) sendDive({ type: "stopped" });
@@ -667,7 +706,12 @@ function createDive(deps = {}) {
     ipcMain.handle("dive:command", (e, o) => {
       if (!fromDive(e)) return { ok: false, error: "Not allowed." };
       if (dive.running) return { ok: false, error: "Venus Dive is still working or stopping. Press STOP, wait a moment, then dive again." };
-      void runDive({ ...(o || {}), prepHistory: takePrepHistory() });
+      const { apiKey: _k, customBaseUrl: _u, customName: _n, custom: _c, ...safe } = o || {};
+      // Voice/typed command: chat wala model+provider hi chale, overlay se
+      // provider gir bhi jaye to (30 Dec jad).
+      if (!safe.model && dive.lastInChat) safe.model = dive.lastInChat.model;
+      if (!safe.provider && dive.lastInChat) safe.provider = dive.lastInChat.provider;
+      void runDive({ ...safe, prepHistory: takePrepHistory(), custom: dive.inChatCustom });
       return { ok: true };
     });
     ipcMain.handle("dive:prep", (e, text) => (fromDive(e) ? prepDive(text) : { ok: false, error: "Not allowed." }));

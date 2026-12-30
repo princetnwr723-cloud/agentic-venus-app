@@ -50,7 +50,7 @@
 const $ = (i) => document.getElementById(i);
 const D = window.venusDive;
 // Chat wala model hi chalega (Prince, 29 Dec) — naam screen par nahi dikhega.
-let running = false, chatModel = "", cardMode = "";
+let running = false, chatModel = "", chatProvider = "", cardMode = "";
 function showModel(name) { if (name) chatModel = name; }
 
 // Pill par bas haal: Listening / Working / Paused / Done / Stopped.
@@ -84,7 +84,7 @@ async function dive(commandOverride) {
   prepStarted = false; // main hands the prep history to this command
   setRunning(true);
   setState("working");
-  const r = await D.command({ command, model: chatModel, speed: "fast" });
+  const r = await D.command({ command, model: chatModel, provider: chatProvider, speed: "fast" });
   if (!r || !r.ok) { setRunning(false); setState("listening"); showCard(esc((r && r.error) || "Venus Dive could not start."), "info"); }
 }
 $("go").onclick = () => dive();
@@ -204,7 +204,7 @@ const helpHtml = isMac
 
 D.onEvent((ev) => {
   if (!ev) return;
-  if (ev.type === "telemetry") { if (ev.model) showModel(ev.model); }
+  if (ev.type === "telemetry") { /* model naam pill par nahi, aur telemetry se chatModel nahi badlega */ }
   else if (ev.type === "prep") {
     // Prep is not a dive: do not setRunning(true) or the final command could not start.
     if (ev.ok) { prepStarted = true; setState("working"); }
@@ -217,6 +217,7 @@ D.onEvent((ev) => {
   else if (ev.type === "in-chat") {
     // Same agent from the chat: command auto-runs, summary returns to chat.
     showModel(ev.model);
+    if (ev.provider) chatProvider = ev.provider;
     setState("working");
     if (!micLive) startMic();
   }

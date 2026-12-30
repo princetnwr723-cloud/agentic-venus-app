@@ -7,11 +7,19 @@ export async function readJson(res: Response) {
   try { return JSON.parse(text); } catch { return { error: `Server returned ${res.status}: ${text.slice(0, 200) || "(empty response)"}` }; }
 }
 
-export function defaultProviderAndModel(apiKeys: Partial<Record<ProviderId, string>>): { provider: ProviderId; model: string } {
+export function defaultProviderAndModel(
+  apiKeys: Partial<Record<ProviderId, string>>,
+  customProviders: Array<{ providerId: string; model: string }> = [],
+): { provider: ProviderId; model: string } {
   const pref = getModelPref();
   if (pref && apiKeys[pref.provider]) return pref;
   const found = PROVIDERS.find((p) => apiKeys[p.id]);
-  const provider = found?.id ?? PROVIDERS[0].id;
+  if (found) return { provider: found.id, model: providerMeta(found.id).models[0] };
+  // Only a custom ("Add custom") provider is connected: a new chat starts on
+  // it, never on a built-in provider the person has no key for.
+  const custom = customProviders[0];
+  if (custom) return { provider: custom.providerId as ProviderId, model: custom.model };
+  const provider = PROVIDERS[0].id;
   return { provider, model: providerMeta(provider).models[0] };
 }
 

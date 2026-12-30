@@ -20,6 +20,7 @@ import {
 import { cropForChange, frameChange, measuredFps, shouldSendFrame, type GraySample } from "@/lib/dive-live-core";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { diveEndFetch, divePostmanConfig, diveStepFetch } from "@/lib/dive-client";
+import { useKeys } from "@/lib/keys-context";
 
 type DiveReply = {
   status: string; annotation?: string;
@@ -56,6 +57,14 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
 }) {
   const { user } = useAuth();
   const access = useAccess();
+  const { customProviders } = useKeys();
+  // Chat on a custom ("Add custom") provider: dive runs on that same model.
+  // Its endpoint + key travel with each step (used once by the postman,
+  // never stored there) because the sealed box only opens on this device.
+  const custom = customProviders.find((c) => c.providerId === provider);
+  const customStep = custom
+    ? { apiKey: custom.apiKey, customBaseUrl: custom.baseUrl, customName: custom.name }
+    : {};
   const [phase, setPhase] = useState<InChatDivePhase>("idle");
   const [note, setNote] = useState("");
   const [annotation, setAnnotation] = useState("");
@@ -72,6 +81,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
   const stopRef = useRef(false);
   const sessionRef = useRef("");
   const startedRef = useRef(0);
+  const workedRef = useRef(0); // asal actions hue = minute ka zikr tabhi
   const redirectRef = useRef<string | null>(null);
   const approvalRef = useRef<((ok: boolean) => void) | null>(null);
   const phaseRef = useRef(phase);
@@ -127,7 +137,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
 
   async function endSession(outcome: "done" | "stopped" | "blocked" | "error", detail?: string) {
     stopStream();
-    const mins = startedRef.current ? (Date.now() - startedRef.current) / 60000 : 0;
+    const mins = workedRef.current > 0 && startedRef.current ? (Date.now() - startedRef.current) / 60000 : 0;
     if (sessionRef.current) {
       const sessionId = sessionRef.current;
       sessionRef.current = "";
@@ -166,7 +176,8 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
         setNote("Could not check your Venus Dive minutes just now — starting anyway; the server checks on every step.");
         return null;
       });
-      const left = fresh?.limits?.dive.inChat.minutesLeft;
+      // Owner par minute gate kabhi nahi (server bhi owner ko nahi rokta).
+      const left = fresh?.owner ? null : fresh?.limits?.dive.inChat.minutesLeft;
       if (left !== null && left !== undefined && left <= 0) {
         setPhase(inChatDiveTransition("checking", "minutes-exhausted"));
         setNote(diveUpsellMessage());
@@ -211,6 +222,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
         const r = await window.venusDesktop.startDive({
           bucket: "in-chat", chatId, agentName: diveAs, context, command,
           model: model || "", provider: provider || "",
+          ...customStep,
         });
         if (r?.ok) {
           setPhase("diving");
@@ -243,6 +255,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
     streamRef.current = stream;
     stopRef.current = false;
     sessionRef.current = `inchat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    workedRef.current = 0;
     startedRef.current = Date.now();
     setPhase(inChatDiveTransition("checking", "minutes-ok"));
     setAnnotation("Live — watching your screen…");
@@ -297,7 +310,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
 
       // Latest frame only; crop to the changed region when it is localised.
       const crop = cropForChange(change.box);
-      const frameW = fast ? 1024 : 1440;
+      const frameW = fast ? 1280 : 1440;
       const scale = frameW / Math.max(1, video.videoWidth);
       const sx = crop ? (crop.x / 1000) * video.videoWidth : 0;
       const sy = crop ? (crop.y / 1000) * video.videoHeight : 0;
@@ -308,15 +321,16 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
       const g = canvas.getContext("2d");
       if (!g) break;
       g.drawImage(video, sx, sy, sWid, sHei, 0, 0, canvas.width, canvas.height);
-      const frame = canvas.toDataURL("image/jpeg", fast ? 0.45 : 0.68).split(",")[1] ?? "";
+      const frame = canvas.toDataURL("image/jpeg", fast ? 0.58 : 0.68).split(",")[1] ?? "";
       const redirect = redirectRef.current;
       redirectRef.current = null;
       lastSendAt = Date.now();
       sentBefore = true;
       step += 1;
 
-      let reply: DiveReply;
+      let reply: DiveReply | null = null;
       const sentAt = Date.now();
+      for (let attempt = 0; attempt < 4 && !reply; attempt++) {
       try {
         const r = await diveStepFetch({
           command, frame: { data: frame, mediaType: "image/jpeg" },
@@ -324,24 +338,39 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
           chatId: chatId || null,
           context, agentName: diveAs, history, step,
           ...(model ? { model } : {}), ...(provider ? { provider } : {}),
+          ...customStep,
           screen: { width: video.videoWidth, height: video.videoHeight },
           stream: { live: true, frameSeq: step },
           ...(redirect ? { redirect } : {}),
           ...(crop ? { crop } : {}),
           elements: [], // web has no accessibility tree; desktop bridge supplies it
         });
-        reply = (await r.json().catch(() => ({}))) as DiveReply;
-        if (!r.ok) throw new Error(reply.error || `Venus Dive step failed (${r.status}).`);
+        const j = (await r.json().catch(() => ({}))) as DiveReply & { code?: string };
+        if (!r.ok) throw Object.assign(new Error(j.error || `Venus Dive step failed (${r.status}).`), { status: r.status, code: j.code || "" });
+        reply = j;
       } catch (e) {
         if (stopRef.current) return;
+        // Busy model / timeout / network: khud dobara, backoff ke saath.
+        // Server backup model bhi chalata hai; ye uske upar ki safety hai.
+        const err = e as { status?: number; code?: string; message?: string };
+        const busy = err.code === "MODEL_BUSY" || [408, 429, 502, 503, 504].includes(Number(err.status))
+          || /high demand|overloaded|rate.?limit|took too long|fetch|network/i.test(err.message || "");
+        if (busy && attempt < 3) {
+          setAnnotation("Model busy — trying again…");
+          await sleep([700, 1500, 3000][attempt] ?? 3000);
+          continue;
+        }
         await endSession("error", friendlyErrorText(e, "Venus Dive could not reach the server."));
         return;
       }
+      }
+      if (!reply) return;
       if (stopRef.current) return;
       setTelemetry({ fps: measuredFps(captureTimes, Date.now()), ms: Date.now() - sentAt });
-      if (reply.dive) { setMinutesLeft(reply.dive.minutesLeft); setWarn(reply.dive.warn1Min); }
+      if (reply.dive) { setMinutesLeft(reply.dive.minutesLeft >= 9999 ? null : reply.dive.minutesLeft); setWarn(reply.dive.warn1Min); }
       if (reply.annotation) setAnnotation(reply.annotation);
       const acts = reply.actions ?? [];
+      if (acts.length || reply.status === "done") workedRef.current += Math.max(1, acts.length);
       setNextAction(acts.map((a) => a.label || a.type).filter(Boolean).join(" · "));
       history.push(`${reply.annotation ?? reply.status} (${acts.map((a) => a.type).join(", ") || reply.status})`);
 

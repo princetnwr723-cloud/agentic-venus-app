@@ -7,6 +7,8 @@ import FountBadge from "@/components/fount/FountBadge";
 import GlassSheet from "@/components/ui/GlassSheet";
 import { POWER_LEVELS, powerInfo, type PowerLevel } from "@/lib/power";
 import { isRealProviderKey, listModelsDirect, parseServerModelIds } from "@/lib/model-catalog-client";
+import { useKeys } from "@/lib/keys-context";
+import { isCustomProviderId } from "@/lib/custom-provider-core.mjs";
 
 // Session-lifetime cache so switching between chats on the same
 // provider/key doesn't re-fetch every time.
@@ -41,7 +43,9 @@ export default function ModelPicker({
   power?: PowerLevel;
   onPowerChange?: (level: PowerLevel) => void;
 }) {
+  const { customProviders } = useKeys();
   const available = PROVIDERS.filter((p) => apiKeys[p.id]);
+  const customOf = (id: ProviderId) => customProviders.find((c) => c.providerId === id);
   const [models, setModels] = useState<string[]>(providerMeta(provider).models);
   const [loading, setLoading] = useState(false);
   const [customDraft, setCustomDraft] = useState("");
@@ -58,6 +62,19 @@ export default function ModelPicker({
 
   useEffect(() => {
     setKeyError("");
+    // Custom provider: exactly the one model the person saved with it. No
+    // model-list call (their endpoint may not offer one) and no error note.
+    const custom = customOf(activeProvider);
+    if (custom) {
+      setModels([custom.model]);
+      setLoading(false);
+      return;
+    }
+    if (isCustomProviderId(activeProvider)) {
+      setModels([]);
+      setKeyError("This custom provider is no longer saved. Add it again in Settings → API providers, or pick another model.");
+      return;
+    }
     if (!key) {
       setModels(providerMeta(activeProvider).models);
       return;
@@ -132,16 +149,19 @@ export default function ModelPicker({
     return () => {
       cancelled = true;
     };
-  }, [activeProvider, key]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProvider, key, customProviders]);
 
   const filtered = useMemo(() => {
     const n = q.trim().toLowerCase();
     return n ? models.filter((m) => m.toLowerCase().includes(n)) : models;
   }, [models, q]);
 
-  if (available.length === 0) return null;
+  if (available.length === 0 && customProviders.length === 0) return null;
 
-  const isCustomModel = !loading && !models.includes(model) && activeProvider === provider;
+  const isCustomModel = !loading && !isCustomProviderId(provider) && !models.includes(model) && activeProvider === provider;
+  const activeCustom = customOf(provider);
+  const sheetCustom = customOf(sheetProvider);
 
   function commitCustom() {
     if (customDraft.trim()) {
@@ -162,11 +182,11 @@ export default function ModelPicker({
           type="button"
           onClick={() => setOpen(true)}
           aria-haspopup="dialog"
-          aria-label={`Model: ${model}. Tap to change`}
-          title={`${providerMeta(provider).label} · ${model}`}
+          aria-label={`Model: ${activeCustom ? activeCustom.name : model}. Tap to change`}
+          title={activeCustom ? `${activeCustom.name} · ${model}` : `${providerMeta(provider).label} · ${model}`}
           className="press flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full bg-panel2 px-3.5 text-[14px] text-ink transition-colors hover:bg-line/70 sm:h-9"
         >
-          <span className="truncate font-medium">{shortModel(model)}</span>
+          <span className="truncate font-medium">{activeCustom ? activeCustom.name : shortModel(model)}</span>
           {power && onPowerChange && <span className="shrink-0 text-muted">{powerInfo(power, provider, model).title}</span>}
           <ChevronDown size={14} className="shrink-0 text-muted" />
         </button>
@@ -220,6 +240,19 @@ export default function ModelPicker({
                 {p.label.replace(/\s*\(.*\)$/, "")}
               </button>
             ))}
+            {customProviders.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => pickProvider(c.providerId as ProviderId)}
+                aria-pressed={sheetProvider === c.providerId}
+                className={`press shrink-0 rounded-full border px-3.5 py-1.5 text-[13px] transition-colors ${
+                  sheetProvider === c.providerId ? "border-gold/60 bg-gold/15 text-gold" : "border-line bg-panel text-muted"
+                }`}
+              >
+                {c.name}
+              </button>
+            ))}
           </div>
 
           <div className="mb-2 flex items-center gap-2 rounded-2xl border border-line bg-bg/60 px-3 py-2.5">
@@ -246,13 +279,19 @@ export default function ModelPicker({
                     onClick={() => { onChange(sheetProvider, m); setOpen(false); setQ(""); }}
                     className={`press flex w-full items-center gap-3 px-4 py-3 text-left text-[14px] transition-colors hover:bg-panel2/70 ${i > 0 ? "border-t border-line/70" : ""} ${on ? "bg-panel2/80 text-ink" : "text-ink"}`}
                   >
-                    <span className="min-w-0 flex-1 truncate">{m}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{sheetCustom ? sheetCustom.name : m}</span>
+                      {sheetCustom && <span className="block truncate text-[12px] text-muted">{m}</span>}
+                    </span>
                     {on && <Check size={16} className="shrink-0 text-gold" />}
                   </button>
                 );
               })}
           </div>
 
+          {sheetCustom ? (
+            <p className="mt-3 text-[12px] text-muted">Your own provider. Change its URL, key or model in Settings → API providers.</p>
+          ) : (
           <div className="mt-3 flex items-center gap-2">
             <input
               value={customDraft}
@@ -271,6 +310,7 @@ export default function ModelPicker({
               Use
             </button>
           </div>
+          )}
 
           <div className="mt-3 flex items-center gap-2">
             <FountBadge model={model} />
@@ -288,6 +328,8 @@ export default function ModelPicker({
         value={provider}
         onChange={(e) => {
           const nextProvider = e.target.value as ProviderId;
+          const custom = customOf(nextProvider);
+          if (custom) { onChange(nextProvider, custom.model); return; }
           const nextKey = apiKeys[nextProvider];
           const cached = nextKey ? modelCache.get(`${nextProvider}:${nextKey}`) : undefined;
           onChange(nextProvider, cached?.[0] ?? providerMeta(nextProvider).models[0]);
@@ -297,6 +339,11 @@ export default function ModelPicker({
         {available.map((p) => (
           <option key={p.id} value={p.id}>
             {p.label}
+          </option>
+        ))}
+        {customProviders.map((c) => (
+          <option key={c.id} value={c.providerId}>
+            {c.name}
           </option>
         ))}
       </select>
@@ -322,7 +369,7 @@ export default function ModelPicker({
                 {m}
               </option>
             ))}
-            <option value="__custom">Custom model…</option>
+            {!isCustomProviderId(provider) && <option value="__custom">Custom model…</option>}
           </>
         )}
       </select>

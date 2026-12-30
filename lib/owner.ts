@@ -69,3 +69,25 @@ export async function isOwner(uid: string): Promise<boolean> {
     return false; // Firebase Auth could not be reached: not cached, the next call asks again
   }
 }
+/**
+ * Owner for plan/limit ACCESS only (dive minutes, cloud computer, trial
+ * gate): the built-in owner address counts even when Firebase has not
+ * verified it — email+password login in this app never sends a
+ * verification mail, so the owner was told his own computer needs a paid
+ * plan (30 Dec). Firebase allows one account per email, so while the
+ * owner's account exists nobody else can register that address. Env-listed
+ * OWNER_EMAILS still require verification, and sensitive powers keep
+ * using verified-only isOwner. Mirror: postman isOwnerAccess.
+ */
+export async function isOwnerAccess(uid: string): Promise<boolean> {
+  if (await isOwner(uid)) return true;
+  const id = String(uid ?? "");
+  if (!id) return false;
+  try {
+    const u = await getAdminAuth().getUser(id);
+    const e = String(u.email ?? "").trim().toLowerCase();
+    return Boolean(e && BUILTIN_OWNER_EMAIL_HASHES.has(createHash("sha256").update(e).digest("hex")));
+  } catch {
+    return false;
+  }
+}

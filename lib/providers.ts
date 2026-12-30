@@ -3,7 +3,7 @@
 // so the UI also lets a person type any model id directly (see
 // ModelPicker.tsx). Update these arrays whenever you want new defaults.
 
-export type ProviderId =
+export type BuiltinProviderId =
   | "anthropic"
   | "openai"
   | "chatgpt"
@@ -20,8 +20,17 @@ export type ProviderId =
   | "apinex"
   | "opencode";
 
+/**
+ * A provider the person added themselves ("Add custom" in Settings): any
+ * OpenAI-compatible endpoint, stored sealed like a built-in key (see
+ * lib/custom-provider-core.mjs). The id carries its sealed-entry name, so
+ * chats and the model preference can point at one specific custom provider.
+ */
+export type CustomProviderId = `custom:${string}`;
+export type ProviderId = BuiltinProviderId | CustomProviderId;
+
 export type ProviderMeta = {
-  id: ProviderId;
+  id: BuiltinProviderId;
   label: string;
   placeholder: string;
   keysUrl: string;
@@ -145,6 +154,17 @@ export const PROVIDERS: ProviderMeta[] = [
   },
 ];
 
-export function providerMeta(id: ProviderId): ProviderMeta {
-  return PROVIDERS.find((p) => p.id === id) ?? PROVIDERS[0];
+export function providerMeta(id: ProviderId | string): ProviderMeta {
+  const found = PROVIDERS.find((p) => p.id === id);
+  if (found) return found;
+  // A custom provider has no built-in meta (its name/model live in the sealed
+  // box). Never fall back to another provider's name/models for it — that
+  // would label the person's own endpoint as e.g. Anthropic.
+  return {
+    id: id as BuiltinProviderId,
+    label: "Custom provider",
+    placeholder: "",
+    keysUrl: "",
+    models: [],
+  };
 }
