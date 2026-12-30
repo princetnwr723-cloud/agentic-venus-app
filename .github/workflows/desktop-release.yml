@@ -1,6 +1,6 @@
 name: Desktop release
 on:
-  workflow_dispatch:          # the "Run workflow" button (builds only, nothing is published)
+  workflow_dispatch:          # the "Run workflow" button (builds + publishes the release, auto-updater reads it)
   push:
     branches: [main]
     paths:                    # ANY app change builds the installers by itself (27 Dec: a lib/components fix
@@ -81,8 +81,11 @@ jobs:
 
   attach:
     needs: [build, android]
-    # runs even if the Android build failed, so the PC installers still get attached
-    if: ${{ always() && needs.build.result == 'success' && (github.event_name == 'release' || github.event_name == 'push') }}
+    # Mac/Linux/Android fail ya cancel ho jaye to bhi Windows release publish
+    # hogi (30 Dec: Mac runner cancel hua, needs.build.result success nahi
+    # raha, v1.0.19 release bani hi nahi aur auto-update atka raha).
+    # Windows exe + latest.yml ka guard neeche hai — unke bina publish nahi.
+    if: ${{ always() && !cancelled() && (github.event_name == 'release' || github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -95,6 +98,10 @@ jobs:
           cd assets
           if [ -f app-debug.apk ]; then mv app-debug.apk AgenticVenus-android.apk; else echo "::warning::The Android app was not built (check the secrets APP_URL and GOOGLE_SERVICES_JSON)."; fi
           ls -l
+          if ! ls AgenticVenus-win-*.exe >/dev/null 2>&1 || [ ! -f latest.yml ]; then
+            echo "::error::Windows installer ya latest.yml nahi hai - release publish nahi hogi"
+            exit 1
+          fi
           sha256sum AgenticVenus-* > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Publish release automatically (auto-updater reads this)
         env:
