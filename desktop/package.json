@@ -1,6 +1,6 @@
 {
   "name": "agenticvenus-desktop",
-  "version": "1.0.19",
+  "version": "1.0.20",
   "description": "AgenticVenus desktop app",
   "main": "local-main.js",
   "license": "AGPL-3.0-only",
@@ -56,7 +56,12 @@
       "perMachine": false,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
-      "installerHeaderIcon": "build/icon.ico"
+      "installerHeaderIcon": "build/icon.ico",
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "AgenticVenus",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
     },
     "mac": {
       "target": [

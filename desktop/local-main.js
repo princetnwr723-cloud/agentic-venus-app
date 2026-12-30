@@ -17,6 +17,7 @@ const net = require("net");
 const http = require("http");
 const { spawn } = require("child_process");
 const { setupAutoUpdate } = require("./lib/auto-update");
+const { ensureWindowsShortcuts } = require("./lib/shortcuts");
 const { createDive } = require("./lib/dive-main");
 
 let win = null, tray = null, server = null, quitting = false;
@@ -312,7 +313,11 @@ function openMain() {
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.on("page-title-updated", (e) => e.preventDefault());
-  win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
+  // X dabana matlab sach me band (Prince, 30 Dec). Pehle window tray me
+  // chhup jata tha — taskbar se gayab, Prince ko laga app hai hi nahi aur
+  // exe dobara install karni padi. Abb band matlab band; dobara desktop /
+  // Start menu shortcut se khulega, aur auto-update bhi quit par lagega.
+  win.on("close", () => { quitting = true; app.quit(); });
   // Login popup inside the app: Firebase/provider pages open in their
   // own app window, never in Edge/Chrome. Other external pages (checkout
   // etc.) still go to the system browser; our own pages stay.
@@ -438,6 +443,8 @@ if (!gotLock) {
   app.on("second-instance", openMain);
   app.whenReady().then(async () => {
     log(`AgenticVenus desktop starting, platform=${process.platform}, packaged=${app.isPackaged}`);
+    try { app.setAppUserModelId("app.agenticvenus.desktop"); } catch {}
+    ensureWindowsShortcuts(app, shell, log);
     setupAutoUpdate(app, log);
     registerBridge();
     registerMediaPermissions();
