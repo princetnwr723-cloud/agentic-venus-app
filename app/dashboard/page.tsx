@@ -68,7 +68,7 @@ const UsageView = dynamic(() => import("@/components/surfaces/views/UsageView"),
 const MarketplaceHub = dynamic(() => import("@/components/marketplace/MarketplaceHub"), { ssr: false });
 import ChatComposer, { type Mentionable } from "@/components/dashboard/ChatComposer";
 import NewChatScreen from "@/components/dashboard/NewChatScreen";
-import RunBar from "@/components/dashboard/RunBar";
+import RunBar, { NeedsOkCard } from "@/components/dashboard/RunBar";
 const IdentityPanel = dynamic(() => import("@/components/dashboard/IdentityPanel"), { ssr: false });
 import ModelPicker from "@/components/dashboard/ModelPicker";
 import { fountBegin } from "@/lib/fount/client";
@@ -310,7 +310,7 @@ export default function DashboardPage() {
   const groupGoalRef = useRef<Record<string, string>>({}); // running goal, for double-send dedupe
   const creatingGroupRef = useRef(false);
   const brains = useRef<Record<string, Brain>>({});
-  const toolCache = useRef<Record<string, { sig: string; specs: ToolSpec[] }>>({});
+  const toolCache = useRef<Record<string, { sig: string; specs: ToolSpec[]; at: number }>>({});
   const pickedRef = useRef<Record<string, string>>({}); // "@UI_Agent" -> chat id (chosen in the @ menu)
 
   const [routines, setRoutines] = useState<Routine[]>([]);
@@ -692,7 +692,7 @@ export default function DashboardPage() {
     try {
       const raw = await Promise.race([
         callLLM(chat, "", `Here is what an AI agent just told its owner:\n\n${text.slice(0, 1500)}\n\nWrite exactly two SHORT follow-up commands (max 8 words each) the owner could tap next, as direct commands in plain English. Reply with JSON only: {"next":["...","..."]}`, [], "report"),
-        new Promise<string>((_, rej) => setTimeout(() => rej(new Error("slow")), 7000)),
+        new Promise<string>((_, rej) => setTimeout(() => rej(new Error("slow")), 2500)),
       ]);
       const a = raw.indexOf("{"), b = raw.lastIndexOf("}");
       const j = JSON.parse(raw.slice(a, b + 1)) as { next?: unknown };
@@ -701,7 +701,10 @@ export default function DashboardPage() {
   }
   /** Posts a reply with its next-step buttons. `fixed` = suggestions we already know; otherwise a fast model writes them. */
   async function sayNext(chat: Chat, text: string, fixed?: string[]) {
-    const next = fixed && fixed.length ? fixed : await suggestNext(chat, text);
+    // speed (30 Dec): a short reply ships at once — a second model call
+    // just for suggestion buttons made "hi" feel slow. Long/work replies
+    // still get their buttons (2.5s cap inside suggestNext).
+    const next = fixed && fixed.length ? fixed : text.length < 240 ? [] : await suggestNext(chat, text);
     say(chat.id, withNext(text, next));
   }
 
@@ -1475,19 +1478,21 @@ export default function DashboardPage() {
     if (!user) return [];
     // Bundled app: tools run through the postman (Composio/meetings/channels/MCP,
     // no cloud PC for connected apps). Chat itself must never stop for this.
+    const sig = JSON.stringify(Object.keys((chatsRef.current.find((c) => c.id === chat.id) ?? chat).connectors ?? {}).sort());
+    const hit = toolCache.current[chat.id];
+    if (hit && hit.sig === sig && Date.now() - hit.at < 60_000) return hit.specs;
     if (isAppShell()) {
       try {
         const r = await readJson(await postmanFetch("/tools", { action: "list", chatId: chat.id }));
-        return Array.isArray(r.specs) ? (r.specs as ToolSpec[]) : [];
-      } catch { return []; }
+        const specs = Array.isArray(r.specs) ? (r.specs as ToolSpec[]) : [];
+        toolCache.current[chat.id] = { sig, specs, at: Date.now() };
+        return specs;
+      } catch { return hit?.specs ?? []; }
     }
-    const sig = JSON.stringify(Object.keys((chatsRef.current.find((c) => c.id === chat.id) ?? chat).connectors ?? {}).sort());
-    const hit = toolCache.current[chat.id];
-    if (hit && hit.sig === sig) return hit.specs;
     try {
       const r = await readJson(await fetch("/api/tools", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "list", chatId: chat.id }) }));
       const specs = Array.isArray(r.specs) ? (r.specs as ToolSpec[]) : [];
-      toolCache.current[chat.id] = { sig, specs };
+      toolCache.current[chat.id] = { sig, specs, at: Date.now() };
       return specs;
     } catch { return []; }
   }
@@ -2495,10 +2500,14 @@ export default function DashboardPage() {
     let streamView: ReturnType<typeof createCoalescedEmitter<string>> | null = null;
     workStart(chat.id, "Checking tools and memory…", "chat");
     try {
-      if (!brains.current[chat.id]) await loadChatBrain(chat.id);
       const history = threadMsgs(chat.id).map((m) => ({ role: m.role, content: histText(m) }));
-      const specs = await loadTools(chat);
-      const planNote = await openPlanNote(chat);
+      // speed (30 Dec): memory, tools and the open plan load together —
+      // they used to queue behind each other before the model even started
+      const [, specs, planNote] = await Promise.all([
+        brains.current[chat.id] ? Promise.resolve() : loadChatBrain(chat.id),
+        loadTools(chat),
+        openPlanNote(chat),
+      ]);
 
       // Adding a file to a GitHub repo is not coding: skip "understand" (it could pick the computer) and answer with tools.
       const repoFile = repoFileIntent(text);
@@ -2608,14 +2617,26 @@ export default function DashboardPage() {
           convo = compact([...convo, { role: "assistant", content: before }, { role: "user", content: nudge }]);
           continue;
         }
-        const results: string[] = [];
-        for (const c of tc.calls.slice(0, 8)) {
-          if (c.name.startsWith("plan.")) planActive = true;
-          streamView?.cancel(); // a late coalesced chunk must not overwrite the tool line
-          showPlaceholder(`🔧 Using ${c.name}…`);
-          workSet(chat.id, `🔧 Running ${c.name}…`, "chat");
+        const batch = tc.calls.slice(0, 8);
+        if (batch.some((c) => c.name.startsWith("plan."))) planActive = true;
+        streamView?.cancel(); // a late coalesced chunk must not overwrite the tool line
+        showPlaceholder(batch.length > 1 ? `🔧 Using ${batch.length} tools…` : `🔧 Using ${batch[0].name}…`);
+        workSet(chat.id, `🔧 Running ${batch.map((c) => c.name).join(", ")}…`, "chat");
+        // speed (30 Dec): calls the model emitted in one round are
+        // independent reads/writes — run them together instead of queueing
+        // (8 x 300ms tools: ~2.4s -> ~0.3s). Stateful ones (plan, meeting,
+        // computer) keep their order. Results keep the model's order.
+        const stateful = batch.some((c) => /^(plan\.|meeting\.|pc\.|browser\.|computer\.)/.test(c.name));
+        const runOne = async (c: (typeof batch)[number]) => {
           const t = await execTool(chat, c.name, c.args, tainted);
           fr.tool(c.name, !/^(ERROR:|The user declined)/.test(t.text), t.text);
+          return { c, t };
+        };
+        const doneBatch = stateful
+          ? await batch.reduce<Promise<Array<Awaited<ReturnType<typeof runOne>>>>>(async (acc, c) => [...(await acc), await runOne(c)], Promise.resolve([]))
+          : await Promise.all(batch.map(runOne));
+        const results: string[] = [];
+        for (const { c, t } of doneBatch) {
           ran.push({ name: c.name, input: c.args as Record<string, unknown>, ok: !/^(ERROR:|The user declined)/.test(t.text), text: t.text });
           if (t.flagged) tainted = true;
           results.push(`### ${c.name}\n${t.text}`);
@@ -2888,9 +2909,20 @@ export default function DashboardPage() {
                           <RequestCard request={sessions[m.id]!.request!} onReply={(r) => handleReply(m.id, r)} />
                         </div>
                       ))}
-                      {/* while the agent works: only the small dark dots pill, bottom-left in the chat */}
+                      {/* while the agent works: the approved status line (animation + naam) + tick steps */}
                       {activeWork && <RunBar key={activeChat.id} work={activeWork} venusRun={null} codeRun={null} />}
-                      {/* background agent: the same dots pill, plus its cards (approve / question / secret / take over) */}
+                      {approval && (
+                        <NeedsOkCard
+                          key={approval.id}
+                          title={approval.summary.split("\n")[0].slice(0, 140)}
+                          sub={`${approval.chatName ? `${approval.chatName} · ` : ""}Nothing runs until you tap${approvalQueue.length > 1 ? ` · ${approvalQueue.length} waiting` : ""}`}
+                          detail={approval.summary}
+                          warn={approval.warn || undefined}
+                          onApprove={() => { approval.resolve(true); setApprovalQueue((q) => q.filter((x) => x.id !== approval.id)); }}
+                          onDecline={() => { approval.resolve(false); setApprovalQueue((q) => q.filter((x) => x.id !== approval.id)); }}
+                        />
+                      )}
+                      {/* background agent: its own status line, plus its cards (approve / question / secret / take over) */}
                       <AgentDock uid={user.uid} chatId={activeChat.id} onDone={onServerRunDone} onWorkingChange={handleServerWorking} />
                       {/* cloud job (bridge configured): dots pill + live progress + approval card; absent = existing path only */}
                       {bridgeConfigured() && (
@@ -2977,20 +3009,6 @@ export default function DashboardPage() {
           </div>
         )}
       </div>
-
-      {approval && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 px-4">
-          <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-xl2 border border-line bg-panel p-5">
-            <h2 className="text-sm font-medium text-ink">Approve this action?{approval.chatName ? ` (${approval.chatName})` : ""}{approvalQueue.length > 1 ? ` — ${approvalQueue.length} waiting` : ""}</h2>
-            <pre className="mt-3 max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-bg p-3 text-xs text-ink">{approval.summary}</pre>
-            {approval.warn && <p className="mt-2 text-[11px] text-gold">{approval.warn}</p>}
-            <div className="mt-4 flex gap-2">
-              <button onClick={() => { approval.resolve(false); setApprovalQueue((q) => q.filter((x) => x.id !== approval.id)); }} className="flex-1 rounded-lg border border-line py-2.5 text-sm text-ink hover:bg-panel2">Decline</button>
-              <button onClick={() => { approval.resolve(true); setApprovalQueue((q) => q.filter((x) => x.id !== approval.id)); }} className="flex-1 rounded-lg bg-white py-2.5 text-sm font-medium text-bg hover:opacity-90">Approve</button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <NewChatModal open={newChatOpen} onClose={() => setNewChatOpen(false)} customAgents={customAgents} onPick={handlePickAgent} onCreateAgent={handleCreateAgent} />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} section={settingsSection} chats={chats} onSignOut={() => signOut(auth)} onMoveChat={handleMoveChat} onRenameWorkspace={handleRenameWorkspace} onRestoreChat={(id) => void handleRestore(id)} onDeleteChat={(id) => void handleDeleteChat(id)} />

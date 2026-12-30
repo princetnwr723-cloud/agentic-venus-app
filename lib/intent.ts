@@ -183,6 +183,29 @@ function heuristic(text: string, hasComputer: boolean): Understanding | null {
   return null;
 }
 
+const GREETING = /^\s*(hi+|hello|hey|hlo+|namaste|namaskar|salaam|good\s+(morning|afternoon|evening|night)|thanks?|thank\s+you|shukriya|dhanyavaad|ok(ay)?|haan|ha|yes|no|nahi|theek\s+hai|thik\s+hai|acha|accha|samajh\s+gaya|bye|byy|goodbye|kaise\s+ho|kya\s+haal(\s+hai)?|how\s+are\s+you|what'?s\s+up)[\s!.?,]*$/i;
+const QUESTION_START = /^\s*(what|why|how|when|where|who|which|whose|whom|is|are|was|were|do|does|did|can|could|should|would|will|kya|kyu|kyun|kaise|kab|kaha|kahan|kaun|kitna|kitni|kitne)\b/i;
+// verbs that can mean real work through a tool or the computer: never fast-path these
+const ACTIONY = /\b(send|bhej\w*|delete|remove|create|make|build|bana\w*|write|likh\w*|draft|post|publish|upload|download|find|search|dhund\w*|dhoond\w*|collect|scrape|research|check\s+(my|the|mera|meri)|open|login|book|order|buy|pay|schedule|remind|remember|forget|yaad|connect|install|fix|update|edit|change|add|set\s+up|start|stop|run|chala\w*|karo|kar\s+do|kardo|de\s+do|dedo|lao|laao|nikal\w*)\b/i;
+const ROUTE_SIGNAL = /(mera naam|my name is|i am\b|main\s+\w+\s+(hu|hoon)\b|i live|mera business|meri company|you are|tum\s+.*\b(ho|hai)\b|from now on|aaj se|team|group|leads?|scrape|repo|repository|computer|browser|website|app\b|video|reel|presentation|slides?|dashboard)/i;
+
+/**
+ * True only for a message that is certainly plain chat: a greeting/thanks/
+ * yes-no, or a question with no action verb and no routing signal. Every
+ * work order, role statement and tool task returns false and keeps the
+ * full understand model call.
+ */
+export function plainChatFastPath(t: string): boolean {
+  const text = String(t ?? "").trim();
+  if (!text || text.length > 280 || text.startsWith("/")) return false;
+  if (GREETING.test(text)) return true;
+  if (ACTIONY.test(text) || ROUTE_SIGNAL.test(text)) return false;
+  if (stepCount(text) >= 2) return false;
+  if (text.endsWith("?") || QUESTION_START.test(text)) return true;
+  // short conversational follow-up with no action in it ("aur batao", "samjhao phir se" has a verb, so no)
+  return text.length <= 60 && !/\d{3,}/.test(text);
+}
+
 export async function understand(
   llm: (system: string, prompt: string) => Promise<string>,
   a: { text: string; recent: Array<{ role: "user" | "assistant"; content: string }>; role: string; tools: string[]; hasComputer: boolean }
@@ -196,6 +219,15 @@ export async function understand(
   if (!forced && mapsIntent(a.text)) return { intent: "chat", task: "", reply: "", role: "", why: "Vmaps: local leads / places / route answered by the vmaps.* tools", facts: [], then: [] };
   // Products to find, compare or order: the shop.* tools draw the cards in the chat (ordering uses the cloud browser from inside the chat).
   if (!forced && shopIntent(a.text)) return { intent: "chat", task: "", reply: "", role: "", why: "Shop: product search / order answered by the shop.* tools", facts: [], then: [] };
+  // SPEED (Prince, 30 Dec: "reply fast bnao, video ki tarah"): a plain
+  // greeting / question / short follow-up is plain chat — it used to wait
+  // for a whole extra model call ("understand") before the answer even
+  // started. Anything that could route elsewhere (role, remember, team,
+  // computer work, a tool action verb, multi-step) still takes the full
+  // model path, so routing quality is unchanged where it matters.
+  if (!forced && plainChatFastPath(a.text)) {
+    return { intent: "chat", task: "", reply: "", role: "", why: "plain chat (fast path, no extra model call)", facts: [], then: [] };
+  }
   const socialJob = !forced && socialToolIntent(a.text, a.tools, a.recent.map((m) => m.content).join("\n"));
   const fallback: Understanding = heuristic(a.text, a.hasComputer) ?? { intent: "chat", task: "", reply: "", role: "", why: "fallback", facts: [], then: [] };
   try {

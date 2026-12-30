@@ -2,7 +2,7 @@
 
 // The cloud job inside the chat (bridge + E2B sandbox). It watches this
 // chat's cloud jobs so a reply is never "silent":
-//   - while the job runs: the small dark dots pill + one short calm progress
+//   - while the job runs: the approved status line (animation + naam)
 //     line from the job document (live, survives closing/reopening the app)
 //   - waiting_approval: the approval card (Approve / Decline / type an answer)
 //   - failed/cancelled: one calm English line, dismissible
@@ -10,8 +10,8 @@
 // The composer square button stops the job through onWorkingChange, exactly
 // like the server-run dock. Rendered only when the bridge is configured.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Send, X } from "lucide-react";
-import { DotsPill } from "@/components/dashboard/RunBar";
+import { Send, X } from "lucide-react";
+import { NeedsOkCard, StatusLine } from "@/components/dashboard/RunBar";
 import { beginActivity } from "@/lib/avatar-activity";
 import {
   approveJob, stopJob, subscribeChatJobs, type LiveJob,
@@ -23,7 +23,6 @@ const FAILED_SHOWN_MS = 15 * 60_000;
 
 const btn = "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-50";
 const btnMain = `${btn} bg-gold text-black hover:opacity-90`;
-const btnSoft = `${btn} border border-line bg-panel2 text-ink hover:border-gold/50`;
 const field = "min-h-[48px] w-full rounded-lg border border-line bg-bg px-3 py-2 text-base text-ink outline-none focus:border-gold/60";
 
 export default function CloudJobDock({ uid, chatId, knownJobId, onWorkingChange, onTerminal }: {
@@ -129,24 +128,17 @@ export default function CloudJobDock({ uid, chatId, knownJobId, onWorkingChange,
 
   return (
     <div className="rb-in scroll-mb-6 pt-4" role="status" aria-live="polite">
-      {!stoppedNow && (
-        <div className="flex items-center gap-3">
-          <DotsPill />
-          <p className="min-w-0 truncate text-xs text-muted">{ui.waiting ? "Waiting for you" : ui.label}</p>
-        </div>
-      )}
+      {!stoppedNow && !ui.waiting && <StatusLine label={ui.label} />}
 
       {ui.waiting && (
-        <div className="mt-2 rounded-2xl border border-line bg-panel px-3.5 py-3">
-          <p className="whitespace-pre-wrap break-words text-sm text-ink">{ui.question}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button className={btnMain} disabled={busy} onClick={() => void act(() => approveJob(focus.id, "yes"))}>
-              <Check size={13} aria-hidden="true" />Approve
-            </button>
-            <button className={btnSoft} disabled={busy} onClick={() => void act(() => approveJob(focus.id, "no"))}>
-              <X size={13} aria-hidden="true" />Decline
-            </button>
-          </div>
+        <div>
+          <NeedsOkCard
+            title={ui.question}
+            detail={ui.question}
+            busy={busy}
+            onApprove={() => void act(() => approveJob(focus.id, "yes"))}
+            onDecline={() => void act(() => approveJob(focus.id, "no"))}
+          />
           <div className="mt-2 flex items-center gap-2">
             <input
               className={field}

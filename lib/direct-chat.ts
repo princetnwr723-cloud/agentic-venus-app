@@ -326,9 +326,12 @@ export async function directChat(input: DirectChatInput): Promise<string> {
         if ((e as { name?: string })?.name === "AbortError") throw e;
         const network = /No internet connection|Could not reach/.test(err?.message ?? "");
         if (!err?.retryable && !network) throw e;
-        if (attempt === 0 && (network || err.status === 429 || (err.status ?? 0) >= 500))
-          await sleep(input.retryDelayMs ?? 900);
-        else break; // 404 or second failure: next backup model
+        // SPEED (30 Dec): a busy/limited/missing model goes STRAIGHT to the
+        // backup model — sleeping 900ms and retrying the same busy model
+        // first only made the reply feel late. Only a network blip retries
+        // the same model once, briefly.
+        if (attempt === 0 && network) await sleep(input.retryDelayMs ?? 250);
+        else break; // busy/limited/missing or second failure: next backup model, now
       }
     }
   }
@@ -389,7 +392,8 @@ export async function directChatStream(input: DirectChatInput & { onText: (full:
       const err = e as StatusError;
       const network = /No internet connection|Could not reach/.test(err?.message ?? "");
       if (!err?.retryable && !network) throw e;
-      await sleep(input.retryDelayMs ?? 600);
+      // SPEED (30 Dec): backup model at once, no 600ms sleep before it
+      if (network) await sleep(input.retryDelayMs ?? 250);
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error("The AI provider could not answer. Please try again.");

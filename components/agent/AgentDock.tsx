@@ -1,8 +1,8 @@
 "use client";
 
 // The background agent inside the chat. It watches the runs of THIS chat so a reply is never "silent":
-//   - while it works, ONLY the small dark dots pill at the bottom-left of the chat (Prince's reference
-//     video, 23 Dec 2026) — no words, no clock; the square button in the message box stops the work
+//   - while it works, the approved status line (Prince, 30 Dec 2026: video
+//     jaisa animation + naam); the square button in the message box stops it
 //   - the answer while the model is still writing it
 //   - the card when the agent needs the owner: approve / question / secret / take over the screen
 //   - a clear message when a task broke or is held by a limit (with the reason)
@@ -10,9 +10,9 @@
 // The finished answer arrives in the chat itself (the server writes it there). A run that has just ended is reported to the
 // dashboard (onDone) once, so it can learn from it.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, KeyRound, Monitor, RotateCcw, Send, ShieldCheck, X } from "lucide-react";
+import { Check, KeyRound, Monitor, RotateCcw, Send, ShieldCheck, X } from "lucide-react";
 import Markdown from "@/components/Markdown";
-import { DotsPill } from "@/components/dashboard/RunBar";
+import { NeedsOkCard, StatusLine } from "@/components/dashboard/RunBar";
 import { beginActivity } from "@/lib/avatar-activity";
 import { dock } from "@/lib/dock";
 import { agentApi, isActiveRun, watchChatRuns, watchLive, type RunView } from "@/lib/agent/client";
@@ -112,18 +112,17 @@ function PendingCard({ run, busy, act }: { run: RunView; busy: boolean; act: Act
     );
   }
 
-  // approve_tool / request_approval
+  // approve_tool / request_approval: the approved "Needs your OK" card
   const args = p.args && Object.keys(p.args).length ? redactArgsJson(p.args) : ""; // never show a secret from the args on the card
   return (
-    <div className="mt-2.5 space-y-2.5">
-      <p className="text-sm text-ink">{redactSecretsInText(p.summary)}</p>
-      {args && <p className="max-h-24 overflow-y-auto break-all rounded-lg border border-line bg-bg px-2.5 py-1.5 font-mono text-[11px] text-muted">{args.slice(0, 500)}</p>}
-      {p.tainted && <p className="flex items-center gap-1.5 text-[11px] text-amber-400"><AlertTriangle size={12} aria-hidden="true" />This action came after untrusted content (a web page, mail or file). Check it carefully.</p>}
-      <div className="flex flex-wrap gap-2">
-        <button className={btnMain} disabled={busy} onClick={() => void reply({ reply: "approve" })}><Check size={13} aria-hidden="true" />Approve</button>
-        <button className={btnSoft} disabled={busy} onClick={() => void reply({ reply: "deny" })}><X size={13} aria-hidden="true" />Deny</button>
-      </div>
-    </div>
+    <NeedsOkCard
+      title={redactSecretsInText(p.summary)}
+      detail={args ? args.slice(0, 500) : redactSecretsInText(p.summary)}
+      warn={p.tainted ? "This action came after untrusted content (a web page, mail or file). Check it carefully." : undefined}
+      busy={busy}
+      onApprove={() => void reply({ reply: "approve" })}
+      onDecline={() => void reply({ reply: "deny" })}
+    />
   );
 }
 
@@ -133,7 +132,7 @@ export default function AgentDock({ uid, chatId, onDone, onWorkingChange }: {
   onWorkingChange?: (working: boolean, stop: (() => void) | null) => void;
 }) {
   const [runs, setRuns] = useState<RunView[]>([]);
-  const [now, setNow] = useState(0); // set after mount: hydration-safe first render
+  const [now, setNow] = useState(() => Date.now());
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [stoppedIds, setStoppedIds] = useState<string[]>([]); // Stop shows at once, server winds down behind it
   const [live, setLive] = useState<{ text: string; round: number } | null>(null);
@@ -267,7 +266,7 @@ export default function AgentDock({ uid, chatId, onDone, onWorkingChange }: {
 
   return (
     <div ref={rootRef} className="rb-in scroll-mb-6 pt-4" role="status" aria-live="polite">
-      {showPill && <DotsPill />}
+      {showPill && <StatusLine label={live?.text ? "Writing the answer…" : "Working on it…"} />}
 
       {working && live?.text && (
         <div className="mt-2 max-h-52 overflow-y-auto rounded-xl border border-line bg-bg px-3 py-2 text-sm text-ink"><Markdown text={live.text} /></div>
