@@ -20,7 +20,7 @@ const { setupAutoUpdate } = require("./lib/auto-update");
 const { ensureWindowsShortcuts } = require("./lib/shortcuts");
 const { createDive } = require("./lib/dive-main");
 
-let win = null, tray = null, server = null, quitting = false;
+let win = null, tray = null, server = null, quitting = false, updater = null;
 // Old Windows GPU drivers black-screen Electron when a second window (the
 // Google sign-in popup) opens, then the whole app vanishes to the desktop
 // (Prince's video, 27 Dec night). Software rendering is plenty for chat.
@@ -251,6 +251,11 @@ function registerBridge() {
   ipcMain.handle("venus:chatgptSignIn", () => ({ ok: false, fallback: true, error: "ChatGPT sign-in is not available in this build yet. Use an API key, or sign in on the website." }));
   ipcMain.handle("venus:chatgptCancel", () => ({ ok: true }));
   ipcMain.handle("venus:openAgents", () => ({ ok: false, error: "Local coding agents are not available in this build yet." }));
+  // Settings Update button (Prince 30 Dec): check / status / restart-install.
+  const own = (e) => Boolean(win && !win.isDestroyed() && e.sender === win.webContents);
+  ipcMain.handle("venus:updateState", (e) => (own(e) && updater ? updater.state() : { status: "unavailable" }));
+  ipcMain.handle("venus:checkUpdate", async (e) => (own(e) && updater ? updater.check() : { status: "unavailable" }));
+  ipcMain.handle("venus:installUpdate", (e) => (own(e) && updater ? updater.install() : { ok: false }));
   // Venus Dive: venus:startDive + venus:setDiveAuth (own page only) and
   // dive:* (overlay window only). Click opens the pill and runs.
   dive.register(ipcMain, (e) => Boolean(win && !win.isDestroyed() && e.sender === win.webContents));
@@ -445,7 +450,9 @@ if (!gotLock) {
     log(`AgenticVenus desktop starting, platform=${process.platform}, packaged=${app.isPackaged}`);
     try { app.setAppUserModelId("app.agenticvenus.desktop"); } catch {}
     ensureWindowsShortcuts(app, shell, log);
-    setupAutoUpdate(app, log);
+    updater = setupAutoUpdate(app, log, (st) => {
+      if (win && !win.isDestroyed()) win.webContents.send("venus:updateStatus", st);
+    });
     registerBridge();
     registerMediaPermissions();
     dive.registerShortcut();

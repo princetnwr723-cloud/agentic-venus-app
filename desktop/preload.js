@@ -46,5 +46,10 @@ if (ownPage) contextBridge.exposeInMainWorld("venusDesktop", {
     anonKey: String(auth.anonKey || "").slice(0, 1024),
   } : null),
   // In-chat dive finished/stopped: { chatId, text } summary for the chat.
+  // Settings Update button: check now, live status, restart & install.
+  updateState: () => ipcRenderer.invoke("venus:updateState"),
+  checkUpdate: () => ipcRenderer.invoke("venus:checkUpdate"),
+  installUpdate: () => ipcRenderer.invoke("venus:installUpdate"),
+  onUpdateStatus: (cb) => ipcRenderer.on("venus:updateStatus", (_e, st) => cb(st)),
   onDiveSummary: (cb) => ipcRenderer.on("venus:diveSummary", (_e, ev) => cb(ev)),
 });

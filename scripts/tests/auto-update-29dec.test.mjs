@@ -4,12 +4,12 @@ import fs from "node:fs";
 
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
 
-test("auto updater is automatic, no installer button", () => {
+test("auto updater is automatic, plus Settings button on demand (30 Dec)", () => {
   const src = read("desktop/lib/auto-update.js");
   assert.match(src, /autoDownload = true/);
   assert.match(src, /autoInstallOnAppQuit = true/);
   assert.match(src, /checkForUpdates/);
-  assert.doesNotMatch(src, /quitAndInstall\(\)/); // never forces mid-work restart
+  assert.match(src, /quitAndInstall\(false, true\)/); // only from the Settings button, never mid-work
 });
 
 test("desktop package publishes to GitHub releases, one-click NSIS", () => {
@@ -21,7 +21,7 @@ test("desktop package publishes to GitHub releases, one-click NSIS", () => {
 });
 
 test("main wires auto update and version matches", () => {
-  assert.match(read("desktop/local-main.js"), /setupAutoUpdate\(app, log\)/);
+  assert.match(read("desktop/local-main.js"), /setupAutoUpdate\(app, log,/);
   const pkg = JSON.parse(read("desktop/package.json"));
   assert.ok(read("lib/build-version.ts").includes(`"${pkg.version}"`));
 });

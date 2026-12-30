@@ -424,6 +424,18 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
   );
 }
 
+
+/** A rich card that could not be drawn: one calm line, never raw JSON/code
+ *  on screen (Prince photo 30 Dec: "vmap could not draw" + JSON text). */
+function CardFallback({ what }: { what: string }) {
+  return (
+    <div className="my-2 flex items-center gap-2 rounded-xl border border-line bg-panel px-4 py-3 text-[13px] text-faint" role="note">
+      <ImageOff size={15} className="shrink-0" />
+      <span>{what} could not be drawn here. The details are in the reply below — ask me and I will show it again.</span>
+    </div>
+  );
+}
+
 function Drawing({ what }: { what: string }) {
   return (
     <div className="my-2 flex h-20 items-center justify-center rounded-lg border border-line bg-bg text-xs text-faint">
@@ -435,27 +447,27 @@ function Drawing({ what }: { what: string }) {
 function FenceBlock({ lang, code, closed }: { lang: string; code: string; closed: boolean }) {
   if (lang === "vmap") {
     if (!closed) return <VMapSkeleton kind="map" />;
-    return <VMapCard code={code} fallback={<CodeBlock code={code} lang="vmap (could not draw)" />} />;
+    return <VMapCard code={code} fallback={<CardFallback what="The map" />} />;
   }
   if (lang === "vleads") {
     if (!closed) return <VMapSkeleton kind="leads" />;
-    return <VLeadsCard code={code} fallback={<CodeBlock code={code} lang="vleads (could not draw)" />} />;
+    return <VLeadsCard code={code} fallback={<CardFallback what="The lead map" />} />;
   }
   if (lang === "vshop") {
     if (!closed) return <VShopSkeleton />;
-    return <VShopCard code={code} fallback={<CodeBlock code={code} lang="vshop (could not draw)" />} />;
+    return <VShopCard code={code} fallback={<CardFallback what="The product card" />} />;
   }
   if (lang === "vhandoff") {
     if (!closed) return <Drawing what="Preparing your link…" />;
-    return <VHandoffCard code={code} fallback={<CodeBlock code={code} lang="vhandoff (could not draw)" />} />;
+    return <VHandoffCard code={code} fallback={<CardFallback what="The link card" />} />;
   }
   if (lang === "vcal") {
     if (!closed) return <Drawing what="Building calendar…" />;
-    return <VCalendarCard code={code} fallback={<CodeBlock code={code} lang="vcal (could not draw)" />} />;
+    return <VCalendarCard code={code} fallback={<CardFallback what="The calendar" />} />;
   }
   if (RICH_LANGS.has(lang)) {
     if (!closed) return <Drawing what={RICH_LOADING[lang] ?? "Building…"} />;
-    return <RichFence lang={lang} code={code} fallback={<CodeBlock code={code} lang={`${lang} (could not draw)`} />} />;
+    return <RichFence lang={lang} code={code} fallback={<CardFallback what="This card" />} />;
   }
   if (lang === "chart") {
     if (!closed) return <Drawing what="Drawing chart…" />;
@@ -463,7 +475,7 @@ function FenceBlock({ lang, code, closed }: { lang: string; code: string; closed
       const spec = normChart(JSON.parse(code));
       if (spec) return <ChartView spec={spec} />;
     } catch { /* shown as code below */ }
-    return <CodeBlock code={code} lang="chart (could not draw)" />;
+    return <CardFallback what="The chart" />;
   }
   if (lang === "mermaid" || lang === "diagram" || lang === "flow" || lang === "flowchart") {
     if (!closed) return <Drawing what="Drawing diagram…" />;

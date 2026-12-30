@@ -37,13 +37,13 @@ export type LeadsData = {
 export function normLeads(raw: any): LeadsData | null {
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.leads)) return null;
   const rows: Lead[] = raw.leads
-    .filter((l: any) => l && str(l.name) && okGeo(l.lat, l.lon))
+    .filter((l: any) => l && str(l.name ?? l.title) && okGeo(l.lat ?? l.latitude, l.lon ?? l.lng ?? l.longitude))
     .slice(0, 20)
     .map((l: any) => {
       const soc: Socials = {};
       for (const k of ["facebook", "instagram", "linkedin", "twitter", "youtube"] as const) { const u = web(l.soc?.[k]); if (u) soc[k] = u; }
       const base: LeadRow = {
-        name: str(l.name, 100), lat: Number(l.lat), lon: Number(l.lon),
+        name: str(l.name ?? l.title, 100), lat: Number(l.lat ?? l.latitude), lon: Number(l.lon ?? l.lng ?? l.longitude),
         distM: Number.isFinite(Number(l.distM)) ? Math.round(Number(l.distM)) : undefined,
         address: str(l.address, 120) || undefined, phone: tel(l.phone), website: web(l.website), email: mail(l.email), about: str(l.about, 200) || undefined,
         cat: str(l.cat, 24) || undefined, hours: str(l.hours, 60) || undefined, viaWeb: l.viaWeb === true ? true : undefined,
@@ -54,10 +54,10 @@ export function normLeads(raw: any): LeadsData | null {
       return { ...base, score };
     });
   if (!rows.length) return null;
-  const c = raw.center && okGeo(raw.center.lat, raw.center.lon) ? { name: str(raw.center.name, 60) || "Search centre", lat: Number(raw.center.lat), lon: Number(raw.center.lon) } : undefined;
+  const c = raw.center && okGeo(raw.center.lat ?? raw.center.latitude, raw.center.lon ?? raw.center.lng ?? raw.center.longitude) ? { name: str(raw.center.name ?? raw.query, 60) || "Search centre", lat: Number(raw.center.lat ?? raw.center.latitude), lon: Number(raw.center.lon ?? raw.center.lng ?? raw.center.longitude) } : undefined;
   const radiusM = Number(raw.radiusM);
   return {
-    title: str(raw.title, 90) || "Leads", rows, center: c,
+    title: str(raw.title ?? raw.query, 90) || "Leads", rows, center: c,
     radiusM: c && Number.isFinite(radiusM) && radiusM > 0 ? Math.min(50_000, radiusM) : undefined,
     scanned: Number.isFinite(Number(raw.scanned)) ? Math.round(Number(raw.scanned)) : undefined,
     labels: Array.isArray(raw.labels) ? raw.labels.map((x: unknown) => str(x, 24)).filter(Boolean).slice(0, 4) : undefined,

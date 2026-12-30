@@ -18,21 +18,34 @@ const View = dynamic(() => import("./VMapView"), {
 const str = (v: unknown, n = 120) => String(v ?? "").trim().slice(0, n);
 const ok = (lat: unknown, lon: unknown) => Number.isFinite(Number(lat)) && Number.isFinite(Number(lon)) && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lon)) <= 180;
 
+const lonOf = (m: any) => m?.lon ?? m?.lng ?? m?.long ?? m?.longitude;
+const latOf = (m: any) => m?.lat ?? m?.latitude;
+
 export function normVMap(raw: any): VMapSpec | null {
   if (!raw || typeof raw !== "object") return null;
-  const markers: VMapMarker[] = (Array.isArray(raw.markers) ? raw.markers : [])
-    .filter((m: any) => m && ok(m.lat, m.lon))
+  // The model sometimes writes its own map JSON instead of copying the
+  // tool block (Prince photo 30 Dec: {query, center:{lat,lng}, leads:[...]}
+  // drew as raw code). Accept every sane shape, never show raw JSON.
+  const rows = [raw.markers, raw.leads, raw.places, raw.results, raw.items, raw.pins]
+    .find((a) => Array.isArray(a) && a.length) ?? [];
+  const markers: VMapMarker[] = rows
+    .filter((m: any) => m && ok(latOf(m), lonOf(m)))
     .slice(0, 20)
     .map((m: any) => ({
-      name: str(m.name, 80) || "Place", lat: Number(m.lat), lon: Number(m.lon), note: str(m.note, 120) || undefined,
+      name: str(m.name ?? m.title ?? m.label, 80) || "Place", lat: Number(latOf(m)), lon: Number(lonOf(m)),
+      note: str(m.note ?? m.address ?? m.city ?? m.category ?? m.cat, 120) || undefined,
       role: m.role === "center" || m.role === "start" || m.role === "end" ? m.role : undefined,
     }));
+  const centre = raw.center ?? raw.centre;
+  if (centre && ok(latOf(centre), lonOf(centre)) && !markers.some((m) => m.role === "center")) {
+    markers.unshift({ name: str(centre.name ?? raw.query ?? raw.title, 80) || "Search centre", lat: Number(latOf(centre)), lon: Number(lonOf(centre)), role: "center" });
+  }
   const rc = raw.route && Array.isArray(raw.route.coords) ? raw.route.coords : [];
   const coords = rc.filter((c: any) => Array.isArray(c) && ok(c[0], c[1])).slice(0, 400).map((c: any): [number, number] => [Number(c[0]), Number(c[1])]);
   const route = coords.length > 1 ? { coords, km: Number(raw.route.km) || 0, min: Number(raw.route.min) || 0, mode: str(raw.route.mode, 12) } : undefined;
   if (!markers.length && !route) return null;
   const radiusM = Number(raw.radiusM);
-  return { title: str(raw.title, 90) || "Map", markers, route, radiusM: Number.isFinite(radiusM) && radiusM > 0 ? Math.min(50_000, radiusM) : undefined };
+  return { title: str(raw.title ?? raw.query, 90) || "Map", markers, route, radiusM: Number.isFinite(radiusM) && radiusM > 0 ? Math.min(50_000, radiusM) : undefined };
 }
 
 const mins = (m: number) => (m < 60 ? `${Math.max(1, Math.round(m))} min` : `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`);

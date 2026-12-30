@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import {
   Activity, Archive, Bell, ChevronLeft, ChevronRight, CreditCard, Hand, HelpCircle, Keyboard,
   KeyRound, Layers, LayoutGrid, LogOut, MessageCircle, Paintbrush, Plug, Search,
-  Mail, SlidersHorizontal, Smartphone, Trash2, User, Video, Wallet, X,
+  Download, Mail, RefreshCw, SlidersHorizontal, Smartphone, Trash2, User, Video, Wallet, X,
 } from "lucide-react";
 import AboutModal from "@/components/dashboard/AboutModal";
 import VenusDiveLogo from "@/components/VenusDiveLogo";
@@ -21,6 +21,7 @@ import { machineCostForSize, machineCostPerHourUsd, machineLabel, planById } fro
 import type { Chat } from "@/lib/chats";
 import { isNativeShell } from "@/lib/app-home";
 import { toast } from "@/lib/toast";
+import { BUILD_LABEL, BUILD_VERSION } from "@/lib/build-version";
 
 export type SettingsSection = "general" | "notifications" | "account" | "appearance" | "usage" | "plans" | "wallet" | "keys" | "workspaces" | "tools" | "shortcuts" | "downloads" | "archived" | "email";
 
@@ -136,6 +137,74 @@ function PlanCard({ onUpgrade }: { onUpgrade: () => void }) {
       <div className="mt-6 border-t border-line/70 pt-5">
         <button type="button" onClick={onUpgrade} className="press text-[17px] font-medium text-[#0a84ff] hover:underline">
           {plan.id === "max" ? "View plans" : "Upgrade"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+
+type UpdateState = { status?: string; version?: string | null; percent?: number | null; current?: string | null };
+type UpdateBridge = {
+  isDesktop?: boolean;
+  updateState?: () => Promise<UpdateState>;
+  checkUpdate?: () => Promise<UpdateState>;
+  installUpdate?: () => Promise<{ ok?: boolean }>;
+  onUpdateStatus?: (cb: (st: UpdateState) => void) => void;
+};
+
+/** Settings Update button (Prince 30 Dec): automatic update was not
+ *  reaching him, so one tap checks, downloads and restarts into the
+ *  new version. On phone/web it just shows the version honestly. */
+function UpdateCard() {
+  const [st, setSt] = useState<UpdateState>({ status: "idle" });
+  const bridge = () => (window as unknown as { venusDesktop?: UpdateBridge }).venusDesktop;
+  useEffect(() => {
+    const b = bridge();
+    if (!b?.isDesktop) { setSt({ status: "web" }); return; }
+    b.updateState?.().then((v) => v && setSt(v)).catch(() => {});
+    b.onUpdateStatus?.((v) => v && setSt(v));
+  }, []);
+  const status = st.status ?? "idle";
+  const busy = status === "checking" || status === "downloading";
+  const line =
+    status === "checking" ? "Checking for a new version…"
+    : status === "downloading" ? `Downloading${st.version ? ` ${st.version}` : ""}${st.percent != null ? ` · ${st.percent}%` : ""}…`
+    : status === "ready" ? `Version ${st.version ?? ""} is ready. Restart to update.`
+    : status === "uptodate" ? "You are on the latest version."
+    : status === "error" ? "Could not check right now. Check your internet and tap again."
+    : status === "web" ? "Updates come with the desktop app. This is the version you are on."
+    : status === "dev" || status === "unavailable" ? "Update check is not available in this build."
+    : "Tap to check for a new version.";
+  const tap = async () => {
+    const b = bridge();
+    if (!b?.isDesktop) return;
+    if (status === "ready") { await b.installUpdate?.().catch(() => {}); return; }
+    setSt((cur) => ({ ...cur, status: "checking" }));
+    const v = await b.checkUpdate?.().catch(() => null);
+    if (v) setSt(v);
+  };
+  return (
+    <section aria-label="App update" className="rounded-[26px] bg-panel2 px-6 py-6">
+      <div className="flex items-center gap-3">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-line/50 text-ink">
+          {status === "ready" ? <Download size={21} /> : <RefreshCw size={21} className={busy ? "animate-spin" : ""} />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[19px] font-medium text-ink">App update</h2>
+          <p className="text-[15px] text-muted">{BUILD_LABEL}</p>
+        </div>
+      </div>
+      <p className="mt-3 text-[15px] text-muted" role="status">{line}</p>
+      {status === "downloading" && st.percent != null && (
+        <div className="mt-3 h-[9px] overflow-hidden rounded-full bg-line/60" role="progressbar" aria-valuenow={st.percent} aria-valuemin={0} aria-valuemax={100} aria-label="Update download">
+          <div className="h-full rounded-full bg-[#3fc9ae] transition-all" style={{ width: `${st.percent}%` }} />
+        </div>
+      )}
+      <div className="mt-5 border-t border-line/70 pt-5">
+        <button type="button" onClick={tap} disabled={busy || status === "web"}
+          className="press rounded-full bg-[#3fc9ae] px-5 py-2.5 text-[15px] font-semibold text-[#06231d] disabled:opacity-50">
+          {status === "ready" ? "Restart & update" : busy ? "Please wait…" : `Check for update · v${BUILD_VERSION}`}
         </button>
       </div>
     </section>
@@ -262,6 +331,9 @@ export default function SettingsModal({
 
               <div className="mt-5">
                 <PlanCard onUpgrade={() => setView("plans")} />
+              </div>
+              <div className="mt-5">
+                <UpdateCard />
               </div>
 
               {groups.length === 0 && <p className="px-2 py-10 text-center text-[15px] text-muted">Nothing matches “{q}”.</p>}
