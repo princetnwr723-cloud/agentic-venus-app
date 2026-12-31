@@ -21,7 +21,7 @@ test("typing does not re-render the whole dashboard (memo + stable callbacks)", 
     "components/dashboard/ChatThread.tsx",
     "components/dashboard/ChatHeader.tsx",
     "components/dashboard/ModelPicker.tsx",
-    "components/dashboard/InChatDive.tsx",
+    "components/dashboard/VenusHarness.tsx",
     "components/dashboard/CallButton.tsx",
   ]) {
     assert.match(read(f), /export default memo\(/, f);
@@ -40,10 +40,9 @@ test("model selector search stays instant (deferred filter, capped list)", () =>
   assert.match(src, /slice\(0, 60\)/);
 });
 
-test("dive button reads the freshest draft at tap time, not via props", () => {
-  const dive = read("components/dashboard/InChatDive.tsx");
-  assert.match(dive, /getDraft \? getDraft\(\) : draft/);
-  assert.match(dive, /liveContextRef\.current = getContext \? getContext\(\) : context/);
+test("harness button reads the freshest draft at tap time, not via props", () => {
+  const harness = read("components/dashboard/VenusHarness.tsx");
+  assert.match(harness, /getDraft\(\)\.trim\(\)/);
   const composer = read("components/dashboard/ChatComposer.tsx");
-  assert.match(composer, /getContext=\{getDiveContext\} getDraft=\{getDraft\}/);
+  assert.match(composer, /getDraft=\{getDraft\}/);
 });

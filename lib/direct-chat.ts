@@ -267,6 +267,8 @@ export type DirectChatInput = {
   /** Set when provider is a person's own "Add custom" endpoint. */
   custom?: DirectCustom;
   fetchImpl?: FetchImpl; signal?: AbortSignal; retryDelayMs?: number;
+  /** Venus Harness: use exactly the chat model, never a backup model. */
+  exactModel?: boolean;
 };
 
 /**
@@ -314,7 +316,7 @@ async function directChatOnce(input: DirectChatInput, model: string): Promise<st
  * message still gets a reply. Returns the reply text.
  */
 export async function directChat(input: DirectChatInput): Promise<string> {
-  const models = fallbackModels(input.provider, input.model);
+  const models = input.exactModel ? [input.model] : fallbackModels(input.provider, input.model);
   let lastErr: unknown;
   for (const model of models) {
     for (let attempt = 0; attempt < 2; attempt++) {

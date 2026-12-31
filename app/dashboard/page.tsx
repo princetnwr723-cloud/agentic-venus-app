@@ -13,7 +13,6 @@ import { useAuth } from "@/lib/auth-context";
 import { useKeys, type SavedLogin } from "@/lib/keys-context";
 import { announce, fetchAccess } from "@/lib/billing-client";
 import { groupFullMessage, groupMaxFor } from "@/lib/plan-limits";
-import { diveContextFromChat } from "@/lib/in-chat-dive-core";
 import { readChatsCache, writeChatsCache, withTimeoutRetry } from "@/lib/chat-cache";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { lastActivity, listChats, createChat, appendChatMessages, deleteChatThread, reactToMessage, updateChatModel, updateChatArchived, updateChatPc, updateChatThreads, updateChatWorkspace, deleteChat, updateGroupChat, type Chat, type ChatMessage, type ThreadMeta } from "@/lib/chats";
@@ -2564,7 +2563,7 @@ export default function DashboardPage() {
       const system =
         `You are ${chat.agentName}, an AI teammate working inside AgenticVenus. Be direct and useful, and focus on getting real work done for the person you're talking to.` +
         brainPrompt(brainOf(chat.id), text) + planNote + MEMORY_PROMPT + toolPrompt(fr.narrow(specs)) + extraSystem + extraRepo + strategyNote + SUGGEST_PROMPT + ARTIFACT_PROMPT + powerPrompt(power) +
-        (isAppShell() ? "\n\nAPP NOTE: You are in the AgenticVenus app (phone or installed home-screen app), on the owner's own key. Connected-app tools (Composio, 2,500 tools), meetings, channels and MCP tools in your tool list really run from here through the postman — use them, and never claim a result before the tool returns it. Browser/click/file work uses the cloud computer. Venus Dive does not run in this app; if asked, say so plainly in one line (it lives in the Windows/Mac desktop app)." : "");
+        (isAppShell() ? "\n\nAPP NOTE: You are in the AgenticVenus app (phone or installed home-screen app), on the owner's own key. Connected-app tools (Composio, 2,500 tools), meetings, channels and MCP tools in your tool list really run from here through the postman — use them, and never claim a result before the tool returns it. Browser/click/file work uses the cloud computer. Venus Harness local-folder work runs only when the user chooses Harness in the chat box on the Windows/Mac desktop app." : "");
       const base = chatsRef.current.find((c) => c.id === chat.id)?.messages ?? [];
       const at = uniqueMessageTimes(base, [{ at: Date.now() }])[0].at;
       placeholderAt = at;
@@ -2820,11 +2819,10 @@ export default function DashboardPage() {
   const stableGetToken = useStableCallback(() => (user ? user.getIdToken() : Promise.resolve("")));
   // group header members: same array identity while the group is unchanged,
   // so the memoised header does not re-render on every keystroke
-  const stableDiveSummary = useStableCallback((text: string) => {
+  const stableHarnessSummary = useStableCallback((text: string) => {
     const id = activeIdRef.current;
     if (id) appendMessages(id, [{ role: "assistant", content: text, at: Date.now() }]);
   });
-  const diveMembersCache = useRef<{ key: string; value: Array<{ id: string; name: string }> | undefined }>({ key: "", value: undefined });
   const groupMembersCache = useRef<{ key: string; value: Array<{ id: string; color: AvatarColor; name: string }> | undefined }>({ key: "", value: undefined });
 
   if (authLoading || !user) return <LoadingScreen />;
@@ -2839,14 +2837,6 @@ export default function DashboardPage() {
       groupMembersCache.current = { key, value: activeMembers.map((m) => ({ id: m.id, color: avatarFor(m.id, m.agentColor), name: m.agentName })) };
     }
     return groupMembersCache.current.value;
-  })();
-  const composerDiveMembers = (() => {
-    if (!activeGroup) return undefined;
-    const key = activeMembers.map((m) => `${m.id}:${m.agentName}`).join("|");
-    if (diveMembersCache.current.key !== key) {
-      diveMembersCache.current = { key, value: activeMembers.map((m) => ({ id: m.id, name: m.agentName })) };
-    }
-    return diveMembersCache.current.value;
   })();
   const pcChat = activeGroup
     ? activeMembers.find((m) => m.id === pcMemberId) ?? activeMembers.find((m) => sessions[m.id]?.running) ?? activeMembers[0] ?? activeChat
@@ -2948,10 +2938,8 @@ export default function DashboardPage() {
                       mentionables={mentionables} onMention={(token, id) => { pickedRef.current[token] = id; }}
                       replyTo={replyTo} onClearReply={() => setReplyTo(null)}
                       chatId={activeChat.id} autoMode={autoMode} onToggleAuto={stableToggleAuto}
-                      diveContext={diveContextFromChat({ agentName: activeChat.agentName, messages: activeChat.messages, draft })}
-                      diveMembers={composerDiveMembers}
-                      onDiveSummary={stableDiveSummary}
-                      diveModel={powerModel(power, activeChat.provider, activeChat.model)} diveProvider={activeChat.provider}
+                      onHarnessSummary={stableHarnessSummary}
+                      harnessModel={activeChat.model} harnessProvider={activeChat.provider}
                       modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={stableModelChange} power={power} onPowerChange={stablePowerChange} />}
                     />
                   </NewChatScreen>
@@ -3017,10 +3005,8 @@ export default function DashboardPage() {
                     mentionables={mentionables} onMention={(token, id) => { pickedRef.current[token] = id; }}
                     replyTo={replyTo} onClearReply={() => setReplyTo(null)}
                     chatId={activeChat.id} autoMode={autoMode} onToggleAuto={stableToggleAuto}
-                    diveContext={diveContextFromChat({ agentName: activeChat.agentName, messages: activeChat.messages, draft })}
-                    diveMembers={composerDiveMembers}
-                    onDiveSummary={stableDiveSummary}
-                    diveModel={powerModel(power, activeChat.provider, activeChat.model)} diveProvider={activeChat.provider}
+                    onHarnessSummary={stableHarnessSummary}
+                    harnessModel={activeChat.model} harnessProvider={activeChat.provider}
                     modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={stableModelChange} power={power} onPowerChange={stablePowerChange} />}
                   />
                 </>

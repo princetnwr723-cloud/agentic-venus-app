@@ -7,7 +7,7 @@ const sections = readFileSync("components/settings/sections.tsx", "utf8");
 const billing = readFileSync("lib/access-map.ts", "utf8"); // pure mapping used by billing-client
 
 test("settings home matches the reference sheet structure", () => {
-  for (const label of ["Settings", "Connectors", "Devices", "Wallet", "Secure credentials store", "Permissions", "Messaging channels", "Notifications", "Appearance", "Venus Dive", "Meetings", "Help", "Sign out", "Delete account"])
+  for (const label of ["Settings", "Connectors", "Devices", "Wallet", "Secure credentials store", "Permissions", "Messaging channels", "Notifications", "Appearance", "Meetings", "Help", "Sign out", "Delete account"])
     assert.ok(modal.includes(`label: "${label}"`) || modal.includes(`>${label}<`), `missing row ${label}`);
   assert.match(modal, /rounded-\[26px\] bg-panel2/); // grouped rounded cards
   assert.match(modal, /ChevronRight/);

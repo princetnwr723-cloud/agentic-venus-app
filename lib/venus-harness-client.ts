@@ -1,0 +1,283 @@
+"use client";
+// Venus Harness model loop (Prince, 31 Dec). This runs ONLY when the person
+// chooses Harness in the chat box. It uses exactly the chat's provider/model
+// and the person's own key. Local file/terminal/Git actions go through the
+// desktop bridge; the main process enforces folder, secret and permission
+// rules. Normal chat never enters this loop.
+import { directChat, type DirectCustom, type DirectMsg } from "@/lib/direct-chat";
+import type { ProviderId } from "@/lib/providers";
+
+export type HarnessMode = "manual" | "accept-edits" | "plan" | "auto";
+export type HarnessStep = {
+  id: string;
+  label: string;
+  detail?: string;
+  status: "working" | "done" | "error" | "waiting";
+  at: number;
+};
+export type HarnessApproval = {
+  tool: string;
+  args: Record<string, unknown>;
+  reason: string;
+};
+export type HarnessWorkspace = {
+  ok: boolean;
+  chosen?: boolean;
+  trusted?: boolean;
+  root?: string;
+  name?: string;
+  fileCount?: number;
+  topFiles?: string[];
+  rules?: Record<string, string>;
+  scripts?: Record<string, string>;
+  git?: { repository: boolean; branch?: string; status?: string };
+  skills?: Array<{ name: string; path: string }>;
+  agents?: Array<{ name: string; path: string }>;
+  memory?: string[];
+  error?: string;
+};
+export type HarnessBridge = {
+  harnessChooseFolder: (chatId: string) => Promise<HarnessWorkspace>;
+  harnessTrust: (chatId: string, root: string) => Promise<HarnessWorkspace>;
+  harnessInfo: (chatId: string) => Promise<HarnessWorkspace>;
+  harnessTool: (chatId: string, tool: string, args: Record<string, unknown>, opts: { approved?: boolean; mode: HarnessMode }) => Promise<Record<string, any>>;
+  harnessStop: (chatId: string) => Promise<{ ok: boolean; stopped?: boolean }>;
+};
+
+export function harnessBridge(): HarnessBridge | null {
+  if (typeof window === "undefined") return null;
+  const bridge = (window as unknown as { venusDesktop?: Partial<HarnessBridge> }).venusDesktop;
+  if (!bridge?.harnessChooseFolder || !bridge.harnessTool) return null;
+  return bridge as HarnessBridge;
+}
+
+const TOOL_GUIDE = `
+TOOLS — reply with exactly ONE JSON object, no markdown, no extra text:
+{"type":"tool","tool":"search_text","args":{"query":"login","pattern":"src/**/*.ts"},"reason":"Find the login code"}
+or finish:
+{"type":"final","text":"What changed, tests run, and anything left for the user."}
+
+Available tools:
+- workspace_info {}
+- list_files {pattern?, limit?}
+- search_text {query, pattern?, caseSensitive?}
+- read_file {path, startLine?, endLine?}
+- write_file {path, content}
+- edit_file {path, oldText, newText, replaceAll?}  // oldText must match exactly and uniquely
+- apply_patch {operations:[{type:"create"|"update",path,content}|{type:"edit",path,oldText,newText}|{type:"delete",path}]}
+- delete_file {path}
+- run_command {command, timeoutMs?}
+- git_status {}
+- git_diff {path?}
+- git_commit {message}       // only when the user asked for a commit; approval is required
+- git_push {branch?}         // only when the user asked to push; approval is required
+- git_worktree {name}        // parallel isolated copy + branch; approval is required
+- memory_list {}, memory_read {name}, memory_write {name, content}
+- skill_list {}, skill_read {name}
+- agent_list {}, agent_read {name}
+- delegate {task, role?}     // one read-only subagent; returns a summary
+- delegate_many {tasks:[{task, role?}]} // up to 3 read-only subagents in parallel
+- checkpoint_restore {}      // undo files changed by this harness run
+
+Rules:
+- Inspect before editing. Search first, read only the needed files/ranges.
+- Follow AGENTS.md / CLAUDE.md and project skills when relevant.
+- Make the smallest correct change. Preserve existing design and behaviour.
+- After editing, run the relevant test/build/lint command. If it fails, read the error, fix the cause, and run it again.
+- Never read or print secrets. Protected files are blocked by the harness.
+- Never commit or push unless the user explicitly asked.
+- Do not claim success before a tool result proves it.
+- In plan mode, only inspect and finish with a concrete plan.
+`;
+
+function parseModelJson(raw: string): Record<string, any> | null {
+  const text = String(raw ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  try { return JSON.parse(text); } catch {}
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try { return JSON.parse(text.slice(start, end + 1)); } catch {}
+  }
+  return null;
+}
+
+function compact(value: unknown, max = 14_000): string {
+  let text: string;
+  try { text = typeof value === "string" ? value : JSON.stringify(value, null, 2); }
+  catch { text = String(value); }
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.floor(max * 0.72))}\n…trimmed…\n${text.slice(-Math.floor(max * 0.28))}`;
+}
+
+function stepLabel(tool: string, args: Record<string, unknown>): string {
+  const path = typeof args.path === "string" ? args.path : "";
+  const command = typeof args.command === "string" ? args.command : "";
+  switch (tool) {
+    case "workspace_info": return "Exploring workspace";
+    case "list_files": return "Listing files";
+    case "search_text": return `Searching for “${String(args.query ?? "")}”`;
+    case "read_file": return `Reading ${path}`;
+    case "write_file": return `Writing ${path}`;
+    case "edit_file": return `Editing ${path}`;
+    case "apply_patch": return "Applying patch";
+    case "delete_file": return `Deleting ${path}`;
+    case "run_command": return `Running ${command}`;
+    case "git_status": return "Checking Git status";
+    case "git_diff": return "Reviewing diff";
+    case "git_commit": return "Creating commit";
+    case "git_push": return "Pushing branch";
+    case "git_worktree": return "Creating worktree";
+    case "delegate": return "Subagent exploring";
+    case "delegate_many": return "Subagents exploring in parallel";
+    case "memory_write": return "Saving project memory";
+    case "skill_read": return `Reading skill ${String(args.name ?? "")}`;
+    case "agent_read": return `Reading agent ${String(args.name ?? "")}`;
+    case "checkpoint_restore": return "Restoring checkpoint";
+    default: return tool.replace(/_/g, " ");
+  }
+}
+
+export type RunHarnessInput = {
+  chatId: string;
+  task: string;
+  provider: ProviderId;
+  model: string;
+  apiKey: string;
+  custom?: DirectCustom;
+  workspace: HarnessWorkspace;
+  mode: HarnessMode;
+  signal?: AbortSignal;
+  onStep: (step: HarnessStep) => void;
+  askApproval: (approval: HarnessApproval) => Promise<boolean>;
+};
+
+export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: string; changed: string[] }> {
+  const bridge = harnessBridge();
+  if (!bridge) throw new Error("Venus Harness runs in the AgenticVenus PC app. Open this chat on your computer to use a local folder.");
+  if (!input.apiKey) throw new Error("No API key is saved for this chat's model. Add your key in Settings, then run Venus Harness again.");
+
+  const changed = new Set<string>();
+  let stepSeq = 0;
+  const emit = (label: string, status: HarnessStep["status"], detail?: string) => {
+    const step = { id: `h-${++stepSeq}`, label, detail, status, at: Date.now() };
+    input.onStep(step);
+    return step.id;
+  };
+  const finishStep = (id: string, label: string, ok: boolean, detail?: string) => {
+    input.onStep({ id, label, detail, status: ok ? "done" : "error", at: Date.now() });
+  };
+
+  const runLoop = async (
+    task: string,
+    opts: { readOnly: boolean; maxSteps: number; role?: string },
+  ): Promise<string> => {
+    const rules = Object.entries(input.workspace.rules ?? {})
+      .map(([name, text]) => `--- ${name} ---\n${text.slice(0, 24_000)}`)
+      .join("\n\n");
+    const system = [
+      "You are Venus Harness, AgenticVenus's local coding agent. You work inside the user's chosen folder on their PC, like Claude Code and Codex, with AgenticVenus chat, approvals, memory, skills, subagents, hooks, checkpoints and worktrees around you.",
+      `Workspace: ${input.workspace.name ?? "folder"} (${input.workspace.fileCount ?? 0} visible files). Git: ${input.workspace.git?.repository ? `branch ${input.workspace.git.branch || "detached"}` : "not a Git repository"}.`,
+      `Mode: ${opts.readOnly ? "read-only subagent" : input.mode}. Model: exactly the chat model (${input.model}).`,
+      input.workspace.skills?.length ? `Project skills: ${input.workspace.skills.map((s) => s.name).join(", ")}` : "",
+      input.workspace.agents?.length ? `Project agents: ${input.workspace.agents.map((a) => a.name).join(", ")}` : "",
+      input.workspace.scripts && Object.keys(input.workspace.scripts).length
+        ? `Package scripts: ${Object.entries(input.workspace.scripts).map(([k, v]) => `${k}: ${v}`).join("; ")}`
+        : "",
+      rules,
+      TOOL_GUIDE,
+      opts.role ? `Your subagent role: ${opts.role}` : "",
+    ].filter(Boolean).join("\n\n");
+
+    const messages: DirectMsg[] = [
+      { role: "system", content: system },
+      { role: "user", content: task },
+    ];
+
+    for (let i = 0; i < opts.maxSteps; i++) {
+      if (input.signal?.aborted) throw new Error("Venus Harness stopped.");
+      const raw = await directChat({
+        provider: input.provider,
+        apiKey: input.apiKey,
+        model: input.model,
+        custom: input.custom,
+        exactModel: true,
+        signal: input.signal,
+        messages,
+      });
+      const parsed = parseModelJson(raw);
+      if (!parsed) {
+        messages.push({ role: "assistant", content: raw.slice(0, 4000) });
+        messages.push({ role: "user", content: "Reply again with exactly one JSON object: a tool call or a final answer. No markdown." });
+        continue;
+      }
+      if (parsed.type === "final") return String(parsed.text ?? "Done.").trim() || "Done.";
+      if (parsed.type !== "tool" || typeof parsed.tool !== "string") {
+        messages.push({ role: "assistant", content: compact(parsed, 4000) });
+        messages.push({ role: "user", content: "That was not a valid tool call. Reply with exactly one JSON tool object or a final object." });
+        continue;
+      }
+
+      const tool = parsed.tool;
+      const args = parsed.args && typeof parsed.args === "object" ? parsed.args as Record<string, unknown> : {};
+      const reason = String(parsed.reason ?? "");
+      const label = stepLabel(tool, args);
+      const stepId = emit(label, "working", reason || undefined);
+
+      let result: Record<string, any>;
+      try {
+        if (tool === "delegate" || tool === "delegate_many") {
+          if (opts.readOnly) {
+            result = { ok: false, error: "Subagents cannot delegate further." };
+          } else {
+            const tasks = tool === "delegate"
+              ? [{ task: String(args.task ?? ""), role: String(args.role ?? "explorer") }]
+              : (Array.isArray(args.tasks) ? args.tasks.slice(0, 3) : []).map((t: any) => ({
+                  task: String(t?.task ?? ""), role: String(t?.role ?? "explorer"),
+                }));
+            const summaries = await Promise.all(tasks.map(async (t) => ({
+              role: t.role,
+              summary: await runLoop(t.task, { readOnly: true, maxSteps: 14, role: t.role }),
+            })));
+            result = { ok: true, summaries };
+          }
+        } else {
+          const mode: HarnessMode = opts.readOnly ? "plan" : input.mode;
+          result = await bridge.harnessTool(input.chatId, tool, args, { mode });
+          if (result?.needsApproval) {
+            input.onStep({ id: stepId, label, detail: "Needs your OK", status: "waiting", at: Date.now() });
+            const approved = await input.askApproval({ tool, args, reason });
+            if (!approved) {
+              result = { ok: false, denied: true, error: "The user did not approve this step. Choose a safer path or finish explaining what is blocked." };
+            } else {
+              result = await bridge.harnessTool(input.chatId, tool, args, { mode, approved: true });
+            }
+          }
+        }
+      } catch (e) {
+        result = { ok: false, error: e instanceof Error ? e.message : "That step failed." };
+      }
+
+      if (result?.changed && typeof result.path === "string") changed.add(result.path);
+      if (Array.isArray(result?.changed)) for (const p of result.changed) if (typeof p === "string") changed.add(p);
+      finishStep(stepId, label, Boolean(result?.ok), result?.ok ? undefined : String(result?.error ?? result?.stderr ?? "Step failed").slice(0, 300));
+
+      messages.push({ role: "assistant", content: compact(parsed, 6000) });
+      messages.push({
+        role: "user",
+        content: `Tool result for ${tool}:\n${compact(result)}\n\nContinue. Reply with exactly one JSON tool object or a final object.`,
+      });
+      // Context compaction: keep system + task + the newest tool exchanges.
+      if (messages.length > 42) {
+        const head = messages.slice(0, 2);
+        const tail = messages.slice(-28);
+        messages.splice(0, messages.length, ...head,
+          { role: "user", content: "(Earlier harness steps were compacted. Continue from the recent tool results; inspect again if unsure.)" },
+          ...tail);
+      }
+    }
+    return "Venus Harness reached its step limit for this run. The work so far is in the folder; give the next instruction to continue.";
+  };
+
+  const text = await runLoop(input.task, { readOnly: false, maxSteps: 60 });
+  return { text, changed: [...changed] };
+}

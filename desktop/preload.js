@@ -27,6 +27,19 @@ if (ownPage) contextBridge.exposeInMainWorld("venusDesktop", {
   chatgptCancel: () => ipcRenderer.invoke("venus:chatgptCancel"),
   // Opens the app's own local "Coding agents" window. It takes no input: the page cannot start any tool itself.
   openAgents: () => ipcRenderer.invoke("venus:openAgents"),
+  // Venus Harness: local folder coding, only after the person chooses
+  // Harness in the chat box and trusts a folder. Main validates every call.
+  harnessChooseFolder: (chatId) => ipcRenderer.invoke("venus:harnessChooseFolder", String(chatId || "").slice(0, 160)),
+  harnessTrust: (chatId, root) => ipcRenderer.invoke("venus:harnessTrust", String(chatId || "").slice(0, 160), String(root || "").slice(0, 2000)),
+  harnessInfo: (chatId) => ipcRenderer.invoke("venus:harnessInfo", String(chatId || "").slice(0, 160)),
+  harnessTool: (chatId, tool, args, opts) => ipcRenderer.invoke("venus:harnessTool", {
+    chatId: String(chatId || "").slice(0, 160),
+    tool: String(tool || "").slice(0, 80),
+    args: args && typeof args === "object" ? args : {},
+    approved: Boolean(opts && opts.approved),
+    mode: ["manual", "accept-edits", "plan", "auto"].includes(opts && opts.mode) ? opts.mode : "manual",
+  }),
+  harnessStop: (chatId) => ipcRenderer.invoke("venus:harnessStop", String(chatId || "").slice(0, 160)),
   // Venus Dive: minimises this window and drops the pill at the top-centre.
   // In-chat dive passes the same agent + recent chat context so the pill is the
   // same agent with the same task; main re-validates and caps every field.

@@ -10,7 +10,7 @@
 // older copy in the tray), we wait up to 3 minutes, restart by ourselves
 // if it dies, and every failure is written to a log file. Retry really
 // restarts the server — it never sends the window to a dead page.
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, ipcMain, screen, session, desktopCapturer, globalShortcut, systemPreferences } = require("electron");
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, ipcMain, screen, session, desktopCapturer, globalShortcut, systemPreferences, dialog } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const net = require("net");
@@ -19,6 +19,7 @@ const { spawn } = require("child_process");
 const { setupAutoUpdate } = require("./lib/auto-update");
 const { ensureWindowsShortcuts } = require("./lib/shortcuts");
 const { createDive } = require("./lib/dive-main");
+const { VenusHarness } = require("./lib/venus-harness");
 
 let win = null, tray = null, server = null, quitting = false, updater = null;
 // Old Windows GPU drivers black-screen Electron when a second window (the
@@ -69,6 +70,16 @@ function log(msg) {
 // Venus Dive engine (overlay pill + live capture + executor). The page
 // pushes its Firebase ID token + public Supabase config in memory only
 // (venus:setDiveAuth); steps go to the Supabase postman, never /api.
+let harness = null;
+function getHarness() {
+  if (!harness) {
+    harness = new VenusHarness({
+      stateFile: path.join(app.getPath("userData"), "venus-harness-state.json"),
+      log,
+    });
+  }
+  return harness;
+}
 const dive = createDive({
   BrowserWindow, screen, shell, desktopCapturer, globalShortcut, systemPreferences,
   getMainWindow: () => win, log,
@@ -256,8 +267,54 @@ function registerBridge() {
   ipcMain.handle("venus:updateState", (e) => (own(e) && updater ? updater.state() : { status: "unavailable" }));
   ipcMain.handle("venus:checkUpdate", async (e) => (own(e) && updater ? updater.check() : { status: "unavailable" }));
   ipcMain.handle("venus:installUpdate", (e) => (own(e) && updater ? updater.install() : { ok: false }));
-  // Venus Dive: venus:startDive + venus:setDiveAuth (own page only) and
-  // dive:* (overlay window only). Click opens the pill and runs.
+  // Venus Harness (Prince, 31 Dec): local folder coding from the chat box.
+  // Own page only; folder trust + every tool rule live in lib/venus-harness.js.
+  ipcMain.handle("venus:harnessChooseFolder", async (e, chatId) => {
+    if (!own(e)) return { ok: false, error: "Venus Harness is available in the AgenticVenus app window." };
+    const picked = await dialog.showOpenDialog(win, {
+      title: "Choose a folder for Venus Harness",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (picked.canceled || !picked.filePaths?.[0]) return getHarness().info(String(chatId || "main"));
+    try {
+      return await getHarness().setSession(String(chatId || "main"), picked.filePaths[0]);
+    } catch (err) {
+      return { ok: false, error: err?.message || "That folder could not be opened." };
+    }
+  });
+  ipcMain.handle("venus:harnessTrust", async (e, chatId, root) => {
+    if (!own(e)) return { ok: false, error: "Venus Harness is available in the AgenticVenus app window." };
+    try {
+      const h = getHarness();
+      const trustedRoot = h.trust(String(root || ""));
+      return await h.setSession(String(chatId || "main"), trustedRoot);
+    } catch (err) {
+      return { ok: false, error: err?.message || "That folder could not be trusted." };
+    }
+  });
+  ipcMain.handle("venus:harnessInfo", async (e, chatId) => {
+    if (!own(e)) return { ok: false, chosen: false, trusted: false };
+    try { return await getHarness().info(String(chatId || "main")); }
+    catch (err) { return { ok: false, chosen: false, trusted: false, error: err?.message || "Workspace could not be read." }; }
+  });
+  ipcMain.handle("venus:harnessTool", async (e, payload) => {
+    if (!own(e)) return { ok: false, error: "Venus Harness is available in the AgenticVenus app window." };
+    const p = payload && typeof payload === "object" ? payload : {};
+    try {
+      return await getHarness().tool(String(p.chatId || "main"), String(p.tool || ""), p.args || {}, {
+        approved: Boolean(p.approved),
+        mode: ["manual", "accept-edits", "plan", "auto"].includes(p.mode) ? p.mode : "manual",
+      });
+    } catch (err) {
+      return { ok: false, error: err?.message || "Venus Harness could not finish that step." };
+    }
+  });
+  ipcMain.handle("venus:harnessStop", (e, chatId) => {
+    if (!own(e)) return { ok: false };
+    return getHarness().stop(String(chatId || "main"));
+  });
+  // Venus Dive engine stays dormant: Prince removed its button on 31 Dec and
+  // replaced it with Venus Harness in the chat box.
   dive.register(ipcMain, (e) => Boolean(win && !win.isDestroyed() && e.sender === win.webContents));
 }
 // The window must fit the screen it opens on. A fixed 1440x900 window on a
@@ -455,7 +512,6 @@ if (!gotLock) {
     });
     registerBridge();
     registerMediaPermissions();
-    dive.registerShortcut();
     openMain();
     void boot();
     try {
@@ -464,7 +520,6 @@ if (!gotLock) {
       tray.setToolTip("AgenticVenus");
       tray.setContextMenu(Menu.buildFromTemplate([
         { label: "Open AgenticVenus", click: openMain },
-        { label: "Venus Dive", click: () => dive.startDive(null) },
         { label: "Quit", click: () => { quitting = true; app.quit(); } },
       ]));
       tray.on("click", openMain);

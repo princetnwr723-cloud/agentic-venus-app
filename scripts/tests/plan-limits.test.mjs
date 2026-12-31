@@ -151,9 +151,9 @@ test("in-chat dive state transitions, phone rule, context and summary", () => {
 });
 
 test("wiring: composer button, server enforcement, simple trial copy kept", () => {
-  assert.match(read("components/dashboard/ChatComposer.tsx"), /InChatDive/);
-  assert.match(read("components/dashboard/InChatDive.tsx"), /getDisplayMedia/);
-  assert.match(read("components/dashboard/InChatDive.tsx"), /STOP/);
+  // Prince 31 Dec: Dive button removed, Venus Harness chosen in chat box.
+  assert.match(read("components/dashboard/ChatComposer.tsx"), /VenusHarness/);
+  assert.doesNotMatch(read("components/dashboard/ChatComposer.tsx"), /InChatDive/);
   assert.match(read("lib/billing-server.ts"), /meterDiveStep/);
   assert.match(read("lib/billing-server.ts"), /assertCloudBrowserSlot/);
   assert.match(read("app/api/venus-dive/step/route.ts"), /bucket/);

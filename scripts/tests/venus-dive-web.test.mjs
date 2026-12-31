@@ -45,17 +45,10 @@ test("logo assets exist: blue glossy cloud blob, letter V point down, two ring e
   assert.doesNotMatch(comp, /#ff6fae|#6d5cff/i);
 });
 
-test("sidebar: Venus Dive rail icon, logo + PC badge, bridge then page", () => {
+test("sidebar: Venus Dive button removed (Prince 31 Dec), Harness lives in chat box", () => {
   const sb = read("components/dashboard/Sidebar.tsx");
-  const dive = sb.indexOf("Venus Dive");
-  assert.ok(dive > -1, "Venus Dive rail entry exists");
-  assert.match(sb, /VenusDiveLogo/);
-  assert.match(sb, /vs-rail-pc">PC</);
-  assert.doesNotMatch(sb, /PC\/Android|native-venus-dive/, "Venus Dive is PC-only");
-  assert.match(sb, /venusDesktop/);
-  assert.match(sb, /startDive/);
-  assert.match(sb, /router\.push\("\/venus-dive"\)/);
-  assert.match(sb, /vs-rail-btn press/, "rail button design");
+  assert.doesNotMatch(sb, /startVenusDive|aria-label="Venus Dive/);
+  assert.match(read("components/dashboard/ChatComposer.tsx"), /VenusHarness/);
 });
 
 test("landing: nav + hero Venus Dive entry with logo, linking to /venus-dive", () => {

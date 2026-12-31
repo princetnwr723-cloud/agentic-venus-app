@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { MAX_ATTACH_FILES, badgeOf, humanSize, shortName, type Attachment, type AttachKind } from "@/lib/attachments";
 import CallButton from "@/components/dashboard/CallButton";
-import InChatDive from "@/components/dashboard/InChatDive";
+import VenusHarness from "@/components/dashboard/VenusHarness";
 import BotAvatar from "@/components/BotAvatar";
 import type { AvatarColor } from "@/lib/bots";
 import { useAuth } from "@/lib/auth-context";
@@ -155,7 +155,7 @@ function StopButton({ onStop }: { onStop: () => void }) {
 export default function ChatComposer({
   draft, setDraft, onSubmit, sending, agentName, attach, onPickFiles, onRemoveAttach,
   mentionables, onMention, replyTo, onClearReply, chatId, autoMode, onToggleAuto, modelSlot, variant = "dock",
-  diveContext, diveMembers, onDiveSummary, diveModel, diveProvider, working, onStop,
+  onHarnessSummary, harnessModel, harnessProvider, working, onStop,
 }: {
   draft: string; setDraft: (v: string) => void; onSubmit: (e: React.FormEvent) => void; sending: boolean; agentName: string;
   attach: Attachment[]; onPickFiles: (f: File[]) => void; onRemoveAttach: (id: string) => void;
@@ -170,15 +170,11 @@ export default function ChatComposer({
   modelSlot?: React.ReactNode;
   /** "hero" = the big box of a brand-new chat, "dock" = the box under a running conversation. */
   variant?: "hero" | "dock";
-  /** In-chat Venus Dive: recent transcript context for the same agent. */
-  diveContext?: string;
-  /** Group chat members the dive can run as. */
-  diveMembers?: Array<{ id: string; name: string }>;
-  /** Called with the short English summary when a dive finishes/stops. */
-  onDiveSummary?: (text: string) => void;
-  /** Chat ka chuna model/provider — Venus Dive isi se chalega (29 Dec). */
-  diveModel?: string;
-  diveProvider?: string;
+  /** Called with the short English summary when Venus Harness finishes/stops. */
+  onHarnessSummary?: (text: string) => void;
+  /** Chat ka chuna model/provider — Venus Harness isi se chalega (31 Dec). */
+  harnessModel?: string;
+  harnessProvider?: string;
   /** The agent is working on this chat: the round button becomes the blue square stop button
       (typing a new message still brings the send arrow back, so a follow-up can be sent). */
   working?: boolean;
@@ -193,12 +189,10 @@ export default function ChatComposer({
   onTemplates?: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
-  // Smooth (31 Dec): the dive button reads the freshest draft/context at tap
-  // time through these refs, so typing does not re-render it.
+  // Smooth (31 Dec): the Harness button reads the freshest draft at tap
+  // time through this ref, so typing does not re-render it.
   const draftRef = useRef(draft); draftRef.current = draft;
-  const diveContextRef = useRef(diveContext); diveContextRef.current = diveContext;
   const getDraft = useCallback(() => draftRef.current, []);
-  const getDiveContext = useCallback(() => diveContextRef.current ?? "", []);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const plusRef = useRef<HTMLDivElement>(null);
   const [caret, setCaret] = useState(0);
@@ -575,12 +569,11 @@ export default function ChatComposer({
 
             <span className="min-w-2 flex-1" />
 
-            {chatId && onDiveSummary && (
-              <InChatDive
-                agentName={agentName} chatId={chatId}
-                context="" draft="" getContext={getDiveContext} getDraft={getDraft}
-                members={diveMembers} onSummary={onDiveSummary}
-                model={diveModel} provider={diveProvider}
+            {chatId && (
+              <VenusHarness
+                agentName={agentName} chatId={chatId} getDraft={getDraft}
+                model={harnessModel} provider={harnessProvider}
+                onSummary={onHarnessSummary}
               />
             )}
 

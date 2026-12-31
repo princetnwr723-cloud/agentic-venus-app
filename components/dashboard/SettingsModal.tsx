@@ -11,7 +11,6 @@ import {
   Download, Mail, RefreshCw, SlidersHorizontal, Smartphone, Trash2, User, Video, Wallet, X,
 } from "lucide-react";
 import AboutModal from "@/components/dashboard/AboutModal";
-import VenusDiveLogo from "@/components/VenusDiveLogo";
 import KeysSection from "@/components/settings/KeysSection";
 import CoworkerEmailCard from "@/components/dashboard/CoworkerEmailCard";
 import { AccountSection, AppearanceSection, DownloadsSection, GeneralSection, PlansSection, ToolsSection, UsageSection } from "@/components/settings/sections";
@@ -38,7 +37,7 @@ type RowDef = {
   words: string;
   section?: SettingsSection;
   href?: string;
-  action?: "venus-dive" | "meetings" | "sign-out";
+  action?: "meetings" | "sign-out";
   danger?: boolean;
 };
 
@@ -57,7 +56,6 @@ const GROUPS: RowDef[][] = [
   [
     { label: "Notifications", icon: icon(Bell), words: "alerts sound push phone browser reply buddy", section: "notifications" },
     { label: "Appearance", icon: icon(Paintbrush), words: "theme dark light accent buddy size colour color", section: "appearance" },
-    { label: "Venus Dive", icon: <VenusDiveLogo size={27} />, words: "pc computer control voice live mic video windows mac overlay", action: "venus-dive" },
     { label: "Meetings", icon: icon(Video), words: "meet zoom teams join notes transcript calendar", action: "meetings" },
   ],
   [
@@ -266,21 +264,6 @@ function SettingsModalInner({
       onClose();
       window.setTimeout(() => window.dispatchEvent(new CustomEvent("venus:open-autopilot", { detail: "meetings" })), 120);
       return;
-    }
-    if (r.action === "venus-dive") {
-      if (isNativeShell()) { toast("Venus Dive is for Windows and Mac. Open AgenticVenus on a computer to use it — it does not run on the phone."); return; }
-      onClose();
-      const bridge = (window as unknown as { venusDesktop?: { startDive?: () => unknown } }).venusDesktop;
-      if (typeof bridge?.startDive === "function") {
-        try {
-          const started = bridge.startDive();
-          if (started && typeof (started as Promise<unknown>).catch === "function") {
-            (started as Promise<unknown>).catch(() => router.push("/venus-dive"));
-          }
-          return;
-        } catch { /* fall through to the page */ }
-      }
-      router.push("/venus-dive");
     }
   };
 

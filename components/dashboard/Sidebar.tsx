@@ -20,7 +20,6 @@ import {
   GripVertical, SquarePen, Store, Users, Workflow, Zap, type LucideIcon,
 } from "lucide-react";
 import BotAvatar from "@/components/BotAvatar";
-import VenusDiveLogo from "@/components/VenusDiveLogo";
 import "@/components/dashboard/workspace.css";
 import { byRecent, lastActivity, type Chat } from "@/lib/chats";
 import { PRESET_AGENTS, type AvatarColor } from "@/lib/bots";
@@ -490,7 +489,6 @@ function Sidebar({
 
   const view = useWorkspaceView();
   const mounted = useMounted();
-  const nativeApp = mounted && isNativeShell(); // Venus Dive is Windows/Mac only: no rail button on the phone
   const navigate = (href: string) => {
     closeMenus();
     closeDrawer();
@@ -502,24 +500,6 @@ function Sidebar({
     else router.push(href); // a real page (plans, docs…): go there, never blank the workspace
   };
 
-  // Venus Dive is PC-only: inside the desktop app the bridge opens the
-  // overlay on this PC; on the web (or if the bridge fails) the page shows
-  // the demo + download.
-  const startVenusDive = () => {
-    closeMenus();
-    closeDrawer();
-    const bridge = (window as unknown as { venusDesktop?: { startDive?: () => unknown } }).venusDesktop;
-    if (typeof bridge?.startDive === "function") {
-      try {
-        const started = bridge.startDive();
-        if (started && typeof (started as Promise<unknown>).catch === "function") {
-          (started as Promise<unknown>).catch(() => router.push("/venus-dive"));
-        }
-        return;
-      } catch { /* fall through to the page */ }
-    }
-    router.push("/venus-dive");
-  };
 
   const railItems = RAIL_ITEMS.filter((i) => i.key === "chat" || pins.includes(i.key));
   const isOn = (item: RailItem) => view === item.key;
@@ -672,12 +652,6 @@ function Sidebar({
 
           <div className="vs-rail-spacer" />
 
-          {!nativeApp && (
-          <button type="button" onClick={startVenusDive} aria-label="Venus Dive — give a command and watch it work on this PC" data-tip="Venus Dive" className="vs-rail-btn press">
-            <VenusDiveLogo size={25} />
-            <span className="vs-rail-pc">PC</span>
-          </button>
-          )}
           <button type="button" onClick={go(() => setHubOpen(true))} aria-label="Artifacts" data-tip="Artifacts" className="vs-rail-btn press">
             <LayoutGrid size={21} strokeWidth={1.9} />
           </button>
