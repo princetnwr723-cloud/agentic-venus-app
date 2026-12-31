@@ -168,6 +168,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
   if (!input.apiKey) throw new Error("No API key is saved for this chat's model. Add your key in Settings, then run Venus Harness again.");
 
   const changed = new Set<string>();
+  const completedSteps: string[] = [];
   let stepSeq = 0;
   const emit = (label: string, status: HarnessStep["status"], detail?: string) => {
     const step = { id: `h-${++stepSeq}`, label, detail, status, at: Date.now() };
@@ -175,15 +176,28 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
     return step.id;
   };
   const finishStep = (id: string, label: string, ok: boolean, detail?: string) => {
+    if (ok && !completedSteps.includes(label)) completedSteps.push(label);
     input.onStep({ id, label, detail, status: ok ? "done" : "error", at: Date.now() });
   };
+  const progressNote = () =>
+    `Progress saved in the folder. Done so far: ${completedSteps.slice(-12).join("; ") || "planning"}.` +
+    (changed.size ? ` Changed: ${[...changed].join(", ")}.` : "");
 
   const runLoop = async (
     task: string,
     opts: { readOnly: boolean; maxSteps: number; role?: string },
   ): Promise<string> => {
+    // Rules ride in EVERY model call of a long task. Uncapped rule files
+    // (24k chars each) made each call heavy and helped trigger the busy
+    // 503s Prince saw on every long task (31 Dec night) — cap the total.
+    let rulesBudget = 16_000;
     const rules = Object.entries(input.workspace.rules ?? {})
-      .map(([name, text]) => `--- ${name} ---\n${text.slice(0, 24_000)}`)
+      .map(([name, text]) => {
+        const slice = text.slice(0, Math.min(8_000, Math.max(0, rulesBudget)));
+        rulesBudget -= slice.length;
+        return slice ? `--- ${name} ---\n${slice}` : "";
+      })
+      .filter(Boolean)
       .join("\n\n");
     const system = [
       input.workspace.scope === "pc"
@@ -211,15 +225,50 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
 
     for (let i = 0; i < opts.maxSteps; i++) {
       if (input.signal?.aborted) throw new Error("Venus Harness stopped.");
-      const raw = await directChat({
-        provider: input.provider,
-        apiKey: input.apiKey,
-        model: input.model,
-        custom: input.custom,
-        exactModel: true,
-        signal: input.signal,
-        messages,
-      });
+      // Long task, exact chat model (Prince, 31 Dec night): a busy spell
+      // (Gemini lite 503 "high demand" is the usual one) must NOT kill the
+      // task. Retry the SAME model with backoff for a few minutes, shrink
+      // the payload on each retry, and show it on the runbar as waiting —
+      // never as a dead error. No silent model swap, ever.
+      let retryStepId = "";
+      const shrinkForAttempt = (attempt: number): DirectMsg[] => {
+        if (attempt === 0) return messages;
+        const cap = attempt === 1 ? 6_000 : attempt === 2 ? 3_000 : 1_500;
+        const shrunk = messages.map((m) =>
+          m.role === "system" || m.content.length <= cap ? m : { ...m, content: compact(m.content, cap) });
+        if (attempt < 3) return shrunk;
+        const head = shrunk.slice(0, 2);
+        const tail = shrunk.slice(-12);
+        return [...head,
+          { role: "user" as const, content: `(${progressNote()} Earlier tool exchanges were compacted to lighten the request. Inspect again if unsure, then continue the task.)` },
+          ...tail];
+      };
+      let raw: string;
+      let modelOk = false;
+      try {
+        raw = await directChat({
+          provider: input.provider,
+          apiKey: input.apiKey,
+          model: input.model,
+          custom: input.custom,
+          exactModel: true,
+          signal: input.signal,
+          messages,
+          attempts: 9,
+          retryDelayMs: 2_000,
+          timeoutMs: 180_000,
+          jsonMode: true,
+          messagesForAttempt: shrinkForAttempt,
+          onRetry: ({ attempt }) => {
+            const label = "Model busy — retrying, your work is saved";
+            if (!retryStepId) retryStepId = emit(label, "working", `Retry ${attempt}`);
+            else input.onStep({ id: retryStepId, label, detail: `Retry ${attempt}`, status: "working", at: Date.now() });
+          },
+        });
+        modelOk = true;
+      } finally {
+        if (retryStepId) finishStep(retryStepId, modelOk ? "Model recovered — continuing" : "Model still busy — work saved", modelOk);
+      }
       const parsed = parseModelJson(raw);
       if (!parsed) {
         messages.push({ role: "assistant", content: raw.slice(0, 4000) });
@@ -250,10 +299,15 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
               : (Array.isArray(args.tasks) ? args.tasks.slice(0, 3) : []).map((t: any) => ({
                   task: String(t?.task ?? ""), role: String(t?.role ?? "explorer"),
                 }));
-            const summaries = await Promise.all(tasks.map(async (t) => ({
-              role: t.role,
-              summary: await runLoop(t.task, { readOnly: true, maxSteps: 14, role: t.role }),
-            })));
+            // Stagger subagent starts: three model calls in the same
+            // instant is exactly how a lite model answers 503 to all.
+            const summaries = await Promise.all(tasks.map(async (t, idx) => {
+              if (idx) await new Promise((r) => setTimeout(r, idx * 900));
+              return {
+                role: t.role,
+                summary: await runLoop(t.task, { readOnly: true, maxSteps: 14, role: t.role }),
+              };
+            }));
             result = { ok: true, summaries };
           }
         } else {
@@ -277,17 +331,17 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
       if (Array.isArray(result?.changed)) for (const p of result.changed) if (typeof p === "string") changed.add(p);
       finishStep(stepId, label, Boolean(result?.ok), result?.ok ? undefined : String(result?.error ?? result?.stderr ?? "Step failed").slice(0, 300));
 
-      messages.push({ role: "assistant", content: compact(parsed, 6000) });
+      messages.push({ role: "assistant", content: compact(parsed, 4000) });
       messages.push({
         role: "user",
-        content: `Tool result for ${tool}:\n${compact(result)}\n\nContinue. Reply with exactly one JSON tool object or a final object.`,
+        content: `Tool result for ${tool}:\n${compact(result, 8000)}\n\nContinue. Reply with exactly one JSON tool object or a final object.`,
       });
       // Context compaction: keep system + task + the newest tool exchanges.
-      if (messages.length > 42) {
+      if (messages.length > 30) {
         const head = messages.slice(0, input.history && !opts.readOnly ? 3 : 2);
-        const tail = messages.slice(-28);
+        const tail = messages.slice(-18);
         messages.splice(0, messages.length, ...head,
-          { role: "user", content: "(Earlier harness steps were compacted. Continue from the recent tool results; inspect again if unsure.)" },
+          { role: "user", content: `(${progressNote()} Earlier harness steps were compacted. Continue from the recent tool results; inspect again if unsure.)` },
           ...tail);
       }
     }
@@ -302,19 +356,37 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
   let plan: string;
   try {
     plan = await runLoop(
-      `Plan this task before doing anything. Inspect the workspace with read-only tools only — change nothing, run no commands that change anything. Then finish with a short, concrete plan in plain English: numbered steps, the files you will touch, how you will test, and anything important you will ask about before doing it (deleting, installing, network, commit, push). Keep it under 12 lines.\n\nTask: ${input.task}`,
-      { readOnly: true, maxSteps: 18 },
+      `Plan this task before doing anything. Inspect the workspace with read-only tools only (at most 6 inspection calls) — change nothing, run no commands that change anything. Then finish with a short, concrete plan in plain English: numbered steps, the files you will touch, how you will test, and anything important you will ask about before doing it (deleting, installing, network, commit, push). Keep it under 12 lines.\n\nTask: ${input.task}`,
+      { readOnly: true, maxSteps: 12 },
     );
   } catch (e) {
     finishStep(planStep, "Planning the work", false);
+    const status = (e as { status?: number })?.status;
+    const busy = status === 429 || (typeof status === "number" && status >= 500)
+      || /having trouble|limiting requests|No internet connection/.test(e instanceof Error ? e.message : "");
+    if (busy && !input.signal?.aborted)
+      throw new Error("The model stayed busy even after repeated retries, so I paused before changing anything. Say continue and I will start the same task again.");
     throw e;
   }
   finishStep(planStep, "Planned the work", true);
   if (input.signal?.aborted) throw new Error("Venus Harness stopped.");
   input.onPlan?.(plan);
-  const text = await runLoop(
+  let text: string;
+  try {
+    text = await runLoop(
     `Your plan:\n${plan}\n\nNow carry it out for this task: ${input.task}\nFollow the plan, inspect before editing, test after editing, and finish with what changed and what you verified. Ordinary edits and normal commands run without asking; important steps ask first.`,
-    { readOnly: false, maxSteps: 60 },
-  );
+      { readOnly: false, maxSteps: 60 },
+    );
+  } catch (e) {
+    const status = (e as { status?: number })?.status;
+    const busy = status === 429 || (typeof status === "number" && status >= 500)
+      || /having trouble|limiting requests|No internet connection/.test(e instanceof Error ? e.message : "");
+    if (!busy || input.signal?.aborted) throw e;
+    // Even after minutes of retries: pause with progress, never a dead
+    // error twice. The folder keeps the work; "continue" picks it up.
+    throw new Error(
+      `The model stayed busy even after repeated retries, so I paused here instead of losing the work. ${progressNote()} Say "continue" and I'll pick up from the folder exactly as it is.`,
+    );
+  }
   return { text, changed: [...changed] };
 }

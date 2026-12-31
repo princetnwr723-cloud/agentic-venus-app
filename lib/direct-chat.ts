@@ -91,7 +91,7 @@ function openAIStyleContent(m: DirectMsg) {
 /** Pure request mapping (tested with mock fetch). Throws plain English only. */
 export function buildDirectRequest(
   provider: ProviderId, apiKey: string, model: string, messages: DirectMsg[], stream = false,
-  custom?: DirectCustom,
+  custom?: DirectCustom, opts?: { jsonMode?: boolean },
 ): DirectRequest {
   const key = String(apiKey ?? "").trim();
   if (!key) throw new Error("No API key saved for this chat's model. Add your key in Settings, then try again.");
@@ -140,7 +140,12 @@ export function buildDirectRequest(
             ? [{ inline_data: { mime_type: m.image.mediaType, data: m.image.data } }, { text: m.content }]
             : [{ text: m.content }],
         })),
-        generationConfig: { maxOutputTokens: MAX_TOKENS },
+        generationConfig: {
+          maxOutputTokens: MAX_TOKENS,
+          // Venus Harness speaks one JSON object per turn; asking Gemini
+          // for JSON directly stops prose replies burning harness steps.
+          ...(opts?.jsonMode ? { responseMimeType: "application/json" } : {}),
+        },
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
       },
     };
@@ -178,6 +183,7 @@ export function buildDirectRequest(
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: {
       model, ...(stream ? { stream: true } : {}),
+      ...(opts?.jsonMode && provider === "openai" ? { response_format: { type: "json_object" } } : {}),
       messages: [...(system ? [{ role: "system" as const, content: system }] : []), ...rest].map((m) => ({ role: m.role, content: openAIStyleContent(m) })),
     },
   };
@@ -269,6 +275,17 @@ export type DirectChatInput = {
   fetchImpl?: FetchImpl; signal?: AbortSignal; retryDelayMs?: number;
   /** Venus Harness: use exactly the chat model, never a backup model. */
   exactModel?: boolean;
+  /** Long task (Venus Harness): keep retrying the SAME exact model through
+   * a busy spell (503/429/network) instead of dying on the first one.
+   * Prince, 31 Dec night: every long harness task ended with "Google
+   * (Gemini) is having trouble" — exactModel had disabled the sibling
+   * fallback AND the retry, so one 503 killed the whole task. */
+  attempts?: number;
+  onRetry?: (info: { attempt: number; delayMs: number; status?: number }) => void;
+  /** Shrink the payload on later attempts (context compaction). */
+  messagesForAttempt?: (attempt: number) => DirectMsg[];
+  jsonMode?: boolean;
+  timeoutMs?: number;
 };
 
 /**
@@ -293,21 +310,67 @@ export function fallbackModels(provider: ProviderId, model: string): string[] {
   return out;
 }
 
-type StatusError = Error & { status?: number; retryable?: boolean };
-function withStatus(e: Error, status: number): StatusError {
+type StatusError = Error & { status?: number; retryable?: boolean; retryAfterMs?: number };
+function withStatus(e: Error, status: number, retryAfterMs?: number): StatusError {
   const err = e as StatusError;
   err.status = status;
   err.retryable = status === 404 || status === 429 || status >= 500;
+  if (retryAfterMs && retryAfterMs > 0) err.retryAfterMs = Math.min(retryAfterMs, 90_000);
   return err;
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return sleep(ms).then(() => undefined);
+  if (signal.aborted) return Promise.reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve(); }, ms);
+    const onAbort = () => { clearTimeout(t); reject(Object.assign(new Error("Aborted"), { name: "AbortError" })); };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+function retryAfterMsOf(res: Response): number | undefined {
+  const raw = res.headers?.get?.("retry-after");
+  if (!raw) return undefined;
+  const secs = Number(raw);
+  if (Number.isFinite(secs)) return secs * 1000;
+  const when = Date.parse(raw);
+  return Number.isFinite(when) ? Math.max(0, when - Date.now()) : undefined;
+}
 
 async function directChatOnce(input: DirectChatInput, model: string): Promise<string> {
-  const req = buildDirectRequest(input.provider, input.apiKey, model, input.messages, false, input.custom);
-  const res = await send(req, input.fetchImpl, input.signal, input.custom);
+  const req = buildDirectRequest(input.provider, input.apiKey, model, input.messages, false, input.custom, { jsonMode: input.jsonMode });
+  // A hung provider call must not hang a long task forever: time it out
+  // and let the retry loop try again. The person's own Stop still wins.
+  let timedOut = false;
+  let signal = input.signal;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (input.timeoutMs) {
+    const ctl = new AbortController();
+    signal = ctl.signal;
+    if (input.signal) {
+      if (input.signal.aborted) ctl.abort();
+      else input.signal.addEventListener("abort", () => ctl.abort(), { once: true });
+    }
+    timer = setTimeout(() => { timedOut = true; ctl.abort(); }, input.timeoutMs);
+  }
+  let res: Response;
+  try {
+    res = await send(req, input.fetchImpl, signal, input.custom);
+  } catch (e) {
+    if (timedOut && !input.signal?.aborted)
+      throw withStatus(new Error(`${input.custom?.name ?? providerMeta(input.provider).label} is having trouble right now. Please try again in a few minutes.`), 504);
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw withStatus(directError(input.provider, res.status, data, input.apiKey, input.custom), res.status);
-  return parseDirectReply(input.provider, data).trim();
+  if (!res.ok) throw withStatus(directError(input.provider, res.status, data, input.apiKey, input.custom), res.status, retryAfterMsOf(res));
+  const text = parseDirectReply(input.provider, data).trim();
+  // An empty 200 (busy lite models do this) is a busy spell, not an answer:
+  // retry/fall back instead of handing the harness a blank turn to burn.
+  if (!text)
+    throw withStatus(new Error(`${input.custom?.name ?? providerMeta(input.provider).label} is having trouble right now. Please try again in a few minutes.`), 502);
+  return text;
 }
 
 /**
@@ -317,17 +380,31 @@ async function directChatOnce(input: DirectChatInput, model: string): Promise<st
  */
 export async function directChat(input: DirectChatInput): Promise<string> {
   const models = input.exactModel ? [input.model] : fallbackModels(input.provider, input.model);
+  const maxAttempts = Math.max(2, input.attempts ?? 2);
   let lastErr: unknown;
   for (const model of models) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        return await directChatOnce(input, model);
+        const messages = input.messagesForAttempt ? input.messagesForAttempt(attempt) : input.messages;
+        return await directChatOnce({ ...input, messages }, model);
       } catch (e) {
         lastErr = e;
         const err = e as StatusError;
         if ((e as { name?: string })?.name === "AbortError") throw e;
         const network = /No internet connection|Could not reach/.test(err?.message ?? "");
         if (!err?.retryable && !network) throw e;
+        // Long task: ride out the busy spell on the SAME exact model with
+        // backoff (2s, 4s, 8s … capped, Retry-After honoured). A refused
+        // key / missing model never reaches here (not retryable / 404
+        // stops below), so this only waits out 429/5xx/network.
+        if (input.attempts && err?.status !== 404 && attempt < maxAttempts - 1) {
+          const base = input.retryDelayMs ?? 2000;
+          const backoff = Math.min(base * 2 ** attempt, 60_000);
+          const delayMs = Math.max(backoff, err?.retryAfterMs ?? 0) + Math.floor(Math.random() * 500);
+          input.onRetry?.({ attempt: attempt + 1, delayMs, status: err?.status });
+          await sleepAbortable(delayMs, input.signal);
+          continue;
+        }
         // SPEED (30 Dec): a busy/limited/missing model goes STRAIGHT to the
         // backup model — sleeping 900ms and retrying the same busy model
         // first only made the reply feel late. Only a network blip retries

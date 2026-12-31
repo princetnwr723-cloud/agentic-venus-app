@@ -390,7 +390,7 @@ async function runTask(chatId: string, task: string) {
     void refreshWorkspace(chatId);
   } catch (e) {
     const msg = friendlyErrorText(e, "Venus Harness could not finish. Your files were not changed by this failed step.");
-    patch(chatId, { stage: "done", result: "", approval: null, note: msg });
+    patch(chatId, { stage: "done", result: "", approval: null, note: "" }); // say() below is the one copy — note duplicated it (Prince photo, 31 Dec night)
     say(chatId, "assistant", msg);
   } finally {
     runtimeOf(chatId).abort = null;
