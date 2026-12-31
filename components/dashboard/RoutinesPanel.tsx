@@ -7,10 +7,11 @@ import { getRoutine, updateRoutine, type NotifyPolicy, type Routine, type Routin
 import { approxMinutes, effectiveSchedule } from "@/lib/routines-core";
 import { describeSchedule, formatLocal, isValidTz, occurrences, pad2, validateSchedule, zonedToUtc, type Schedule } from "@/lib/schedule";
 import { friendlyErrorText } from "@/lib/friendly-error";
-import { isNativeShell } from "@/lib/app-home";
+import { isAppShell } from "@/lib/app-home";
 import { useMounted } from "@/lib/use-mounted";
 import { ROUTINE_APP_NOTE } from "@/lib/native-scheduler";
 import { syncAlwaysOnSchedule } from "@/lib/always-on-client";
+import AlwaysOnCard from "@/components/dashboard/AlwaysOnCard";
 
 export type CreateInput = {
   name: string;
@@ -137,7 +138,7 @@ export default function RoutinesPanel({
 }) {
   const { user } = useAuth();
   const mounted = useMounted();
-  const nativeApp = mounted && isNativeShell();
+  const nativeApp = mounted && isAppShell();
   const [docs, setDocs] = useState<Record<string, Routine>>({});
   const [view, setView] = useState<"list" | "form">("list");
   const [editing, setEditing] = useState<Routine | null>(null);
@@ -269,6 +270,7 @@ export default function RoutinesPanel({
           <h2 className="flex items-center gap-1.5 text-sm font-medium text-ink"><Clock size={15} /> Routines · {chatName}</h2>
           <button onClick={close} className="rounded-full p-1.5 text-muted hover:bg-panel2 hover:text-ink"><X size={18} /></button>
         </div>
+        <div className="mb-3"><AlwaysOnCard /></div>
         <p className="mb-3 text-xs leading-relaxed text-muted">Teach this agent something once, then let it repeat on a schedule: exact times in your timezone, retries, history, and approvals for anything risky.</p>
         {nativeApp && <p className="mb-3 rounded-lg border border-line bg-bg px-3 py-2 text-xs leading-relaxed text-muted">{ROUTINE_APP_NOTE}</p>}
         {note && <p className={`mb-3 rounded-lg border px-3 py-2 text-xs ${note.kind === "ok" ? "border-emerald-500/30 text-emerald-500" : "border-red-400/30 text-red-400"}`}>{note.text}</p>}

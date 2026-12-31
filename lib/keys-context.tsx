@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth-context";
 import type { ProviderId } from "@/lib/providers";
 import { MANAGED_E2B_KEY, isOwnE2bKey } from "@/lib/e2b-key";
 import { useAccess } from "@/lib/billing-client";
+import { ensureAlwaysOn } from "@/lib/always-on-client";
 import { loginSiteKey } from "@/lib/login-card-core";
 import { loadLocalKeys, clearLocalKeys } from "@/lib/local-keys";
 import {
@@ -446,6 +447,16 @@ export function KeysProvider({ children }: { children: React.ReactNode }) {
     const d = await vault({ action: "saveCredential", site, values: login, once });
     setPcCredentials((prev) => ({ ...prev, [site]: d as SavedLogin }));
   }
+
+  // Always-on is automatic (Prince, 31 Dec: no button, no switch). Once
+  // keys are loaded, seal the current provider key on the server by itself
+  // so routines and long work finish with the app closed. Silent on free
+  // plan/offline; re-runs by itself when the key or model changes.
+  useEffect(() => {
+    if (!user || loading) return;
+    const t = setTimeout(() => { void ensureAlwaysOn(apiKeys, getModelPref()); }, 1500);
+    return () => clearTimeout(t);
+  }, [user, loading, apiKeys]);
 
   return (
     <KeysContext.Provider value={{

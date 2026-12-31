@@ -18,6 +18,7 @@ export default function JobCard({ jobId }: { jobId: string }) {
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState("");
   const [error, setError] = useState("");
+  const [reviewing, setReviewing] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -65,7 +66,9 @@ export default function JobCard({ jobId }: { jobId: string }) {
 
       {waiting && job.pending && (
         <div className="mt-2.5 rounded-xl border border-gold/40 bg-bg px-3 py-2.5">
-          <p className="whitespace-pre-wrap text-xs leading-relaxed text-ink">{job.pending.summary}</p>
+          <p className="text-xs font-semibold text-ink">Needs your OK</p>
+          <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-ink">{job.pending.summary}</p>
+          <p className="mt-1 text-[11px] text-faint">This card never expires. Nothing happens until you decide.</p>
           {job.pending.kind === "ask" ? (
             <div className="mt-2 flex gap-2">
               <input
@@ -80,17 +83,24 @@ export default function JobCard({ jobId }: { jobId: string }) {
               </button>
             </div>
           ) : (
-            <div className="mt-2 flex gap-2">
+            <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" disabled={busy}
                 onClick={() => act(() => decideBackgroundJob(jobId, true))}
                 className="rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-white disabled:opacity-50">
-                Approve
+                Send it
               </button>
-              <button type="button" disabled={busy}
-                onClick={() => act(() => decideBackgroundJob(jobId, false))}
-                className="flex items-center gap-1 rounded-lg border border-line px-3.5 py-1.5 text-sm text-ink disabled:opacity-50">
-                <X size={14} /> No
-              </button>
+              {!reviewing ? (
+                <button type="button" disabled={busy} onClick={() => setReviewing(true)}
+                  className="rounded-lg border border-line px-3.5 py-1.5 text-sm text-ink disabled:opacity-50">
+                  Review first
+                </button>
+              ) : (
+                <button type="button" disabled={busy}
+                  onClick={() => act(() => decideBackgroundJob(jobId, false))}
+                  className="flex items-center gap-1 rounded-lg border border-line px-3.5 py-1.5 text-sm text-ink disabled:opacity-50">
+                  <X size={14} /> No, do not do it
+                </button>
+              )}
             </div>
           )}
         </div>

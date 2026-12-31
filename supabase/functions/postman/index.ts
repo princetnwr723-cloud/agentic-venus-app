@@ -3723,12 +3723,12 @@ export async function enableAlwaysOn(env, uid, email, input) {
   const key = str(input?.key).trim();
   if (!JOB_PROVIDERS.includes(provider))
     throw Object.assign(new Error("Always-on work needs an API key provider (like OpenAI, Anthropic or Gemini). A ChatGPT/Claude plan sign-in cannot run in the background."), { status: 400 });
-  if (!model) throw Object.assign(new Error("Pick a model first, then switch always-on on."), { status: 400 });
+  if (!model) throw Object.assign(new Error("Pick a model first."), { status: 400 });
   if (key.length < 8 || key.length > 512 || key.startsWith("vault:"))
-    throw Object.assign(new Error("Save your API key in Settings first, then switch always-on on."), { status: 400 });
+    throw Object.assign(new Error("Save your API key in Settings first."), { status: 400 });
   const p = await planOf(env, uid, email);
   if (p.plan === "free")
-    throw Object.assign(new Error("Always-on work comes with a paid plan or trial. Start a plan in Settings, then switch it on."), { status: 403 });
+    throw Object.assign(new Error("Always-on work comes with a paid plan or trial. Start a plan in Settings."), { status: 403 });
   // Sealed at once; the plain key is never stored, logged or returned.
   await sealStored(env, uid, ALWAYS_ON_KEY_NAME, key);
   await setDoc(env, optinPath(uid), { enabled: true, provider, model, at: Date.now() });
@@ -3867,7 +3867,7 @@ async function jobModelCall(provider, key, model, system, messages, image, image
       return { text, tokens: tokens || est(text), estimated: !tokens };
     }
     const url = opts.customUrl || JOB_PROVIDER_URLS[provider];
-    if (!url) throw new Error("This provider cannot run in the background. Pick another provider in Settings → Always-on.");
+    if (!url) throw new Error("This provider cannot run in the background. Pick another provider in Settings → API keys.");
     const j = await post(url, { Authorization: `Bearer ${key}` },
       { model, ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
         ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
@@ -3882,6 +3882,29 @@ async function jobModelCall(provider, key, model, system, messages, image, image
     return { text, tokens: tokens || est(text), estimated: !tokens };
   } finally { clearTimeout(timer); }
 }
+// Cloud computer queue (31 Dec): E2B Hobby allows 10 concurrent cloud PCs.
+// Beyond that a job waits in line — it never fails for being 11th. One lease
+// doc holds {uid: expiresAt}; every cloud tool call renews the holder.
+export const CLOUD_MAX_CONCURRENT = 10;
+export const CLOUD_LEASE_MS = 15 * 60_000;
+export function cloudSlotStatePure(entries, uid, now = Date.now()) {
+  const live = Object.entries(obj(entries)).filter(([, at]) => Number(at) > now);
+  const mine = live.some(([u]) => u === uid);
+  return { live: live.length, mine, ok: mine || live.length < CLOUD_MAX_CONCURRENT,
+    position: mine ? 0 : Math.max(1, live.length - CLOUD_MAX_CONCURRENT + 1) };
+}
+async function acquireCloudSlot(env, uid) {
+  if (jobDepsForTest?.toolCall) return { ok: true, position: 0 };
+  const cur = (await getDoc(env, "ops/cloudLeases").catch(() => null)) || {};
+  const now = Date.now();
+  const st = cloudSlotStatePure(cur.entries, uid, now);
+  if (!st.ok) return st;
+  const entries = Object.fromEntries(Object.entries(obj(cur.entries))
+    .filter(([, at]) => Number(at) > now));
+  entries[uid] = now + CLOUD_LEASE_MS;
+  await setDoc(env, "ops/cloudLeases", { entries, updatedAt: now }).catch(() => {});
+  return { ok: true, position: 0 };
+}
 async function jobCloudTool(env, uid, email, job, name, args, approved) {
   if (name === "cloud.command") {
     const cmd = str(args.command).slice(0, 4000);
@@ -3889,11 +3912,17 @@ async function jobCloudTool(env, uid, email, job, name, args, approved) {
     if (!approved && job.allowWrites !== true)
       return { ok: false, text: "Waiting for the user's approval.",
         needsApproval: { summary: `Run this in your cloud computer?\n${cmd.slice(0, 500)}`, risk: "write" } };
+    const slot = await acquireCloudSlot(env, uid);
+    if (!slot.ok) return { ok: false, queued: true, position: slot.position,
+      text: "Cloud computers are busy right now; this work is waiting in line and will start by itself." };
     const { exec } = await cloudExecFor(env, uid, email);
     const r = await exec(cmd, 60_000);
     return { ok: r.exitCode === 0,
       text: `exit ${r.exitCode}\n${str(r.stdout).slice(0, 6000)}${r.stderr ? `\n[stderr] ${str(r.stderr).slice(0, 1500)}` : ""}` };
   }
+  const slot = await acquireCloudSlot(env, uid);
+  if (!slot.ok) return { ok: false, queued: true, position: slot.position,
+    text: "Cloud computers are busy right now; this work is waiting in line and will start by itself." };
   const { exec, sandboxId, token } = await cloudExecFor(env, uid, email);
   if (name === "cloud.open") {
     const url = cloudAddress(args.url);
@@ -3974,7 +4003,7 @@ export async function createAlwaysOnJob(env, uid, emailIn, input) {
   const email = await emailOf(env, uid, emailIn);
   const opt = await alwaysOnOptin(env, uid);
   if (!opt.enabled)
-    throw Object.assign(new Error("Always-on is off. Switch it on in Settings → Always-on, and background work will finish even when the app is closed."), { status: 409 });
+    throw Object.assign(new Error("Background work could not start yet. Open the app once with your API key saved and it will run by itself."), { status: 409 });
   const p = await planOf(env, uid, email);
   if (p.plan === "free")
     throw Object.assign(new Error("Background work needs a paid plan or trial. Start a plan in Settings, then try again."), { status: 403 });
@@ -4140,6 +4169,13 @@ export async function runJobStep(env, uid, jobId, emailIn = "") {
         await pushToPhones(env, uid, "✋ Approval needed", clipS(r.needsApproval.summary, 140), "/dashboard", "venus_alerts");
         return { ok: true, status: "waiting_approval" };
       }
+      if (r?.queued) {
+        // 11th cloud PC: wait in line, burn no step/retry, resume by itself.
+        await save({ status: "queued", leaseUntil: Date.now() + 2 * 60_000,
+          progress: `Waiting in line for a cloud computer (position ${Number(r.position || 1)}). It will start by itself — you can close the app.` });
+        await queueHint(env, uid, Date.now() + 2 * 60_000);
+        return { ok: true, status: "queued", queued: true };
+      }
       if (r?.image) image = str(r.image);
       messages.push({ role: "user",
         content: `Tool result (${callKey.slice(0, 120)}): ${r?.ok ? "ok" : "failed"}\n${str(r?.text).slice(0, 6000)}` });
@@ -4283,12 +4319,9 @@ const publicJob = (j) => ({
   finishedAt: Number(j.finishedAt || 0), chatId: str(j.chatId),
 });
 async function handleJobs(env, req) {
-  // Launch decision (Prince, 27 Dec): no always-on server at the start.
-  // The routine-suggestion system runs on the device instead. The runner
-  // stays off unless the owner sets ALWAYS_ON_ENABLED=1 later; the cron
-  // tick is then a harmless no-op and no sealed key is accepted or used.
-  if (str(env.ALWAYS_ON_ENABLED) !== "1")
-    return json({ ok: true, enabled: false, note: "Background work is not on yet. Routines run when you open the app." });
+  // Prince (31 Dec): no switch, no button — the agent is always-on by
+  // itself. The app seals the saved key automatically; routines and long
+  // chat work finish on this runner even with the app/laptop closed.
   const b = await readJson(req), action = str(b.action || "state");
   // Cron / self-chain: shared secret, no user token. Same secret the owner
   // already set for checkout signing — no new secret to paste.

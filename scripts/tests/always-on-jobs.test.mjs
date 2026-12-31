@@ -111,7 +111,7 @@ test("opt-in: key is sealed (never plain anywhere), disable deletes it and stops
   assert.equal(store.get(`users/${UID}/alwaysJobs/${jobId}`).status, "stopped");
   await assert.rejects(
     () => createAlwaysOnJob(ENV, UID, "", { goal: "Again", chatId: "chat1" }),
-    /Always-on is off/);
+    /Background work could not start/);
   __setJobDepsForTest(null);
 });
 
@@ -261,16 +261,24 @@ test("tick: due routine becomes a background job and finishes with the app close
 
 test("route: /jobs demands sign-in or the runner secret (no fake success)", async () => {
   mockFirestore();
-  const noAuth = await handleRequest(new Request(
+  // Prince (31 Dec): no switch — always-on is on by itself, no env flag.
+  // Unauthenticated state is refused, never a fake enabled answer.
+  const off = await handleRequest(new Request(
     "https://x.supabase.co/functions/v1/postman/jobs",
     { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "state" }) }), ENV);
+  assert.equal(off.status, 401);
+  const ON = ENV;
+  const noAuth = await handleRequest(new Request(
+    "https://x.supabase.co/functions/v1/postman/jobs",
+    { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "state" }) }), ON);
   assert.equal(noAuth.status, 401);
   const tick = await handleRequest(new Request(
     "https://x.supabase.co/functions/v1/postman/jobs",
     { method: "POST", headers: { "Content-Type": "application/json",
         "x-runner-secret": ENV.ROUTINE_RUNNER_SECRET },
-      body: JSON.stringify({ action: "tick" }) }), ENV);
+      body: JSON.stringify({ action: "tick" }) }), ON);
   assert.equal(tick.status, 200);
   __setFsForTest(null);
 });

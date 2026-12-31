@@ -1,6 +1,6 @@
 // Always-on background jobs — pure helpers shared by chat card, Settings and tests.
 // The work itself runs in the Supabase postman runner (POST /jobs) only for
-// users who opted in; this file only shapes what the owner sees.
+// users with a saved key; this file only shapes what the owner sees.
 
 export type JobStatus =
   | "queued" | "running" | "waiting_approval" | "waiting_you"
@@ -52,18 +52,15 @@ export function jobProgressLine(job: PublicJob): string {
   return parts.join(" · ");
 }
 
-/** The exact opt-in wording (English UI). One card, no fine print games. */
+/** Always-on wording (English UI). No switch exists (Prince, 31 Dec):
+ * the agent is always-on by itself once an API key is saved. */
 export const ALWAYS_ON_COPY = {
   title: "Always-on agent",
-  headline: "Let your agent finish work even when the app is closed",
+  headline: "Your agent finishes work even when the app is closed",
   bullets: [
     "Routines and long tasks run in the background and the result comes to your chat with a notification.",
-    "To do that, your saved API key is stored encrypted on our server and opened only while your work runs. It is never shown, logged or shared.",
+    "Your saved API key is stored encrypted on our server and opened only while your work runs. It is never shown, logged or shared.",
     "Anything that sends, changes or deletes still asks for your approval first. The agent never pays.",
-    "Switch this off any time: the saved key is deleted from the server at once and running background work stops.",
-    "If you leave this off, everything works as today — routines run when you open the app.",
   ],
-  enable: "Switch on always-on",
-  disable: "Switch off and delete my saved key",
-  onNote: "Always-on is on. Routines and background tasks finish even with the app closed.",
+  onNote: "Always-on is on by itself. Routines and background tasks finish even with the app closed.",
 };

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useRouter } from "next/navigation";
 import {
   AlertCircle, ArrowUp, AtSign, Check, CornerUpLeft, File as FileIcon, FileArchive, FileCode2, FileSpreadsheet, FileText,
-  Film, Hand, Image as ImageIcon, LayoutDashboard, Loader2, Mic, Music, Paperclip, Plus, Presentation, UploadCloud, X, Zap,
+  Film, Hand, Image as ImageIcon, LayoutDashboard, Loader2, Mic, Moon, Music, Paperclip, Plus, Presentation, UploadCloud, X, Zap,
 } from "lucide-react";
 import { MAX_ATTACH_FILES, badgeOf, humanSize, shortName, type Attachment, type AttachKind } from "@/lib/attachments";
 import CallButton from "@/components/dashboard/CallButton";
@@ -14,6 +14,7 @@ import type { AvatarColor } from "@/lib/bots";
 import { useAuth } from "@/lib/auth-context";
 import { wantsBusinessHub } from "@/lib/business-core";
 import { friendlyErrorText } from "@/lib/friendly-error";
+import { createBackgroundJob } from "@/lib/always-on-client";
 
 export type Mentionable = { id: string; name: string; color: AvatarColor; hint: string; preview: string };
 
@@ -205,6 +206,7 @@ export default function ChatComposer({
   const [idx, setIdx] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
+  const [bgNote, setBgNote] = useState("");
   const dragDepth = useRef(0);
   const { user } = useAuth();
   const router = useRouter();
@@ -442,6 +444,28 @@ export default function ChatComposer({
                 <span className="min-w-0 flex-1"><span className="block">Use another agent</span><span className="block text-[11px] text-faint">Bring its work into this task</span></span>
               </button>
             )}
+            {chatId && (
+              <button type="button" role="menuitem" disabled={!draft.trim()}
+                onClick={async () => {
+                  const goal = draft.trim();
+                  if (!goal) return;
+                  setPlusOpen(false); setBgNote("");
+                  try {
+                    await createBackgroundJob(goal, chatId);
+                    setDraft("");
+                    setBgNote("Background work started — close the app whenever you like, the result will come here with a notification.");
+                  } catch (e) {
+                    setBgNote(friendlyErrorText(e, "Background work could not start just now."));
+                  }
+                }}
+                className="press flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-sm text-ink hover:bg-panel2 disabled:opacity-50">
+                <Moon size={17} className="text-muted" />
+                <span className="min-w-0 flex-1">
+                  <span className="block">Run in background</span>
+                  <span className="block text-[11px] text-faint">{draft.trim() ? "Long task — finishes even with the app closed" : "Type the task first, then tap this"}</span>
+                </span>
+              </button>
+            )}
             {onToggleAuto && (
               <>
                 <div className="mx-2 my-1 h-px bg-line" />
@@ -460,6 +484,7 @@ export default function ChatComposer({
           </div>
         )}
 
+        {bgNote && <p className="mb-2 px-2 text-xs leading-relaxed text-muted">{bgNote}</p>}
         {/* the message box: files + their progress, the text, and a bottom row with + / model / mic / send */}
         <div
           className={`vw-box glass-m relative overflow-hidden rounded-[26px] border bg-panel shadow-[0_10px_40px_rgba(0,0,0,0.18)] transition-[border-color,box-shadow] duration-200 ${
