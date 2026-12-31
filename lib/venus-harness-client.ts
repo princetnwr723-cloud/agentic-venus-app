@@ -20,10 +20,12 @@ export type HarnessApproval = {
   args: Record<string, unknown>;
   reason: string;
 };
+export type HarnessScope = "folder" | "pc";
 export type HarnessWorkspace = {
   ok: boolean;
   chosen?: boolean;
   trusted?: boolean;
+  scope?: HarnessScope;
   root?: string;
   name?: string;
   fileCount?: number;
@@ -38,6 +40,7 @@ export type HarnessWorkspace = {
 };
 export type HarnessBridge = {
   harnessChooseFolder: (chatId: string) => Promise<HarnessWorkspace>;
+  harnessUseWholePc?: (chatId: string) => Promise<HarnessWorkspace>;
   harnessTrust: (chatId: string, root: string) => Promise<HarnessWorkspace>;
   harnessInfo: (chatId: string) => Promise<HarnessWorkspace>;
   harnessTool: (chatId: string, tool: string, args: Record<string, unknown>, opts: { approved?: boolean; mode: HarnessMode }) => Promise<Record<string, any>>;
@@ -140,6 +143,8 @@ function stepLabel(tool: string, args: Record<string, unknown>): string {
 export type RunHarnessInput = {
   chatId: string;
   task: string;
+  /** Recent chat, so follow-ups ("now fix that too") work like normal chat. */
+  history?: string;
   provider: ProviderId;
   model: string;
   apiKey: string;
@@ -175,8 +180,10 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
       .map(([name, text]) => `--- ${name} ---\n${text.slice(0, 24_000)}`)
       .join("\n\n");
     const system = [
-      "You are Venus Harness, AgenticVenus's local coding agent. You work inside the user's chosen folder on their PC, like Claude Code and Codex, with AgenticVenus chat, approvals, memory, skills, subagents, hooks, checkpoints and worktrees around you.",
-      `Workspace: ${input.workspace.name ?? "folder"} (${input.workspace.fileCount ?? 0} visible files). Git: ${input.workspace.git?.repository ? `branch ${input.workspace.git.branch || "detached"}` : "not a Git repository"}.`,
+      input.workspace.scope === "pc"
+        ? "You are Venus Harness, AgenticVenus's local agent. The user chose whole-PC work in chat: you start in their home folder and may use absolute paths elsewhere on this PC when the task needs it, like Claude Code and Codex, with AgenticVenus chat, approvals, memory, skills, subagents, hooks and checkpoints around you. Stay out of system folders unless the task clearly needs them, and never touch secret files."
+        : "You are Venus Harness, AgenticVenus's local coding agent. You work inside the user's chosen folder on their PC, like Claude Code and Codex, with AgenticVenus chat, approvals, memory, skills, subagents, hooks, checkpoints and worktrees around you.",
+      `Workspace: ${input.workspace.scope === "pc" ? "Whole PC (starting in the home folder)" : input.workspace.name ?? "folder"} (${input.workspace.fileCount ?? 0} visible files). Git: ${input.workspace.git?.repository ? `branch ${input.workspace.git.branch || "detached"}` : "not a Git repository"}.`,
       `Mode: ${opts.readOnly ? "read-only subagent" : input.mode}. Model: exactly the chat model (${input.model}).`,
       input.workspace.skills?.length ? `Project skills: ${input.workspace.skills.map((s) => s.name).join(", ")}` : "",
       input.workspace.agents?.length ? `Project agents: ${input.workspace.agents.map((a) => a.name).join(", ")}` : "",
@@ -190,6 +197,9 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
 
     const messages: DirectMsg[] = [
       { role: "system", content: system },
+      ...(input.history && !opts.readOnly
+        ? [{ role: "user" as const, content: `Recent chat for context (the new task follows after this):\n${input.history.slice(-6000)}` }]
+        : []),
       { role: "user", content: task },
     ];
 
@@ -268,7 +278,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
       });
       // Context compaction: keep system + task + the newest tool exchanges.
       if (messages.length > 42) {
-        const head = messages.slice(0, 2);
+        const head = messages.slice(0, input.history && !opts.readOnly ? 3 : 2);
         const tail = messages.slice(-28);
         messages.splice(0, messages.length, ...head,
           { role: "user", content: "(Earlier harness steps were compacted. Continue from the recent tool results; inspect again if unsure.)" },

@@ -282,6 +282,11 @@ function registerBridge() {
       return { ok: false, error: err?.message || "That folder could not be opened." };
     }
   });
+  ipcMain.handle("venus:harnessUseWholePc", async (e, chatId) => {
+    if (!own(e)) return { ok: false, error: "Venus Harness is available in the AgenticVenus app window." };
+    try { return await getHarness().useWholePc(String(chatId || "main")); }
+    catch (err) { return { ok: false, error: err?.message || "Whole-PC work could not start." }; }
+  });
   ipcMain.handle("venus:harnessTrust", async (e, chatId, root) => {
     if (!own(e)) return { ok: false, error: "Venus Harness is available in the AgenticVenus app window." };
     try {

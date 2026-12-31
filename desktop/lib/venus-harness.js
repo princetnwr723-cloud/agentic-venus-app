@@ -7,6 +7,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const os = require("os");
 const { spawn } = require("child_process");
 
 const MAX_READ_BYTES = 240_000;
@@ -165,10 +166,11 @@ function readSmall(file, max = 32_000) {
 }
 
 class VenusHarness {
-  constructor({ stateFile, log = () => {}, platform = process.platform } = {}) {
+  constructor({ stateFile, log = () => {}, platform = process.platform, homeDir = os.homedir() } = {}) {
     this.stateFile = stateFile;
     this.log = log;
     this.platform = platform;
+    this.homeDir = homeDir;
     this.sessions = new Map(); // chatId -> { root, trustedAt, checkpointId }
     this.running = new Map(); // chatId -> child process
     this.state = stateFile ? readJsonSafe(stateFile, { trusted: {} }) : { trusted: {} };
@@ -200,12 +202,26 @@ class VenusHarness {
     this.saveState();
     return canonical;
   }
-  setSession(chatId, root) {
+  setSession(chatId, root, scope = "folder") {
     const id = cleanText(chatId || "main", 160) || "main";
     const canonical = this.canonicalRoot(root);
     const prev = this.sessions.get(id);
-    this.sessions.set(id, { root: canonical, checkpointId: prev?.root === canonical ? prev.checkpointId : null });
+    const nextScope = scope === "pc" ? "pc" : "folder";
+    this.sessions.set(id, {
+      root: canonical,
+      scope: nextScope,
+      checkpointId: prev?.root === canonical && prev?.scope === nextScope ? prev.checkpointId : null,
+    });
     return this.info(id);
+  }
+  // Prince (31 Dec): the agent asks in chat — local folder, or whole PC?
+  // Choosing whole PC is the explicit consent: work starts in the home
+  // folder, absolute paths elsewhere on this PC are allowed, secret files
+  // stay blocked and risky steps still ask. Nothing runs before the choice.
+  async useWholePc(chatId) {
+    const home = this.canonicalRoot(this.homeDir);
+    this.trust(home);
+    return this.setSession(chatId, home, "pc");
   }
   session(chatId) {
     const id = cleanText(chatId || "main", 160) || "main";
@@ -237,13 +253,16 @@ class VenusHarness {
     }
     return merged;
   }
-  resolvePath(root, rel, { allowMissing = false } = {}) {
+  resolvePath(root, rel, { allowMissing = false, scope = "folder" } = {}) {
     const raw = cleanText(rel, 2000).trim().replace(/\\/g, "/");
     if (!raw || raw.includes("\0")) throw new Error("A file path is required.");
-    if (path.isAbsolute(raw) || /^[a-z]:\//i.test(raw)) throw new Error("Use a path inside the chosen folder.");
-    const target = path.resolve(root, raw);
-    if (!isInside(root, target)) throw new Error("That path is outside the chosen folder.");
-    const relative = toPosix(path.relative(root, target));
+    const absolute = path.isAbsolute(raw) || /^[a-z]:\//i.test(raw);
+    if (absolute && scope !== "pc") throw new Error("Use a path inside the chosen folder.");
+    const target = absolute ? path.resolve(raw) : path.resolve(root, raw);
+    if (scope !== "pc" && !isInside(root, target)) throw new Error("That path is outside the chosen folder.");
+    const relative = scope === "pc" && !isInside(root, target)
+      ? toPosix(target)
+      : toPosix(path.relative(root, target));
     if (isSecretPath(relative)) throw new Error("That file is protected because it may contain secrets.");
     // Symlink guard: the real target (or its nearest existing parent) must
     // still be inside the trusted folder.
@@ -254,7 +273,8 @@ class VenusHarness {
       probe = parent;
     }
     const realProbe = fs.realpathSync(probe);
-    if (!isInside(root, realProbe)) throw new Error("That path leaves the chosen folder through a link.");
+    if (scope !== "pc" && !isInside(root, realProbe)) throw new Error("That path leaves the chosen folder through a link.");
+    if (scope === "pc" && isSecretPath(toPosix(realProbe))) throw new Error("That file is protected because it may contain secrets.");
     if (!allowMissing && !fs.existsSync(target)) throw new Error(`File not found: ${relative}`);
     return { target, relative };
   }
@@ -369,7 +389,8 @@ class VenusHarness {
     }
     return {
       ok: true, chosen: true, trusted: this.isTrusted(root), root,
-      name: path.basename(root), fileCount: files.length,
+      scope: s.scope === "pc" ? "pc" : "folder",
+      name: s.scope === "pc" ? "Whole PC" : path.basename(root), fileCount: files.length,
       topFiles: files.slice(0, 120).map((f) => f.rel),
       rules, scripts: pkg && typeof pkg.scripts === "object" ? pkg.scripts : {},
       git, skills: skills.slice(0, 100), agents: agents.slice(0, 100),
@@ -385,9 +406,9 @@ class VenusHarness {
     const manifestFile = path.join(dir, "manifest.json");
     const manifest = readJsonSafe(manifestFile, { id: session.checkpointId, createdAt: Date.now(), files: {} });
     if (Object.prototype.hasOwnProperty.call(manifest.files, relative)) return;
-    const { target } = this.resolvePath(root, relative, { allowMissing: true });
+    const { target } = this.resolvePath(root, relative, { allowMissing: true, scope: session.scope });
     const exists = fs.existsSync(target) && fs.statSync(target).isFile();
-    manifest.files[relative] = { existed: exists, savedAs: exists ? sha(relative) : null };
+    manifest.files[relative] = { existed: exists, savedAs: exists ? sha(relative) : null, target };
     if (exists) {
       fs.mkdirSync(dir, { recursive: true });
       fs.copyFileSync(target, path.join(dir, sha(relative)));
@@ -459,6 +480,8 @@ class VenusHarness {
     return result;
   }
   async execute(chatId, root, name, input) {
+    const scope = this.sessions.get(chatId)?.scope === "pc" ? "pc" : "folder";
+    const rp = (rel, opts = {}) => this.resolvePath(root, rel, { ...opts, scope });
     switch (name) {
       case "workspace_info": return this.info(chatId);
       case "list_files": {
@@ -493,7 +516,7 @@ class VenusHarness {
         return { ok: true, hits, count: hits.length };
       }
       case "read_file": {
-        const { target, relative } = this.resolvePath(root, input.path);
+        const { target, relative } = rp(input.path);
         const st = fs.statSync(target);
         if (!st.isFile()) return { ok: false, error: "That path is a folder, not a file." };
         if (st.size > 5_000_000) return { ok: false, error: "That file is too large to read safely." };
@@ -509,14 +532,14 @@ class VenusHarness {
       case "write_file": {
         const content = String(input.content ?? "");
         if (Buffer.byteLength(content) > MAX_WRITE_BYTES) return { ok: false, error: "That file content is too large." };
-        const { target, relative } = this.resolvePath(root, input.path, { allowMissing: true });
+        const { target, relative } = rp(input.path, { allowMissing: true });
         this.checkpoint(chatId, root, relative);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, content, "utf8");
         return { ok: true, path: relative, bytes: Buffer.byteLength(content), changed: true };
       }
       case "edit_file": {
-        const { target, relative } = this.resolvePath(root, input.path);
+        const { target, relative } = rp(input.path);
         const oldText = String(input.oldText ?? "");
         const newText = String(input.newText ?? "");
         if (!oldText) return { ok: false, error: "edit_file needs the exact oldText." };
@@ -554,7 +577,7 @@ class VenusHarness {
         return { ok: true, changed, count: changed.length };
       }
       case "delete_file": {
-        const { target, relative } = this.resolvePath(root, input.path);
+        const { target, relative } = rp(input.path);
         if (!fs.statSync(target).isFile()) return { ok: false, error: "Only files can be deleted here." };
         this.checkpoint(chatId, root, relative);
         fs.unlinkSync(target);
@@ -579,12 +602,12 @@ class VenusHarness {
       case "git_diff": {
         const args = ["diff", "--stat"];
         if (input.path) {
-          const { relative } = this.resolvePath(root, input.path, { allowMissing: true });
+          const { relative } = rp(input.path, { allowMissing: true });
           args.push("--", relative);
         }
         const stat = await this.git(root, args);
         const diffArgs = ["diff", "--no-ext-diff", "--unified=3"];
-        if (input.path) diffArgs.push("--", this.resolvePath(root, input.path, { allowMissing: true }).relative);
+        if (input.path) diffArgs.push("--", rp(input.path, { allowMissing: true }).relative);
         const diff = await this.git(root, diffArgs, 60_000);
         return { ok: diff.ok, stat: stat.stdout, diff: scrubSecrets(diff.stdout).slice(0, 80_000), stderr: diff.stderr };
       }
@@ -653,7 +676,9 @@ class VenusHarness {
         if (!manifest?.files) return { ok: false, error: "Checkpoint not found." };
         const restored = [];
         for (const [relative, meta] of Object.entries(manifest.files)) {
-          const { target } = this.resolvePath(root, relative, { allowMissing: true });
+          const { target } = meta.target && scope === "pc"
+            ? rp(meta.target, { allowMissing: true })
+            : rp(relative, { allowMissing: true });
           if (meta.existed) {
             fs.mkdirSync(path.dirname(target), { recursive: true });
             fs.copyFileSync(path.join(dir, meta.savedAs), target);

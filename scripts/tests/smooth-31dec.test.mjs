@@ -40,9 +40,12 @@ test("model selector search stays instant (deferred filter, capped list)", () =>
   assert.match(src, /slice\(0, 60\)/);
 });
 
-test("harness button reads the freshest draft at tap time, not via props", () => {
+test("harness chat flow does not re-render on typing (per-chat store)", () => {
   const harness = read("components/dashboard/VenusHarness.tsx");
-  assert.match(harness, /getDraft\(\)\.trim\(\)/);
+  assert.match(harness, /useSyncExternalStore/);
+  assert.match(harness, /submitHarnessTask/);
   const composer = read("components/dashboard/ChatComposer.tsx");
-  assert.match(composer, /getDraft=\{getDraft\}/);
+  // composer only subscribes to the on/off boolean, never to steps/state
+  assert.match(composer, /useHarnessActive\(chatId\)/);
+  assert.doesNotMatch(composer, /draft=\{draft\}[^>]*VenusHarness/s);
 });

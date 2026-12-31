@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle, ArrowUp, AtSign, Check, CornerUpLeft, File as FileIcon, FileArchive, FileCode2, FileSpreadsheet, FileText,
@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { MAX_ATTACH_FILES, badgeOf, humanSize, shortName, type Attachment, type AttachKind } from "@/lib/attachments";
 import CallButton from "@/components/dashboard/CallButton";
-import VenusHarness from "@/components/dashboard/VenusHarness";
+import { VenusHarnessButton, VenusHarnessCard, submitHarnessTask, useHarnessActive } from "@/components/dashboard/VenusHarness";
 import BotAvatar from "@/components/BotAvatar";
 import type { AvatarColor } from "@/lib/bots";
 import { useAuth } from "@/lib/auth-context";
@@ -155,7 +155,7 @@ function StopButton({ onStop }: { onStop: () => void }) {
 export default function ChatComposer({
   draft, setDraft, onSubmit, sending, agentName, attach, onPickFiles, onRemoveAttach,
   mentionables, onMention, replyTo, onClearReply, chatId, autoMode, onToggleAuto, modelSlot, variant = "dock",
-  onHarnessSummary, harnessModel, harnessProvider, working, onStop,
+  onHarnessMessage, harnessModel, harnessProvider, harnessHistory, working, onStop,
 }: {
   draft: string; setDraft: (v: string) => void; onSubmit: (e: React.FormEvent) => void; sending: boolean; agentName: string;
   attach: Attachment[]; onPickFiles: (f: File[]) => void; onRemoveAttach: (id: string) => void;
@@ -170,8 +170,10 @@ export default function ChatComposer({
   modelSlot?: React.ReactNode;
   /** "hero" = the big box of a brand-new chat, "dock" = the box under a running conversation. */
   variant?: "hero" | "dock";
-  /** Called with the short English summary when Venus Harness finishes/stops. */
-  onHarnessSummary?: (text: string) => void;
+  /** Venus Harness speaks in this chat: user task + agent question/result. */
+  onHarnessMessage?: (chatId: string, role: "user" | "assistant", text: string) => void;
+  /** Recent chat text, so harness follow-ups understand "that" / "it". */
+  harnessHistory?: string;
   /** Chat ka chuna model/provider — Venus Harness isi se chalega (31 Dec). */
   harnessModel?: string;
   harnessProvider?: string;
@@ -189,10 +191,6 @@ export default function ChatComposer({
   onTemplates?: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
-  // Smooth (31 Dec): the Harness button reads the freshest draft at tap
-  // time through this ref, so typing does not re-render it.
-  const draftRef = useRef(draft); draftRef.current = draft;
-  const getDraft = useCallback(() => draftRef.current, []);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const plusRef = useRef<HTMLDivElement>(null);
   const [caret, setCaret] = useState(0);
@@ -205,6 +203,7 @@ export default function ChatComposer({
   const { user } = useAuth();
   const router = useRouter();
   const hero = variant === "hero";
+  const harnessActive = useHarnessActive(chatId);
 
   // ---- dictation: the mic button types what you say into the box (only where the browser can do it)
   const recRef = useRef<{ stop: () => void } | null>(null);
@@ -264,6 +263,15 @@ export default function ChatComposer({
 
   function submit(e: React.FormEvent) {
     stopDictation();
+    // Venus Harness on: the normal chat send IS the harness task (Prince,
+    // 31 Dec). The agent asks folder-vs-whole-PC in the chat itself.
+    if (chatId && harnessActive && draft.trim()) {
+      e.preventDefault();
+      const task = draft.trim() + (attach.some((a) => a.status === "ready")
+        ? `\n\n(Attached in chat: ${attach.filter((a) => a.status === "ready").map((a) => a.name).join(", ")} — these are chat attachments, not local files.)`
+        : "");
+      if (submitHarnessTask(chatId, task)) { setDraft(""); return; }
+    }
     // "/business ..." or "set up a team for my business": the Business Hub opens, and what was typed is sent there as the first message
     const hub = wantsBusinessHub(draft);
     if (hub !== null && attach.length === 0 && !replyTo) {
@@ -344,7 +352,9 @@ export default function ChatComposer({
 
   const syncCaret = (el: HTMLTextAreaElement) => setCaret(el.selectionStart ?? el.value.length);
 
-  const placeholder = replyTo
+  const placeholder = harnessActive
+    ? `Tell ${agentName} the local task…`
+    : replyTo
     ? "Tell the agent what to do with this reply…"
     : attach.length
       ? "Say what to do with the file(s)… or just press send"
@@ -367,6 +377,14 @@ export default function ChatComposer({
           </div>
           <button type="button" onClick={onClearReply} aria-label="Cancel reply" className="rounded-full p-1.5 text-muted hover:bg-panel2 hover:text-ink"><X size={14} /></button>
         </div>
+      )}
+
+      {chatId && (
+        <VenusHarnessCard
+          agentName={agentName} chatId={chatId}
+          model={harnessModel} provider={harnessProvider}
+          history={harnessHistory} onMessage={onHarnessMessage}
+        />
       )}
 
       <form
@@ -570,10 +588,10 @@ export default function ChatComposer({
             <span className="min-w-2 flex-1" />
 
             {chatId && (
-              <VenusHarness
-                agentName={agentName} chatId={chatId} getDraft={getDraft}
+              <VenusHarnessButton
+                agentName={agentName} chatId={chatId}
                 model={harnessModel} provider={harnessProvider}
-                onSummary={onHarnessSummary}
+                history={harnessHistory} onMessage={onHarnessMessage}
               />
             )}
 

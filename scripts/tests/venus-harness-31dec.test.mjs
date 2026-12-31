@@ -46,6 +46,45 @@ test("chatbox chooses Harness; Dive button is gone from app surfaces", () => {
   assert.match(read("components/dashboard/VenusHarness.tsx"), /Needs your OK/);
 });
 
+test("harness works like normal chat and asks folder or whole PC in English", () => {
+  const harness = read("components/dashboard/VenusHarness.tsx");
+  assert.match(harness, /Should I work in a local folder you choose, or across your whole PC\?/);
+  assert.match(harness, /Use a local folder/);
+  assert.match(harness, /Work across my whole PC/);
+  assert.match(harness, /SuggestionOptions/);
+  assert.doesNotMatch(harness, /role="dialog"|Run Harness|venus-harness-task/);
+  const composer = read("components/dashboard/ChatComposer.tsx");
+  assert.match(composer, /submitHarnessTask\(chatId, task\)/);
+  assert.match(composer, /VenusHarnessCard/);
+  const page = read("app/dashboard/page.tsx");
+  assert.match(page, /stableHarnessMessage/);
+  assert.match(read("desktop/preload.js"), /harnessUseWholePc/);
+  assert.match(read("desktop/local-main.js"), /venus:harnessUseWholePc/);
+});
+
+test("whole-PC scope: absolute paths allowed, secrets still blocked", async () => {
+  const { dir, harness } = fixture();
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "venus-harness-outside-"));
+  fs.writeFileSync(path.join(outside, "note.txt"), "whole pc note\n");
+  fs.writeFileSync(path.join(outside, ".env"), "SECRET=never-read-me\n");
+  const pc = new VenusHarness({ homeDir: dir });
+  const info = await pc.useWholePc("chat-pc");
+  assert.equal(info.scope, "pc");
+  assert.equal(info.trusted, true);
+  assert.equal(info.name, "Whole PC");
+  const readOutside = await pc.tool("chat-pc", "read_file", { path: path.join(outside, "note.txt") });
+  assert.equal(readOutside.ok, true);
+  assert.match(readOutside.text, /whole pc note/);
+  const secret = await pc.tool("chat-pc", "read_file", { path: path.join(outside, ".env") });
+  assert.equal(secret.ok, false);
+  assert.doesNotMatch(JSON.stringify(secret), /never-read-me/);
+  // folder scope still refuses the same outside path
+  harness.trust(dir);
+  await harness.setSession("chat-folder", dir);
+  const escape = await harness.tool("chat-folder", "read_file", { path: path.join(outside, "note.txt") });
+  assert.equal(escape.ok, false);
+});
+
 test("folder trust, rules, skills, agents and secret guard", async () => {
   const { dir, harness } = fixture();
   await harness.setSession("chat1", dir);
@@ -112,7 +151,7 @@ test("permission rules and command risk: deny > ask > allow, catastrophic blocke
   assert.match(ran.stdout, /harness-ok/);
 });
 
-test("version is 1.0.26 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.26"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.26"/);
+test("version is 1.0.27 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.27"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.27"/);
 });

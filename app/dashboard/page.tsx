@@ -2819,10 +2819,15 @@ export default function DashboardPage() {
   const stableGetToken = useStableCallback(() => (user ? user.getIdToken() : Promise.resolve("")));
   // group header members: same array identity while the group is unchanged,
   // so the memoised header does not re-render on every keystroke
-  const stableHarnessSummary = useStableCallback((text: string) => {
-    const id = activeIdRef.current;
-    if (id) appendMessages(id, [{ role: "assistant", content: text, at: Date.now() }]);
+  // Venus Harness speaks in the chat itself (Prince, 31 Dec): the user's
+  // task, the agent's folder-vs-whole-PC question, and the result are real
+  // chat messages in the chat the harness belongs to.
+  const stableHarnessMessage = useStableCallback((chatId: string, role: "user" | "assistant", text: string) => {
+    appendMessages(chatId, [{ role, content: text, at: Date.now() }]);
   });
+  const harnessHistory = viewMessages.slice(-12)
+    .map((m) => `${m.role === "user" ? "User" : "Agent"}: ${splitSuggestions(m.content).body.slice(0, 600)}`)
+    .join("\n");
   const groupMembersCache = useRef<{ key: string; value: Array<{ id: string; color: AvatarColor; name: string }> | undefined }>({ key: "", value: undefined });
 
   if (authLoading || !user) return <LoadingScreen />;
@@ -2938,7 +2943,7 @@ export default function DashboardPage() {
                       mentionables={mentionables} onMention={(token, id) => { pickedRef.current[token] = id; }}
                       replyTo={replyTo} onClearReply={() => setReplyTo(null)}
                       chatId={activeChat.id} autoMode={autoMode} onToggleAuto={stableToggleAuto}
-                      onHarnessSummary={stableHarnessSummary}
+                      onHarnessMessage={stableHarnessMessage} harnessHistory={harnessHistory}
                       harnessModel={activeChat.model} harnessProvider={activeChat.provider}
                       modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={stableModelChange} power={power} onPowerChange={stablePowerChange} />}
                     />
@@ -3005,7 +3010,7 @@ export default function DashboardPage() {
                     mentionables={mentionables} onMention={(token, id) => { pickedRef.current[token] = id; }}
                     replyTo={replyTo} onClearReply={() => setReplyTo(null)}
                     chatId={activeChat.id} autoMode={autoMode} onToggleAuto={stableToggleAuto}
-                    onHarnessSummary={stableHarnessSummary}
+                    onHarnessMessage={stableHarnessMessage} harnessHistory={harnessHistory}
                     harnessModel={activeChat.model} harnessProvider={activeChat.provider}
                     modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={stableModelChange} power={power} onPowerChange={stablePowerChange} />}
                   />

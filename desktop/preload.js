@@ -30,6 +30,7 @@ if (ownPage) contextBridge.exposeInMainWorld("venusDesktop", {
   // Venus Harness: local folder coding, only after the person chooses
   // Harness in the chat box and trusts a folder. Main validates every call.
   harnessChooseFolder: (chatId) => ipcRenderer.invoke("venus:harnessChooseFolder", String(chatId || "").slice(0, 160)),
+  harnessUseWholePc: (chatId) => ipcRenderer.invoke("venus:harnessUseWholePc", String(chatId || "").slice(0, 160)),
   harnessTrust: (chatId, root) => ipcRenderer.invoke("venus:harnessTrust", String(chatId || "").slice(0, 160), String(root || "").slice(0, 2000)),
   harnessInfo: (chatId) => ipcRenderer.invoke("venus:harnessInfo", String(chatId || "").slice(0, 160)),
   harnessTool: (chatId, tool, args, opts) => ipcRenderer.invoke("venus:harnessTool", {
