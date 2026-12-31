@@ -26,6 +26,7 @@ import { META_SPECS, composioSpecs, runComposio } from "./composio-tools";
 import { wrapUntrusted } from "@/lib/shield";
 import { redactArgsJson, redactSecretsInText } from "@/lib/form-field-core";
 import { healedTool } from "@/lib/autorepair/server";
+import { importantTool } from "./approval-core";
 import type { Risk, ToolCtx, ToolResult, ToolSpec } from "./types";
 import type { ConnectedApp } from "@/lib/agent/connected-core";
 
@@ -156,9 +157,12 @@ const ask = (name: string, args: Record<string, unknown>, risk: Risk): ToolResul
 });
 
 /**
- * The ONLY place tools run. A write action stops here until a human approved it.
- * approved=true is set by the UI/chat after a click or a YES, never by the model.
- * force=true means "this run saw injection-like content": auto-approve is ignored.
+ * The ONLY place tools run. Prince (31 Dec night): only IMPORTANT write
+ * actions stop here for approval (payment, sending/posting to people,
+ * deleting, pushing, inviting, risky commands — see approval-core).
+ * Ordinary work runs at once. approved=true is set by the UI/chat after a
+ * click or a YES, never by the model. force=true means "this run saw
+ * injection-like content": every write asks, auto-approve is ignored.
  */
 async function callToolRaw(
   c: Conn, name: string, rawArgs: unknown, approved: boolean,
@@ -169,7 +173,8 @@ async function callToolRaw(
   const dot = name.indexOf(".");
   if (dot < 1) return unknownTool(name);
   const src = name.slice(0, dot), tool = name.slice(dot + 1);
-  const mustAsk = (risk: Risk, auto: boolean) => risk === "write" && !approved && (opts.force === true || !auto);
+  const mustAsk = (risk: Risk, auto: boolean, toolName = name) =>
+    risk === "write" && !approved && (opts.force === true || (!auto && importantTool(toolName, args)));
 
   // Composio: composio.connect / .search / .run and composio_<app>.<TOOL>. Reads run at once, writes wait for the owner's approval (inside runComposio).
   if (name.startsWith("composio.") || src.startsWith("composio_")) {

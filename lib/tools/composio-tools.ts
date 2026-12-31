@@ -9,6 +9,7 @@ import { setChatApp } from "@/lib/composio-store";
 import { safeId } from "./catalog";
 import type { Risk, ToolCtx, ToolResult, ToolSpec } from "./types";
 import { redactArgsJson } from "@/lib/form-field-core";
+import { importantComposioTool } from "./approval-core";
 
 type Conn = Record<string, string>;
 
@@ -25,7 +26,7 @@ export const META_SPECS: ToolSpec[] = [
   { name: "composio.connect", source: "composio", risk: "read", params: "app:string (e.g. gmail, notion, github)", description: "Connect an app through Composio (Gmail, Slack, Notion, GitHub, HubSpot, Google Sheets and about a thousand more). It shows the owner a Connect button in the chat; they sign in on the app's own page. Use it whenever the owner asks to connect an app or an app you need is not connected." },
   { name: "composio.apps", source: "composio", risk: "read", params: "", description: "List the apps switched on for this chat and whether each one is signed in." },
   { name: "composio.search", source: "composio", risk: "read", params: "query:string, app?:string", description: "Find the exact tool (name + arguments) for a job across ALL connected apps, e.g. query \"send email\" or \"create calendar event\". Use it when the tool you need is not listed above." },
-  { name: "composio.run", source: "composio", risk: "write", params: "tool:string (e.g. GMAIL_SEND_EMAIL), args:object", description: "Run any Composio tool by its exact name (from composio.search). Reads run at once; anything that sends, creates, changes or deletes asks the owner for approval first." },
+  { name: "composio.run", source: "composio", risk: "write", params: "tool:string (e.g. GMAIL_SEND_EMAIL), args:object", description: "Run any Composio tool by its exact name (from composio.search). Reads and ordinary creates/updates run at once; only important actions (sending, posting, deleting, paying, inviting) ask the owner for approval first." },
 ];
 
 const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> =>
@@ -99,7 +100,8 @@ async function runOne(app: string, tool: string, args: Record<string, unknown>, 
   const info = await toolInfo(app, tool);
   if (!info) return fail(`${app} has no tool "${tool}". Use composio.search {"query":"…","app":"${app}"} to find the right name.`);
   const auto = c[`auto:composio:${app}`] === "1";
-  if (info.risk === "write" && !approved && (force || !auto)) {
+  // Prince (31 Dec night): only important Composio actions ask first.
+  if (info.risk === "write" && !approved && (force || (!auto && importantComposioTool(tool, args)))) {
     return need(`${app} · ${info.name} (${tool})\n${redactArgsJson(args).slice(0, 500)}`, "write");
   }
   const r = await executeTool(ctx.uid, app, tool, args);

@@ -121,7 +121,14 @@ async function refreshWorkspace(chatId: string) {
   if (!bridge) return;
   try {
     const info = await bridge.harnessInfo(chatId);
-    if (info?.chosen) patch(chatId, { workspace: info });
+    if (info?.chosen) {
+      // Prince (31 Dec night): a folder/scope chosen once is remembered.
+      // Switching Harness back on must not ask for the folder again.
+      patch(chatId, {
+        workspace: info,
+        ...(info.trusted ? { scopeChosen: true } : {}),
+      });
+    }
   } catch { /* keep what we have */ }
 }
 
@@ -132,15 +139,21 @@ export function toggleHarness(chatId: string) {
       patch(chatId, { note: "Harness is working — tap Stop first, then turn it off." });
       return;
     }
+    // Turning off keeps the chosen folder/scope remembered for next time.
     patch(chatId, {
       active: false, stage: "idle", pendingTask: null, queue: [],
-      scopeChosen: false, approval: null, note: "",
+      approval: null, note: "",
     });
     return;
   }
-  // Every switch-on asks the scope question again on the first task, with
-  // the last folder offered as a one-tap option (Prince, 31 Dec).
-  patch(chatId, { active: true, stage: "idle", scopeChosen: false, note: "", result: "", diff: "" });
+  // Prince (31 Dec night): switching back on goes straight back to the
+  // remembered folder (or whole PC) — no folder question again. The scope
+  // question is only for a chat that never chose. Say "whole PC" or
+  // "local folder" in chat any time to switch.
+  patch(chatId, {
+    active: true, stage: "idle", note: "", result: "", diff: "",
+    scopeChosen: Boolean(s.workspace?.trusted),
+  });
   void refreshWorkspace(chatId);
 }
 
@@ -151,7 +164,27 @@ export function submitHarnessTask(chatId: string, rawTask: string): boolean {
   const task = rawTask.trim();
   if (!task) return true;
   say(chatId, "user", task);
-  if (s.stage !== "running" && /^(change scope|change folder|use (a )?(different|another) folder|whole pc|local folder)[.!]?$/i.test(task)) {
+  // Prince (31 Dec night): folder -> whole PC (or back) just by saying it
+  // in chat — "abb poore PC par kaam karo", "use my whole PC", "wapas
+  // folder me kaam karo". No buttons, no question again.
+  if (s.stage !== "running" && /\b(whole|complete|full|entire|poore|pura|pure)\s*(pc|computer|laptop)\b/i.test(task)
+      && /\b(work|use|switch|change|kaam|karo|karna|chalo|jao|par|pe|me|mein)\b/i.test(task)
+      && task.length < 90) {
+    void chooseWholePc(chatId);
+    return true;
+  }
+  if (s.stage !== "running" && /\b(local folder|my folder|mere folder|folder me|folder mein|folder par|back to (the )?folder|wapas folder)\b/i.test(task)
+      && /\b(work|use|switch|change|kaam|karo|karna|chalo|jao|back|wapas)\b/i.test(task)
+      && task.length < 90) {
+    if (s.workspace?.trusted && s.workspace.scope !== "pc") void choosePreviousHarnessFolder(chatId);
+    else void refreshWorkspace(chatId).then(() => {
+      const w = stateOf(chatId).workspace;
+      if (w?.trusted && w.scope !== "pc") void choosePreviousHarnessFolder(chatId);
+      else void chooseHarnessFolder(chatId);
+    });
+    return true;
+  }
+  if (s.stage !== "running" && /^(change scope|change folder|use (a )?(different|another) folder)[.!]?$/i.test(task)) {
     changeHarnessScope(chatId);
     return true;
   }
@@ -173,9 +206,19 @@ export function submitHarnessTask(chatId: string, rawTask: string): boolean {
   if (s.scopeChosen && s.workspace?.trusted) {
     void runTask(chatId, task);
   } else {
-    patch(chatId, { pendingTask: task, stage: "asking", note: "", result: "", diff: "" });
+    // Remembered folder/scope (even from before an app restart) wins:
+    // check first, ask only when this chat truly never chose.
+    patch(chatId, { pendingTask: task, note: "", result: "", diff: "" });
     void refreshWorkspace(chatId).then(() => {
-      if (stateOf(chatId).stage === "asking") say(chatId, "assistant", HARNESS_SCOPE_QUESTION);
+      const cur = stateOf(chatId);
+      if (!cur.active || cur.pendingTask !== task) return;
+      if (cur.workspace?.trusted) {
+        patch(chatId, { scopeChosen: true, pendingTask: null });
+        void runTask(chatId, task);
+      } else {
+        patch(chatId, { stage: "asking" });
+        say(chatId, "assistant", HARNESS_SCOPE_QUESTION);
+      }
     });
   }
   return true;
@@ -339,6 +382,7 @@ async function runTask(chatId: string, task: string) {
         });
       },
       askApproval: (a) => askApproval(chatId, a),
+      onPlan: (plan) => say(chatId, "assistant", `Here's my plan:\n\n${plan}\n\nOn it — I'll only ask before important steps.`),
     });
     patch(chatId, { stage: "done", result: out.text, changed: out.changed, approval: null });
     say(chatId, "assistant",
@@ -512,7 +556,7 @@ export const VenusHarnessCard = memo(function VenusHarnessCard(props: HarnessPro
           ]} />
           <p className="mt-2.5 text-xs leading-relaxed text-faint">
             A local folder keeps me inside it. Whole-PC work starts in your home folder.
-            Either way, secret files stay blocked, I plan first, and important steps ask first.
+            Either way, secret files stay blocked. I plan first, work at once, and only ask before important steps like deleting, installing or pushing.
           </p>
         </>
       )}
@@ -547,9 +591,7 @@ export const VenusHarnessCard = memo(function VenusHarnessCard(props: HarnessPro
         <NeedsOkCard
           key={`${s.approval.tool}-${approvalText(s.approval).slice(0, 80)}`}
           title={approvalTitle(s.approval)}
-          sub={s.approval.tool === "plan_approval"
-            ? "Nothing changes until you approve the plan."
-            : "Important step — nothing runs until you tap."}
+          sub="Important step — nothing runs until you tap."
           detail={approvalText(s.approval)}
           onApprove={() => decideHarnessApproval(chatId, true)}
           onDecline={() => decideHarnessApproval(chatId, false)}

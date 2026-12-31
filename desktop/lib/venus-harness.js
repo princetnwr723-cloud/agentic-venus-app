@@ -173,8 +173,12 @@ class VenusHarness {
     this.homeDir = homeDir;
     this.sessions = new Map(); // chatId -> { root, trustedAt, checkpointId }
     this.running = new Map(); // chatId -> child process
-    this.state = stateFile ? readJsonSafe(stateFile, { trusted: {} }) : { trusted: {} };
+    this.state = stateFile ? readJsonSafe(stateFile, { trusted: {}, chats: {} }) : { trusted: {}, chats: {} };
     if (!this.state.trusted || typeof this.state.trusted !== "object") this.state.trusted = {};
+    // Prince (31 Dec night): the folder/scope a chat chose is remembered.
+    // Harness off -> normal work -> Harness on again (even after an app
+    // restart) must not ask for the folder again.
+    if (!this.state.chats || typeof this.state.chats !== "object") this.state.chats = {};
   }
 
   saveState() {
@@ -212,6 +216,8 @@ class VenusHarness {
       scope: nextScope,
       checkpointId: prev?.root === canonical && prev?.scope === nextScope ? prev.checkpointId : null,
     });
+    this.state.chats[id] = { root: canonical, scope: nextScope, at: Date.now() };
+    this.saveState();
     return this.info(id);
   }
   // Prince (31 Dec): the agent asks in chat — local folder, or whole PC?
@@ -223,9 +229,21 @@ class VenusHarness {
     this.trust(home);
     return this.setSession(chatId, home, "pc");
   }
+  rememberedSession(id) {
+    let s = this.sessions.get(id);
+    if (s) return s;
+    const saved = this.state.chats[id];
+    if (!saved?.root) return null;
+    try {
+      const root = this.canonicalRoot(saved.root);
+      s = { root, scope: saved.scope === "pc" ? "pc" : "folder", checkpointId: null };
+      this.sessions.set(id, s);
+      return s;
+    } catch { return null; }
+  }
   session(chatId) {
     const id = cleanText(chatId || "main", 160) || "main";
-    const s = this.sessions.get(id);
+    const s = this.rememberedSession(id);
     if (!s) throw new Error("Choose a folder for Venus Harness first.");
     if (!this.isTrusted(s.root)) throw new Error("Trust this folder before Venus Harness can work in it.");
     return { id, ...s };
@@ -356,7 +374,7 @@ class VenusHarness {
     return { ok: true, stopped: true };
   }
   async info(chatId) {
-    const s = this.sessions.get(cleanText(chatId || "main", 160) || "main");
+    const s = this.rememberedSession(cleanText(chatId || "main", 160) || "main");
     if (!s) return { ok: true, chosen: false, trusted: false };
     const root = s.root;
     const files = this.walk(root, { max: 400 });
@@ -458,7 +476,10 @@ class VenusHarness {
       if (name === "run_command") {
         const risk = commandRisk(input.command);
         if (risk === "deny") return false;
-        if (mode === "smart" || mode === "auto") return risk === "ask" || risk === "normal";
+        // Prince (31 Dec night): approval only for important work. A normal
+        // PC command runs at once; deleting, installing, network, push and
+        // the like (risk "ask") still ask first.
+        if (mode === "smart" || mode === "auto") return risk === "ask";
         return true;
       }
       if (name === "git_commit" || name === "git_push" || name === "git_worktree") return true;

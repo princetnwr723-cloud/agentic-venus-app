@@ -18,7 +18,7 @@ import { friendlyErrorText } from "@/lib/friendly-error";
 import { lastActivity, listChats, createChat, appendChatMessages, deleteChatThread, reactToMessage, updateChatModel, updateChatArchived, updateChatPc, updateChatThreads, updateChatWorkspace, deleteChat, updateGroupChat, type Chat, type ChatMessage, type ThreadMeta } from "@/lib/chats";
 import { MAIN, messagesOf, newThreadId, otherThreadsBrief, readSelectedThread, saveSelectedThread, threadsOf } from "@/lib/threads";
 import { getActiveWorkspace, wsOf } from "@/lib/workspaces";
-import { listCustomAgents, createCustomAgent, type CustomAgent } from "@/lib/agents";
+import { listCustomAgents, type CustomAgent } from "@/lib/agents";
 import { listRoutinesForChat, createRoutine, setRoutineEnabled, deleteRoutine, recordManualRun, advanceRoutineAfterAppRun, type Routine } from "@/lib/routines";
 import { dueRoutines } from "@/lib/routine-due-core";
 import { setModelPref } from "@/lib/model-pref";
@@ -72,7 +72,6 @@ import { VenusHarnessCard, stopHarness, useHarnessRunning } from "@/components/d
 const IdentityPanel = dynamic(() => import("@/components/dashboard/IdentityPanel"), { ssr: false });
 import ModelPicker from "@/components/dashboard/ModelPicker";
 import { fountBegin } from "@/lib/fount/client";
-import NewChatModal from "@/components/dashboard/NewChatModal";
 import type { SettingsSection } from "@/components/dashboard/SettingsModal";
 const SettingsModal = dynamic(() => import("@/components/dashboard/SettingsModal"), { ssr: false });
 import { applyUiPrefs } from "@/lib/ui-prefs";
@@ -232,7 +231,6 @@ export default function DashboardPage() {
   useEffect(() => {
     try { const t = sessionStorage.getItem("av:landing-prompt"); if (t) { sessionStorage.removeItem("av:landing-prompt"); setDraft((d) => d || t.slice(0, 2000)); } } catch { /* storage blocked */ }
   }, []);
-  const [newChatOpen, setNewChatOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [identityOpen, setIdentityOpen] = useState(false);
@@ -547,7 +545,7 @@ export default function DashboardPage() {
   useReplyNotifications(chats, activeId, setActiveId);
   // keyboard shortcuts (Settings → Keyboard shortcuts). Search, Inbox and "go to coworker N" live in the Sidebar.
   useShortcuts({
-    newCoworker: () => setNewChatOpen(true),
+    newCoworker: () => { void handleNewChatDirect(); },
     newThread: () => { if (activeChat && activeChat.messages.length > 0) startThread(); },
     settings: () => openSettings("general"),
     focus: () => setFocusMode((v) => !v),
@@ -759,7 +757,24 @@ export default function DashboardPage() {
     const { provider, model } = defaultProviderAndModel(apiKeys, customProviders);
     const workspace = getActiveWorkspace();
     const chat = await createChat(user.uid, { agentName: agent.name, agentColor: agent.color, provider, model, ...(workspace ? { workspace } : {}) });
-    setChats((prev) => [chat, ...prev]); setActiveId(chat.id); setNewChatOpen(false);
+    chatsRef.current = [chat, ...chatsRef.current];
+    setChats((prev) => [chat, ...prev]); setActiveId(chat.id);
+    return chat;
+  }
+  // Prince (31 Dec night): no new-agent page. Tapping New opens a brand-new
+  // empty chat at once; the agent there checks its tools and suggests work
+  // (NewChatScreen). The next coworker identity is picked automatically —
+  // a preset/custom agent who has no chat yet, else the next in rotation.
+  const newChatBusyRef = useRef(false);
+  async function handleNewChatDirect() {
+    if (!user || newChatBusyRef.current) return;
+    newChatBusyRef.current = true;
+    try {
+      const taken = new Set(chatsRef.current.filter((c) => !c.archived).map((c) => c.agentName));
+      const pool = [...PRESET_AGENTS, ...customAgents];
+      const agent = pool.find((a) => !taken.has(a.name)) ?? pool[chatsRef.current.length % pool.length];
+      await handlePickAgent(agent);
+    } finally { newChatBusyRef.current = false; }
   }
   /** Main chat: the owner's personal agent. One real chat, created once. It works alone, like every agent, until the owner puts it in a group. */
   async function handleMainChat() {
@@ -870,12 +885,6 @@ export default function DashboardPage() {
       if (before) patchChat(chatId, { messages: before.messages, threads: before.threads });
       toast("Could not delete it. Check your connection and try again.");
     }
-  }
-  async function handleCreateAgent(name: string, color: AvatarColor) {
-    if (!user) return;
-    const agent = await createCustomAgent(user.uid, name, color);
-    setCustomAgents((prev) => [...prev, agent]);
-    await handlePickAgent(agent);
   }
   async function handleModelChange(provider: ProviderId, model: string) {
     if (!user || !activeChat) return;
@@ -1947,7 +1956,7 @@ export default function DashboardPage() {
         `You keep your own memory, role and connected tools. Do your part completely and report concrete results with evidence (names, numbers, links). ` +
         `CONNECTED-FIRST: if a connected app fits (email/Gmail, calendar, sheets...), use its tool, never open that app in a browser. ` +
         `If an app is not connected, call composio.connect for it so the owner gets a Connect card — never claim the tool does not exist. ` +
-        `Send/post/pay/delete actions ask the owner for approval automatically; never claim you did them before the tool result says so.` +
+        `Only important actions (send/post/pay/delete/push/invite) ask the owner for approval automatically; ordinary work runs at once — never ask in words before ordinary work, and never claim an important action is done before the tool result says so.` +
         brainPrompt(brainOf(member.id), step.task) + MEMORY_PROMPT + toolPrompt(specs) +
         `\n\nYOUR CONNECTED APPS (via Composio, 2,500 tools reachable): ${liveSvc.length ? liveSvc.join(", ") : "none switched on for you yet"}. ` +
         `Not connected for you: ${["gmail", "googlecalendar", "googlesheets", "googledrive", "github", "slack", "notion"].filter((a) => !liveSvc.includes(a)).join(", ")} — need one, CALL composio.connect for it.` +
@@ -2746,7 +2755,7 @@ export default function DashboardPage() {
 
   // Smooth (31 Dec): stable identities for memoised children, so typing in
   // the message box no longer re-renders the sidebar / chat / header.
-  const sbNewChat = useStableCallback(() => setNewChatOpen(true));
+  const sbNewChat = useStableCallback(() => { void handleNewChatDirect(); });
   const sbSignOut = useStableCallback(() => { void signOut(auth); });
   const sbMoveChat = useStableCallback((chatId: string, workspace: string) => handleMoveChat(chatId, workspace));
   const sbRenameWorkspace = useStableCallback((from: string, to: string) => handleRenameWorkspace(from, to));
@@ -2798,14 +2807,11 @@ export default function DashboardPage() {
   const stableModelChange = useStableCallback((provider: ProviderId, model: string) => handleModelChange(provider, model));
   const stablePowerChange = useStableCallback((level: PowerLevel) => handlePowerChange(level));
   const closeSettings = useStableCallback(() => setSettingsOpen(false));
-  const closeNewChat = useStableCallback(() => setNewChatOpen(false));
   const closeRoutines = useStableCallback(() => { setRoutinesOpen(false); setRoutinePrefill(null); });
   const closeConnectors = useStableCallback(() => setConnectorsOpen(false));
   const closeIdentity = useStableCallback(() => setIdentityOpen(false));
   const stableRestore = useStableCallback((id: string) => { void handleRestore(id); });
   const stableDeleteChat = useStableCallback((id: string) => { void handleDeleteChat(id); });
-  const stablePickAgent = useStableCallback((agent: { name: string; color: AvatarColor }) => handlePickAgent(agent));
-  const stableCreateAgent = useStableCallback((name: string, color: AvatarColor) => handleCreateAgent(name, color));
   const stableCreateRoutine = useStableCallback((input: { name: string; instructions: string; everyMinutes: number; startAt: number }) => handleCreateRoutine(input));
   const stableToggleRoutine = useStableCallback((id: string, enabled: boolean) => handleToggleRoutine(id, enabled));
   const stableDeleteRoutine = useStableCallback((id: string) => handleDeleteRoutine(id));
@@ -2914,7 +2920,7 @@ export default function DashboardPage() {
           ) : !activeChat ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
               <p className="text-sm text-ink">Pick a chat, or start a new one.</p>
-              <button onClick={() => setNewChatOpen(true)} className="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-bg hover:opacity-90"><Plus size={16} /> New chat</button>
+              <button onClick={() => void handleNewChatDirect()} className="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-bg hover:opacity-90"><Plus size={16} /> New chat</button>
             </div>
           ) : (
             <>
@@ -2929,6 +2935,8 @@ export default function DashboardPage() {
                     agentName={activeChat.agentName} color={activeChat.agentColor}
                     role={roleOf(activeChat.id) || PRESET_AGENTS.find((a) => a.name === activeChat.agentName)?.role}
                     onIdentity={() => setIdentityOpen(true)} onFill={(t) => setDraft(t)}
+                    connectedApps={Object.keys(activeChat.connectors ?? {}).filter((k) => k.startsWith("composio:")).map((k) => k.slice(9))}
+                    onSend={(t) => { void submitText(t); }}
                   >
                     <ChatComposer
                       variant="hero"
@@ -3084,7 +3092,6 @@ export default function DashboardPage() {
         )}
       </div>
 
-      <NewChatModal open={newChatOpen} onClose={closeNewChat} customAgents={customAgents} onPick={stablePickAgent} onCreateAgent={stableCreateAgent} />
       <SettingsModal open={settingsOpen} onClose={closeSettings} section={settingsSection} chats={chats} onSignOut={sbSignOut} onMoveChat={sbMoveChat} onRenameWorkspace={sbRenameWorkspace} onRestoreChat={stableRestore} onDeleteChat={stableDeleteChat} />
       <ToastHost />
       {activeChat && (

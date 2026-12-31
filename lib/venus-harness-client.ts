@@ -94,8 +94,8 @@ Rules:
 - Never read or print secrets. Protected files are blocked by the harness.
 - Never commit or push unless the user explicitly asked.
 - Do not claim success before a tool result proves it.
-- In the planning pass, only inspect and finish with a concrete plan. Nothing changes until the user approves that plan.
-- After approval, follow the approved plan. Important steps (deleting, installing, network, commit, push) still ask first.
+- In the planning pass, only inspect and finish with a concrete plan.
+- Then carry the plan out at once — do not wait for plan approval (Prince, 31 Dec night). Only important steps (deleting, installing, network, commit, push, payment-like actions) ask first; ordinary edits and normal commands run without asking.
 `;
 
 function parseModelJson(raw: string): Record<string, any> | null {
@@ -158,6 +158,8 @@ export type RunHarnessInput = {
   signal?: AbortSignal;
   onStep: (step: HarnessStep) => void;
   askApproval: (approval: HarnessApproval) => Promise<boolean>;
+  /** The plan is shown in chat, then work starts — no approval wait. */
+  onPlan?: (plan: string) => void;
 };
 
 export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: string; changed: string[] }> {
@@ -188,7 +190,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
         ? "You are Venus Harness, AgenticVenus's local agent. The user chose whole-PC work in chat: you start in their home folder and may use absolute paths elsewhere on this PC when the task needs it, like Claude Code and Codex, with AgenticVenus chat, approvals, memory, skills, subagents, hooks and checkpoints around you. Stay out of system folders unless the task clearly needs them, and never touch secret files."
         : "You are Venus Harness, AgenticVenus's local coding agent. You work inside the user's chosen folder on their PC, like Claude Code and Codex, with AgenticVenus chat, approvals, memory, skills, subagents, hooks, checkpoints and worktrees around you.",
       `Workspace: ${input.workspace.scope === "pc" ? "Whole PC (starting in the home folder)" : input.workspace.name ?? "folder"} (${input.workspace.fileCount ?? 0} visible files). Git: ${input.workspace.git?.repository ? `branch ${input.workspace.git.branch || "detached"}` : "not a Git repository"}.`,
-      `${opts.readOnly ? "Read-only pass: inspect only, change nothing." : "The user approved your plan: carry it out."} Model: exactly the chat model (${input.model}).`,
+      `${opts.readOnly ? "Read-only pass: inspect only, change nothing." : "Carry out the plan now; only important steps ask first."} Model: exactly the chat model (${input.model}).`,
       input.workspace.skills?.length ? `Project skills: ${input.workspace.skills.map((s) => s.name).join(", ")}` : "",
       input.workspace.agents?.length ? `Project agents: ${input.workspace.agents.map((a) => a.name).join(", ")}` : "",
       input.workspace.scripts && Object.keys(input.workspace.scripts).length
@@ -293,8 +295,9 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
   };
 
   // Prince, 31 Dec: no Plan/Auto/Manual choice for the person. The agent
-  // first plans (read-only), asks the person to approve the plan in chat,
-  // and only then does the work — asking again on important steps.
+  // first plans (read-only) and shows the plan in chat. Prince, 31 Dec
+  // night: no approval wait on every task — work starts at once and only
+  // important steps (delete/install/network/commit/push/payment) ask.
   const planStep = emit("Planning the work", "working");
   let plan: string;
   try {
@@ -308,16 +311,9 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
   }
   finishStep(planStep, "Planned the work", true);
   if (input.signal?.aborted) throw new Error("Venus Harness stopped.");
-  const approved = await input.askApproval({
-    tool: "plan_approval",
-    args: { plan, task: input.task },
-    reason: "Nothing changes until you approve this plan.",
-  });
-  if (!approved) {
-    return { text: "Okay — I won't start that plan. Nothing was changed. Tell me how you'd like it done instead.", changed: [] };
-  }
+  input.onPlan?.(plan);
   const text = await runLoop(
-    `The user approved this plan:\n${plan}\n\nNow carry it out for this task: ${input.task}\nFollow the plan, inspect before editing, test after editing, and finish with what changed and what you verified.`,
+    `Your plan:\n${plan}\n\nNow carry it out for this task: ${input.task}\nFollow the plan, inspect before editing, test after editing, and finish with what changed and what you verified. Ordinary edits and normal commands run without asking; important steps ask first.`,
     { readOnly: false, maxSteps: 60 },
   );
   return { text, changed: [...changed] };

@@ -151,26 +151,27 @@ test("permission rules and command risk: deny > ask > allow, catastrophic blocke
   assert.match(ran.stdout, /harness-ok/);
 });
 
-test("no Plan/Auto/Manual choice, no box above chat box, plan first then approve", async () => {
+test("no Plan/Auto/Manual choice, no box above chat box, plan shown then work at once", async () => {
   const harness = read("components/dashboard/VenusHarness.tsx");
   assert.doesNotMatch(harness, /MODES|harness-mode|Accept edits|>Manual<|>Plan<|>Auto</);
   assert.match(harness, /StatusLine/);
   assert.match(harness, /TickSteps/);
   assert.match(harness, /NeedsOkCard/);
-  assert.match(harness, /Start with this plan\?/);
+  assert.match(harness, /only ask before important steps/);
   const composer = read("components/dashboard/ChatComposer.tsx");
   assert.doesNotMatch(composer, /VenusHarnessCard|\? "Auto" : "Manual"|"Automatic" : "Manual"/);
   const page = read("app/dashboard/page.tsx");
   assert.match(page, /<VenusHarnessCard/);
   assert.doesNotMatch(page, /onToggleAuto/);
   const client = read("lib/venus-harness-client.ts");
-  assert.match(client, /plan_approval/);
+  assert.doesNotMatch(client, /plan_approval/); // Prince 31 Dec night: no approval wait on every task
+  assert.match(client, /onPlan/);
   assert.match(client, /Planning the work/);
   assert.match(client, /readOnly: true, maxSteps: 18/);
   assert.doesNotMatch(client, /input\.mode\b/);
 
-  // smart approval: ordinary edit + safe command run after plan approval;
-  // deleting and unknown commands are important, so they ask first.
+  // smart approval (Prince, 31 Dec night): ordinary edits and normal
+  // commands run at once; only important steps ask first.
   const { dir, harness: h } = fixture();
   h.trust(dir);
   await h.setSession("chat-smart", dir);
@@ -181,12 +182,12 @@ test("no Plan/Auto/Manual choice, no box above chat box, plan first then approve
   const safe = await h.tool("chat-smart", "run_command", { command: "node -e \"console.log('smart-ok')\"" }, { mode: "smart" });
   assert.equal(safe.ok, true);
   const unknown = await h.tool("chat-smart", "run_command", { command: "some-unknown-tool --go" }, { mode: "smart" });
-  assert.equal(unknown.needsApproval, true);
+  assert.equal(unknown.needsApproval, undefined); // normal PC command: no approval
   const planWrite = await h.tool("chat-smart", "write_file", { path: "y.txt", content: "y" }, { mode: "plan" });
   assert.equal(planWrite.ok, false);
 });
 
-test("version is 1.0.28 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.28"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.28"/);
+test("version is 1.0.29 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.29"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.29"/);
 });
