@@ -13,21 +13,40 @@ Blood fail ho, page block ho ya service band ho to kaam rukta nahi: purana
 reader aur phir cloud browser fallback hai. Har result ke saath source link
 aata hai.
 
-## Chalana kaise hai (ek baar ka setup)
+## Chalana kaise hai — Render free, card nahi lagega (ek baar ka setup)
 
-1. Ek chhote Linux server/container host par is folder me:
-   `BLOOD_BROWSER_TOKEN=<lamba-random-token> docker compose up -d`
-   Token khud banao, chat/repo me kabhi mat likho.
-2. Service ko TLS reverse proxy ke peeche rakho (https). Seedha public
-   internet par bina token/TLS ke mat kholo.
-3. Supabase Dashboard → Edge Functions → Secrets me do naam add karo:
-   `BLOOD_BROWSER_URL` = service ka https address,
-   `BLOOD_BROWSER_TOKEN` = wahi token.
-4. Postman workflow ek baar chalao, phir health dekho:
-   `https://beeiknlluuxiohvtbsfp.supabase.co/functions/v1/postman/health`
+Poori list pehle: Render account (GitHub se sign in, card nahi), is repo
+ka Blueprint, phir Supabase me 2 secret naam, phir postman workflow ek
+baar. Bas. Kharcha $0. Service 15 minute khaali rahe to so jati hai,
+agle kaam par khud jaag jati hai — jaagne tak agent purane reader se
+jawab de deta hai, kaam rukta nahi.
+
+1. https://dashboard.render.com/register par **GitHub** se sign in karo
+   (wahi GitHub jisme agentic-venus-app repo hai). Card nahi maangega.
+2. https://dashboard.render.com/blueprint/new kholo, repo
+   **princetnwr723-cloud/agentic-venus-app** choose karo, Blueprint ka
+   naam jo aaye wahi rehne do, **Apply** dabao. `agenticvenus-blood`
+   service free plan par ban jayegi, token Render khud bana dega.
+3. Service khulne par upar uska address dikhega, aisa:
+   `https://agenticvenus-blood.onrender.com` — ye copy karo.
+4. Usi service me **Environment** kholo, `BLOOD_BROWSER_TOKEN` ki value
+   copy karo. Ye value chat/repo me kabhi mat likho.
+5. https://supabase.com/dashboard/project/beeiknlluuxiohvtbsfp/functions/secrets
+   par do secret add karo:
+   - `BLOOD_BROWSER_URL` = step 3 wala address
+   - `BLOOD_BROWSER_TOKEN` = step 4 wali value
+6. Postman workflow ek baar chalao:
+   https://github.com/princetnwr723-cloud/agentic-venus-app/actions/workflows/supabase-postman.yml
+   phir ye kholo:
+   https://beeiknlluuxiohvtbsfp.supabase.co/functions/v1/postman/health
    Jawab me `bloodBrowser.configured: true` aana chaahie.
-5. Desktop/app server ke liye bhi wahi do naam env me rakho
-   (`.env.example` me naam diye hain, values kabhi repo me nahi).
+7. App me Settings → **Check for update** se latest version lo, phir
+   agent ko bolo: "Delhi ke 20 hotels compare karo" — pehla jawab
+   service jaagne ki wajah se purane reader se aa sakta hai, uske baad
+   wale research kaam Blood se fast honge.
+
+Desktop/app server ke liye bhi wahi do naam env me rakhe ja sakte hain
+(`.env.example` me naam diye hain, values kabhi repo me nahi).
 
 ## Band karna ho to (kill switch)
 

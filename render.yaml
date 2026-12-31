@@ -1,0 +1,24 @@
+# AgenticVenus Blood Browser service — Render Blueprint (31 Dec 2026).
+# Free plan, no card: 512 MB RAM, sleeps after ~15 min idle and wakes on
+# the next request (the app/postman fall back to the old reader while it
+# wakes, so a sleeping service never breaks a task).
+# Apply once: Render Dashboard -> New -> Blueprint -> this repo.
+# Then copy the service URL + BLOOD_BROWSER_TOKEN value into Supabase
+# Edge Function secrets (BLOOD_BROWSER_URL / BLOOD_BROWSER_TOKEN).
+services:
+  - type: web
+    name: agenticvenus-blood
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./services/blood-browser/Dockerfile
+    dockerContext: ./services/blood-browser
+    envVars:
+      # Render's default web-service port; pinned to match the Dockerfile CMD.
+      - key: PORT
+        value: 10000
+      # Random 256-bit bearer token, generated once by Render. Copy this
+      # exact value into Supabase secrets; never put it in chat or the repo.
+      - key: BLOOD_BROWSER_TOKEN
+        generateValue: true
