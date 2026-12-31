@@ -1,6 +1,6 @@
 // Prince (31 Dec night): remembered harness folder, whole PC by saying it
-// in chat, approval only for important work, no new-agent page — a new
-// empty chat where the agent checks its tools and suggests work.
+// in chat, approval only for important work. (31 Dec late correction:
+// the pick/create new-agent page is back, and the tools-check page is gone.)
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -76,16 +76,15 @@ test("normal agent: only important tools ask (payment/send/delete), ordinary wor
   assert.match(composio, /importantComposioTool\(tool, args\)/);
 });
 
-test("no new-agent page: New opens an empty chat, agent checks tools and suggests", () => {
+test("new-agent page recovered, tools-check page gone (Prince 31 Dec late)", () => {
   const page = read("app/dashboard/page.tsx");
-  assert.doesNotMatch(page, /NewChatModal|newChatOpen|Create a new agent/);
-  assert.match(page, /handleNewChatDirect/);
-  assert.match(page, /connectedApps=/);
+  assert.match(page, /NewChatModal/);
+  assert.match(page, /newChatOpen/);
+  assert.match(page, /handleCreateAgent/);
+  assert.doesNotMatch(page, /handleNewChatDirect|connectedApps=/);
   const modal = read("components/dashboard/NewChatModal.tsx");
-  assert.doesNotMatch(modal, /Create a new agent|Pick a teammate/);
+  assert.match(modal, /Pick a teammate/);
+  assert.match(modal, /Create a new agent/);
   const screen = read("components/dashboard/NewChatScreen.tsx");
-  assert.match(screen, /Checking my tools/);
-  assert.match(screen, /You can say:/);
-  assert.match(screen, /SuggestionOptions/);
-  assert.match(screen, /Check my email deeply/);
+  assert.doesNotMatch(screen, /Checking my tools|All set\. You can say:|SuggestionOptions|Check my email deeply/);
 });
