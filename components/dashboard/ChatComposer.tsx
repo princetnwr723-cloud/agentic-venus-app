@@ -4,11 +4,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle, ArrowUp, AtSign, Check, CornerUpLeft, File as FileIcon, FileArchive, FileCode2, FileSpreadsheet, FileText,
-  Film, Hand, Image as ImageIcon, LayoutDashboard, Loader2, Mic, Moon, Music, Paperclip, Plus, Presentation, UploadCloud, X, Zap,
+  Film, Image as ImageIcon, LayoutDashboard, Loader2, Mic, Moon, Music, Paperclip, Plus, Presentation, UploadCloud, X,
 } from "lucide-react";
 import { MAX_ATTACH_FILES, badgeOf, humanSize, shortName, type Attachment, type AttachKind } from "@/lib/attachments";
 import CallButton from "@/components/dashboard/CallButton";
-import { VenusHarnessButton, VenusHarnessCard, submitHarnessTask, useHarnessActive } from "@/components/dashboard/VenusHarness";
+import { VenusHarnessButton, submitHarnessTask, useHarnessActive } from "@/components/dashboard/VenusHarness";
 import BotAvatar from "@/components/BotAvatar";
 import type { AvatarColor } from "@/lib/bots";
 import { useAuth } from "@/lib/auth-context";
@@ -154,7 +154,7 @@ function StopButton({ onStop }: { onStop: () => void }) {
 
 export default function ChatComposer({
   draft, setDraft, onSubmit, sending, agentName, attach, onPickFiles, onRemoveAttach,
-  mentionables, onMention, replyTo, onClearReply, chatId, autoMode, onToggleAuto, modelSlot, variant = "dock",
+  mentionables, onMention, replyTo, onClearReply, chatId, modelSlot, variant = "dock",
   onHarnessMessage, harnessModel, harnessProvider, harnessHistory, working, onStop,
 }: {
   draft: string; setDraft: (v: string) => void; onSubmit: (e: React.FormEvent) => void; sending: boolean; agentName: string;
@@ -163,7 +163,7 @@ export default function ChatComposer({
   replyTo: { at: number; preview: string } | null; onClearReply: () => void;
   /** Optional: when given, the call button rings exactly this chat's agent. Without it the agent is found by its name. */
   chatId?: string;
-  /** Automatic (true) or Manual (false): Automatic never asks before ordinary actions. Without onToggleAuto the switch is not shown. */
+  /** @deprecated Prince, 31 Dec: no Auto/Manual choice — the agent asks on important steps itself. Kept so older callers compile. */
   autoMode?: boolean;
   onToggleAuto?: () => void;
   /** The model button (the pill) shown in the bottom row of the message box. */
@@ -379,14 +379,8 @@ export default function ChatComposer({
         </div>
       )}
 
-      {chatId && (
-        <VenusHarnessCard
-          agentName={agentName} chatId={chatId}
-          model={harnessModel} provider={harnessProvider}
-          history={harnessHistory} onMessage={onHarnessMessage}
-        />
-      )}
-
+      {/* No box above the chat box (Prince, 31 Dec): harness scope, plan
+          approval, runbar and result live in the chat thread itself. */}
       <form
         onSubmit={submit}
         onDragEnter={(e) => { if (e.dataTransfer?.types?.includes("Files")) { dragDepth.current++; setDragging(true); } }}
@@ -478,21 +472,6 @@ export default function ChatComposer({
                 </span>
               </button>
             )}
-            {onToggleAuto && (
-              <>
-                <div className="mx-2 my-1 h-px bg-line" />
-                <button type="button" role="menuitemcheckbox" aria-checked={Boolean(autoMode)} onClick={() => onToggleAuto()} className="press flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-sm text-ink hover:bg-panel2">
-                  {autoMode ? <Zap size={17} className="text-gold" /> : <Hand size={17} className="text-muted" />}
-                  <span className="min-w-0 flex-1">
-                    <span className="block">{autoMode ? "Automatic" : "Manual"}</span>
-                    <span className="block text-[11px] text-faint">{autoMode ? "Works without asking. Still asks before spending money or deleting." : "Asks before sending, posting or changing things."}</span>
-                  </span>
-                  <span className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${autoMode ? "bg-gold" : "bg-line"}`}>
-                    <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${autoMode ? "left-[18px]" : "left-0.5"}`} />
-                  </span>
-                </button>
-              </>
-            )}
           </div>
         )}
 
@@ -571,19 +550,6 @@ export default function ChatComposer({
             </button>
 
             <div className="min-w-0 shrink">{modelSlot}</div>
-
-            {onToggleAuto && (
-              <button
-                type="button"
-                onClick={onToggleAuto}
-                aria-pressed={Boolean(autoMode)}
-                title={autoMode ? "Automatic: the agent does the work without asking. It still asks before spending money, deleting things, or acting on untrusted web content. Click for Manual." : "Manual: the agent asks before sending, posting or changing things. Click for Automatic."}
-                className={`press hidden h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors sm:flex ${autoMode ? "border-gold/50 bg-gold/10 text-gold" : "border-line bg-transparent text-muted hover:text-ink"}`}
-              >
-                {autoMode ? <Zap size={13} /> : <Hand size={13} />}
-                <span>{autoMode ? "Auto" : "Manual"}</span>
-              </button>
-            )}
 
             <span className="min-w-2 flex-1" />
 

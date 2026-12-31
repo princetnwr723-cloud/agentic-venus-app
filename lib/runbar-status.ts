@@ -41,7 +41,8 @@ export function runKindFor(label: string): RunKind {
   if (has(s, /\b(listen|listening|voice|mic|meeting|call|transcri)/)) return "Listening";
   if (has(s, /\b(search|searching|find|finding|look up|lookup|query)\b/) || /\.search\b/.test(s)) return "Searching";
   if (has(s, /\b(brows|browser|computer|screen|click|clicking|website|web page|navigate|open(ing)? (the )?(page|site|tab))\b/)) return "Browsing";
-  if (has(s, /\b(code|coding|script|repo|github|commit|push|terminal|command)\b/)) return "Coding";
+  if (has(s, /\b(test|tests|lint|typecheck)\b/) && has(s, /\b(run|running|check|checking)\b/)) return "Checking";
+  if (has(s, /\b(code|coding|script|repo|github|commit|push|terminal|command|editing|applying patch|writing .*\.(ts|tsx|js|jsx|css|html|json|md))\b/)) return "Coding";
   if (has(s, /\b(build|building|creat|making|generat|render|design|assembl)/)) return "Building";
   if (has(s, /\b(plan|planning|checklist|steps|strategy|strateg)/) || s.startsWith("plan.")) return "Planning";
   if (/checking tools|tools and memory/.test(s)) return "Exploring"; // video ka pehla status

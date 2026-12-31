@@ -55,7 +55,7 @@ test("harness works like normal chat and asks folder or whole PC in English", ()
   assert.doesNotMatch(harness, /role="dialog"|Run Harness|venus-harness-task/);
   const composer = read("components/dashboard/ChatComposer.tsx");
   assert.match(composer, /submitHarnessTask\(chatId, task\)/);
-  assert.match(composer, /VenusHarnessCard/);
+  assert.doesNotMatch(composer, /VenusHarnessCard/); // no box above the chat box (Prince, 31 Dec evening)
   const page = read("app/dashboard/page.tsx");
   assert.match(page, /stableHarnessMessage/);
   assert.match(read("desktop/preload.js"), /harnessUseWholePc/);
@@ -151,7 +151,42 @@ test("permission rules and command risk: deny > ask > allow, catastrophic blocke
   assert.match(ran.stdout, /harness-ok/);
 });
 
-test("version is 1.0.27 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.27"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.27"/);
+test("no Plan/Auto/Manual choice, no box above chat box, plan first then approve", async () => {
+  const harness = read("components/dashboard/VenusHarness.tsx");
+  assert.doesNotMatch(harness, /MODES|harness-mode|Accept edits|>Manual<|>Plan<|>Auto</);
+  assert.match(harness, /StatusLine/);
+  assert.match(harness, /TickSteps/);
+  assert.match(harness, /NeedsOkCard/);
+  assert.match(harness, /Start with this plan\?/);
+  const composer = read("components/dashboard/ChatComposer.tsx");
+  assert.doesNotMatch(composer, /VenusHarnessCard|\? "Auto" : "Manual"|"Automatic" : "Manual"/);
+  const page = read("app/dashboard/page.tsx");
+  assert.match(page, /<VenusHarnessCard/);
+  assert.doesNotMatch(page, /onToggleAuto/);
+  const client = read("lib/venus-harness-client.ts");
+  assert.match(client, /plan_approval/);
+  assert.match(client, /Planning the work/);
+  assert.match(client, /readOnly: true, maxSteps: 18/);
+  assert.doesNotMatch(client, /input\.mode\b/);
+
+  // smart approval: ordinary edit + safe command run after plan approval;
+  // deleting and unknown commands are important, so they ask first.
+  const { dir, harness: h } = fixture();
+  h.trust(dir);
+  await h.setSession("chat-smart", dir);
+  const edit = await h.tool("chat-smart", "edit_file", { path: "src/login.ts", oldText: "'old'", newText: "'new'" }, { mode: "smart" });
+  assert.equal(edit.ok, true);
+  const del = await h.tool("chat-smart", "delete_file", { path: "src/login.ts" }, { mode: "smart" });
+  assert.equal(del.needsApproval, true);
+  const safe = await h.tool("chat-smart", "run_command", { command: "node -e \"console.log('smart-ok')\"" }, { mode: "smart" });
+  assert.equal(safe.ok, true);
+  const unknown = await h.tool("chat-smart", "run_command", { command: "some-unknown-tool --go" }, { mode: "smart" });
+  assert.equal(unknown.needsApproval, true);
+  const planWrite = await h.tool("chat-smart", "write_file", { path: "y.txt", content: "y" }, { mode: "plan" });
+  assert.equal(planWrite.ok, false);
+});
+
+test("version is 1.0.28 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.28"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.28"/);
 });

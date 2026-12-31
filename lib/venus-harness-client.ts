@@ -7,7 +7,11 @@
 import { directChat, type DirectCustom, type DirectMsg } from "@/lib/direct-chat";
 import type { ProviderId } from "@/lib/providers";
 
-export type HarnessMode = "manual" | "accept-edits" | "plan" | "auto";
+// Internal only (Prince, 31 Dec): the person never chooses a mode. The
+// agent plans first, asks to approve the plan, then works in "smart" —
+// ordinary edits and safe commands run, important steps ask first.
+// "plan" is the read-only planning pass; the rest stay for bridge compat.
+export type HarnessMode = "smart" | "manual" | "accept-edits" | "plan" | "auto";
 export type HarnessStep = {
   id: string;
   label: string;
@@ -90,7 +94,8 @@ Rules:
 - Never read or print secrets. Protected files are blocked by the harness.
 - Never commit or push unless the user explicitly asked.
 - Do not claim success before a tool result proves it.
-- In plan mode, only inspect and finish with a concrete plan.
+- In the planning pass, only inspect and finish with a concrete plan. Nothing changes until the user approves that plan.
+- After approval, follow the approved plan. Important steps (deleting, installing, network, commit, push) still ask first.
 `;
 
 function parseModelJson(raw: string): Record<string, any> | null {
@@ -150,7 +155,6 @@ export type RunHarnessInput = {
   apiKey: string;
   custom?: DirectCustom;
   workspace: HarnessWorkspace;
-  mode: HarnessMode;
   signal?: AbortSignal;
   onStep: (step: HarnessStep) => void;
   askApproval: (approval: HarnessApproval) => Promise<boolean>;
@@ -184,7 +188,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
         ? "You are Venus Harness, AgenticVenus's local agent. The user chose whole-PC work in chat: you start in their home folder and may use absolute paths elsewhere on this PC when the task needs it, like Claude Code and Codex, with AgenticVenus chat, approvals, memory, skills, subagents, hooks and checkpoints around you. Stay out of system folders unless the task clearly needs them, and never touch secret files."
         : "You are Venus Harness, AgenticVenus's local coding agent. You work inside the user's chosen folder on their PC, like Claude Code and Codex, with AgenticVenus chat, approvals, memory, skills, subagents, hooks, checkpoints and worktrees around you.",
       `Workspace: ${input.workspace.scope === "pc" ? "Whole PC (starting in the home folder)" : input.workspace.name ?? "folder"} (${input.workspace.fileCount ?? 0} visible files). Git: ${input.workspace.git?.repository ? `branch ${input.workspace.git.branch || "detached"}` : "not a Git repository"}.`,
-      `Mode: ${opts.readOnly ? "read-only subagent" : input.mode}. Model: exactly the chat model (${input.model}).`,
+      `${opts.readOnly ? "Read-only pass: inspect only, change nothing." : "The user approved your plan: carry it out."} Model: exactly the chat model (${input.model}).`,
       input.workspace.skills?.length ? `Project skills: ${input.workspace.skills.map((s) => s.name).join(", ")}` : "",
       input.workspace.agents?.length ? `Project agents: ${input.workspace.agents.map((a) => a.name).join(", ")}` : "",
       input.workspace.scripts && Object.keys(input.workspace.scripts).length
@@ -251,7 +255,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
             result = { ok: true, summaries };
           }
         } else {
-          const mode: HarnessMode = opts.readOnly ? "plan" : input.mode;
+          const mode: HarnessMode = opts.readOnly ? "plan" : "smart";
           result = await bridge.harnessTool(input.chatId, tool, args, { mode });
           if (result?.needsApproval) {
             input.onStep({ id: stepId, label, detail: "Needs your OK", status: "waiting", at: Date.now() });
@@ -288,6 +292,33 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
     return "Venus Harness reached its step limit for this run. The work so far is in the folder; give the next instruction to continue.";
   };
 
-  const text = await runLoop(input.task, { readOnly: false, maxSteps: 60 });
+  // Prince, 31 Dec: no Plan/Auto/Manual choice for the person. The agent
+  // first plans (read-only), asks the person to approve the plan in chat,
+  // and only then does the work — asking again on important steps.
+  const planStep = emit("Planning the work", "working");
+  let plan: string;
+  try {
+    plan = await runLoop(
+      `Plan this task before doing anything. Inspect the workspace with read-only tools only — change nothing, run no commands that change anything. Then finish with a short, concrete plan in plain English: numbered steps, the files you will touch, how you will test, and anything important you will ask about before doing it (deleting, installing, network, commit, push). Keep it under 12 lines.\n\nTask: ${input.task}`,
+      { readOnly: true, maxSteps: 18 },
+    );
+  } catch (e) {
+    finishStep(planStep, "Planning the work", false);
+    throw e;
+  }
+  finishStep(planStep, "Planned the work", true);
+  if (input.signal?.aborted) throw new Error("Venus Harness stopped.");
+  const approved = await input.askApproval({
+    tool: "plan_approval",
+    args: { plan, task: input.task },
+    reason: "Nothing changes until you approve this plan.",
+  });
+  if (!approved) {
+    return { text: "Okay — I won't start that plan. Nothing was changed. Tell me how you'd like it done instead.", changed: [] };
+  }
+  const text = await runLoop(
+    `The user approved this plan:\n${plan}\n\nNow carry it out for this task: ${input.task}\nFollow the plan, inspect before editing, test after editing, and finish with what changed and what you verified.`,
+    { readOnly: false, maxSteps: 60 },
+  );
   return { text, changed: [...changed] };
 }

@@ -68,6 +68,7 @@ const MarketplaceHub = dynamic(() => import("@/components/marketplace/Marketplac
 import ChatComposer, { type Mentionable } from "@/components/dashboard/ChatComposer";
 import NewChatScreen from "@/components/dashboard/NewChatScreen";
 import RunBar, { NeedsOkCard } from "@/components/dashboard/RunBar";
+import { VenusHarnessCard, stopHarness, useHarnessRunning } from "@/components/dashboard/VenusHarness";
 const IdentityPanel = dynamic(() => import("@/components/dashboard/IdentityPanel"), { ssr: false });
 import ModelPicker from "@/components/dashboard/ModelPicker";
 import { fountBegin } from "@/lib/fount/client";
@@ -1312,16 +1313,10 @@ export default function DashboardPage() {
     try { return typeof window === "undefined" || window.localStorage.getItem("venus.serverAgent") !== "off"; } catch { return true; }
   }
 
-  // Automatic (default) or Manual. Automatic: the agent does ordinary work without asking (it still asks for money, deletions and untrusted content).
-  const [autoMode, setAutoMode] = useState(true);
-  useEffect(() => { try { if (window.localStorage.getItem("venus.autoMode") === "off") setAutoMode(false); } catch { /* ignore */ } }, []);
-  function toggleAuto() {
-    const next = !autoMode;
-    setAutoMode(next);
-    try { window.localStorage.setItem("venus.autoMode", next ? "on" : "off"); } catch { /* ignore */ }
-    // tasks that are already running in this chat switch too (a waiting ordinary approval is answered right away)
-    if (user && activeChat) void agentApi(user.uid, { action: "set_mode", chatId: activeChat.id, autoApprove: next }).catch(() => {});
-  }
+  // Prince, 31 Dec: no Auto/Manual choice. The agent does ordinary work
+  // itself and asks on important steps (money, deletions, sending,
+  // untrusted content) — the person never picks a mode.
+  const autoMode = true;
 
   /** Starts a server run for this request. true = the server has it (or told the owner why not); false = start the old browser loop. */
   async function handOverToServer(chat: Chat, task: string, requestId?: string, placeholderAt?: number): Promise<boolean> {
@@ -2802,7 +2797,6 @@ export default function DashboardPage() {
   });
   const stableModelChange = useStableCallback((provider: ProviderId, model: string) => handleModelChange(provider, model));
   const stablePowerChange = useStableCallback((level: PowerLevel) => handlePowerChange(level));
-  const stableToggleAuto = useStableCallback(() => toggleAuto());
   const closeSettings = useStableCallback(() => setSettingsOpen(false));
   const closeNewChat = useStableCallback(() => setNewChatOpen(false));
   const closeRoutines = useStableCallback(() => { setRoutinesOpen(false); setRoutinePrefill(null); });
@@ -2825,6 +2819,7 @@ export default function DashboardPage() {
   const stableHarnessMessage = useStableCallback((chatId: string, role: "user" | "assistant", text: string) => {
     appendMessages(chatId, [{ role, content: text, at: Date.now() }]);
   });
+  const harnessRunning = useHarnessRunning(activeChat?.id);
   const harnessHistory = viewMessages.slice(-12)
     .map((m) => `${m.role === "user" ? "User" : "Agent"}: ${splitSuggestions(m.content).body.slice(0, 600)}`)
     .join("\n");
@@ -2856,10 +2851,11 @@ export default function DashboardPage() {
   const pcMessage = pcNote && (!pcNote.chatId || pcNote.chatId === activeChat?.id) ? pcNote.text : null;
   const approval = approvalQueue[0] ?? null;
   // the blue square in the message box: shown while this chat's agent works, stops every kind of work in it
-  const composerWorking = sending || Boolean(activeWork) || serverWorking || cloudWorking;
+  const composerWorking = sending || Boolean(activeWork) || serverWorking || cloudWorking || harnessRunning;
   const handleComposerStop = () => {
     if (!activeChat) return;
     if (activeWork || sending) handleStop(activeChat.id);
+    if (harnessRunning) void stopHarness(activeChat.id);
     serverStopRef.current?.();
     cloudStopRef.current?.();
   };
@@ -2942,7 +2938,7 @@ export default function DashboardPage() {
                       attach={attach} onPickFiles={(f) => void handleAttachFiles(f)} onRemoveAttach={(id) => setAttach((cur) => { cur.filter((x) => x.id === id).forEach(revokePreview); return cur.filter((x) => x.id !== id); })}
                       mentionables={mentionables} onMention={(token, id) => { pickedRef.current[token] = id; }}
                       replyTo={replyTo} onClearReply={() => setReplyTo(null)}
-                      chatId={activeChat.id} autoMode={autoMode} onToggleAuto={stableToggleAuto}
+                      chatId={activeChat.id}
                       onHarnessMessage={stableHarnessMessage} harnessHistory={harnessHistory}
                       harnessModel={activeChat.model} harnessProvider={activeChat.provider}
                       modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={stableModelChange} power={power} onPowerChange={stablePowerChange} />}
@@ -2981,6 +2977,14 @@ export default function DashboardPage() {
                           <RequestCard request={sessions[m.id]!.request!} onReply={(r) => handleReply(m.id, r)} />
                         </div>
                       ))}
+                      {/* Venus Harness in the thread like the normal agent (Prince, 31 Dec):
+                          no box above the chat box, no mode buttons — scope options, plan
+                          approval, runbar and Needs your OK all live here. */}
+                      <VenusHarnessCard
+                        agentName={activeChat.agentName} chatId={activeChat.id}
+                        model={activeChat.model} provider={activeChat.provider}
+                        history={harnessHistory} onMessage={stableHarnessMessage}
+                      />
                       {/* while the agent works: the approved status line (animation + naam) + tick steps */}
                       {activeWork && <RunBar key={activeChat.id} work={activeWork} venusRun={null} codeRun={null} />}
                       {approval && (
@@ -3009,7 +3013,7 @@ export default function DashboardPage() {
                     attach={attach} onPickFiles={(f) => void handleAttachFiles(f)} onRemoveAttach={(id) => setAttach((cur) => { cur.filter((x) => x.id === id).forEach(revokePreview); return cur.filter((x) => x.id !== id); })}
                     mentionables={mentionables} onMention={(token, id) => { pickedRef.current[token] = id; }}
                     replyTo={replyTo} onClearReply={() => setReplyTo(null)}
-                    chatId={activeChat.id} autoMode={autoMode} onToggleAuto={stableToggleAuto}
+                    chatId={activeChat.id}
                     onHarnessMessage={stableHarnessMessage} harnessHistory={harnessHistory}
                     harnessModel={activeChat.model} harnessProvider={activeChat.provider}
                     modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={stableModelChange} power={power} onPowerChange={stablePowerChange} />}

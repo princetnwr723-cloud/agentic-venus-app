@@ -445,17 +445,21 @@ class VenusHarness {
     const decision = permissionDecision(settings, name, input);
     if (decision === "deny") return { ok: false, denied: true, error: "This action is denied by the project permission rules." };
     if (mode === "plan" && !READ_TOOLS.has(name)) {
-      return { ok: false, denied: true, error: "Plan mode is read-only. Finish with a plan, or switch mode to make changes." };
+      return { ok: false, denied: true, error: "The planning pass is read-only. Finish with a plan; changes start after the user approves it." };
     }
     const needsApproval = (() => {
       if (approved || decision === "allow") return false;
       if (decision === "ask") return true;
       if (READ_TOOLS.has(name)) return false;
-      if (WRITE_TOOLS.has(name)) return mode === "manual";
+      // Smart (the only way the app runs now, Prince 31 Dec): the plan was
+      // already approved, so ordinary edits run; deleting and restoring a
+      // checkpoint are important, so they ask first.
+      if (WRITE_TOOLS.has(name)) return mode === "manual" || (mode === "smart" && (name === "delete_file" || name === "checkpoint_restore"));
       if (name === "run_command") {
         const risk = commandRisk(input.command);
         if (risk === "deny") return false;
-        return mode !== "auto" || risk === "ask" || risk === "normal";
+        if (mode === "smart" || mode === "auto") return risk === "ask" || risk === "normal";
+        return true;
       }
       if (name === "git_commit" || name === "git_push" || name === "git_worktree") return true;
       return true;

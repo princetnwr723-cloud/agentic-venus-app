@@ -5,29 +5,24 @@
 // in a local folder or across the whole PC (dashed option buttons, the
 // style Prince picked). Folder pick, trust, steps, approvals, diff and
 // result all live in the chat; there is no panel and no separate task box.
+// Prince, 31 Dec evening: no Plan/Auto/Manual buttons and no box above the
+// chat box either. The agent plans first, asks to approve the plan in the
+// chat, then works — asking again on important steps — while the normal
+// runbar (status line + ticks + Needs your OK) shows the work in the thread.
 // State lives in a per-chat store, so the hero composer -> thread composer
 // remount on the first message never loses a pending question or a run.
 // Harness off = normal agent, exactly as before.
 import { memo, useEffect, useSyncExternalStore } from "react";
-import {
-  Check, ChevronRight, FolderGit2, Hammer, Loader2, MonitorSmartphone,
-  RotateCcw, ShieldCheck, Square, X,
-} from "lucide-react";
+import { FolderGit2, Hammer, MonitorSmartphone, RotateCcw } from "lucide-react";
+import { NeedsOkCard, StatusLine, TickSteps } from "@/components/dashboard/RunBar";
 import { useKeys } from "@/lib/keys-context";
 import type { ProviderId } from "@/lib/providers";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import SuggestionOptions from "@/components/dashboard/SuggestionOptions";
 import {
   harnessBridge, runVenusHarness,
-  type HarnessApproval, type HarnessMode, type HarnessStep, type HarnessWorkspace,
+  type HarnessApproval, type HarnessStep, type HarnessWorkspace,
 } from "@/lib/venus-harness-client";
-
-const MODES: Array<{ id: HarnessMode; label: string }> = [
-  { id: "manual", label: "Manual" },
-  { id: "accept-edits", label: "Accept edits" },
-  { id: "plan", label: "Plan" },
-  { id: "auto", label: "Auto" },
-];
 
 export const HARNESS_SCOPE_QUESTION =
   "Should I work in a local folder you choose, or across your whole PC?";
@@ -40,7 +35,6 @@ type HarnessState = {
   scopeChosen: boolean;
   pendingTask: string | null;
   queue: string[];
-  mode: HarnessMode;
   steps: HarnessStep[];
   approval: HarnessApproval | null;
   result: string;
@@ -60,7 +54,7 @@ type HarnessConfig = {
 
 const freshState = (): HarnessState => ({
   active: false, stage: "idle", workspace: null, scopeChosen: false,
-  pendingTask: null, queue: [], mode: "accept-edits", steps: [],
+  pendingTask: null, queue: [], steps: [],
   approval: null, result: "", changed: [], diff: "", note: "",
 });
 
@@ -107,6 +101,13 @@ export function useHarnessActive(chatId?: string): boolean {
     () => false,
   );
 }
+export function useHarnessRunning(chatId?: string): boolean {
+  return useSyncExternalStore(
+    (fn) => (chatId ? subscribe(chatId, fn) : () => {}),
+    () => (chatId ? stateOf(chatId).stage === "running" : false),
+    () => false,
+  );
+}
 function useHarnessState(chatId: string): HarnessState {
   return useSyncExternalStore(
     (fn) => subscribe(chatId, fn),
@@ -150,6 +151,10 @@ export function submitHarnessTask(chatId: string, rawTask: string): boolean {
   const task = rawTask.trim();
   if (!task) return true;
   say(chatId, "user", task);
+  if (s.stage !== "running" && /^(change scope|change folder|use (a )?(different|another) folder|whole pc|local folder)[.!]?$/i.test(task)) {
+    changeHarnessScope(chatId);
+    return true;
+  }
 
   if (s.stage === "running" && /^(stop|ruko|ruk jao|band karo|bas karo)[.!]?$/i.test(task)) {
     void stopHarness(chatId);
@@ -271,6 +276,10 @@ export function changeHarnessScope(chatId: string) {
 }
 
 function askApproval(chatId: string, approval: HarnessApproval): Promise<boolean> {
+  if (approval.tool === "plan_approval") {
+    // the plan itself is a normal agent message; the OK card follows it
+    say(chatId, "assistant", `Here's my plan:\n\n${String(approval.args.plan ?? "")}`);
+  }
   return new Promise<boolean>((resolve) => {
     runtimeOf(chatId).approvalResolve = resolve;
     patch(chatId, { approval });
@@ -321,7 +330,6 @@ async function runTask(chatId: string, task: string) {
       apiKey: config.apiKey,
       custom: config.custom,
       workspace,
-      mode: stateOf(chatId).mode,
       signal: controller.signal,
       onStep: (step) => {
         const cur = stateOf(chatId).steps;
@@ -372,7 +380,7 @@ async function restoreHarnessCheckpoint(chatId: string) {
   const bridge = harnessBridge();
   if (!bridge || stateOf(chatId).stage === "running") return;
   try {
-    const r = await bridge.harnessTool(chatId, "checkpoint_restore", {}, { mode: "manual", approved: true });
+    const r = await bridge.harnessTool(chatId, "checkpoint_restore", {}, { mode: "smart", approved: true });
     patch(chatId, {
       note: r.ok ? `Checkpoint restored: ${(r.restored ?? []).join(", ") || "nothing to restore"}.`
         : String(r.error ?? "No checkpoint yet."),
@@ -384,6 +392,7 @@ async function restoreHarnessCheckpoint(chatId: string) {
 }
 
 function approvalText(a: HarnessApproval): string {
+  if (a.tool === "plan_approval") return String(a.args.plan ?? "");
   if (a.tool === "run_command") return String(a.args.command ?? "");
   if (a.tool === "git_commit") return `Commit: ${String(a.args.message ?? "")}`;
   if (a.tool === "git_push") return `Push${a.args.branch ? ` branch ${String(a.args.branch)}` : ""} to origin`;
@@ -392,6 +401,17 @@ function approvalText(a: HarnessApproval): string {
   if (a.tool === "write_file") return `${String(a.args.path ?? "")}\n\n${String(a.args.content ?? "").slice(0, 1200)}`;
   if (a.tool === "apply_patch") return JSON.stringify(a.args.operations ?? [], null, 2).slice(0, 1800);
   return `${a.tool} ${JSON.stringify(a.args).slice(0, 1200)}`;
+}
+
+function approvalTitle(a: HarnessApproval): string {
+  if (a.tool === "plan_approval") return "Start with this plan?";
+  if (a.tool === "run_command") return "Run this command?";
+  if (a.tool === "git_commit") return "Commit these changes?";
+  if (a.tool === "git_push") return "Push this branch?";
+  if (a.tool === "git_worktree") return "Create an isolated worktree?";
+  if (a.tool === "delete_file") return `Delete ${String(a.args.path ?? "this file")}?`;
+  if (a.tool === "checkpoint_restore") return "Restore the checkpoint?";
+  return "Do this step?";
 }
 
 type HarnessProps = {
@@ -441,7 +461,9 @@ export const VenusHarnessButton = memo(function VenusHarnessButton(props: Harnes
   );
 });
 
-/** The in-chat card: scope question, trust, steps, approval, result. */
+/** In the chat thread, like the normal agent (Prince, 31 Dec): no box, no
+ * mode buttons. Scope/trust are dashed options under the agent's question,
+ * work shows on the normal runbar, approvals are the Needs your OK card. */
 export const VenusHarnessCard = memo(function VenusHarnessCard(props: HarnessProps) {
   useHarnessConfig(props);
   const s = useHarnessState(props.chatId);
@@ -449,164 +471,109 @@ export const VenusHarnessCard = memo(function VenusHarnessCard(props: HarnessPro
   if (!s.active) return null;
   const bridge = harnessBridge();
   const ws = s.workspace;
-  const scopeLabel = !s.scopeChosen
-    ? "scope not chosen yet"
-    : ws?.scope === "pc" ? "whole PC" : ws?.name ?? "local folder";
   const prevFolder = ws?.chosen && ws.trusted && ws.scope !== "pc" ? ws : null;
+  const doneSteps = s.steps.filter((x) => x.status === "done").map((x) => x.label);
+  const currentStep = [...s.steps].reverse().find((x) => x.status === "working" || x.status === "waiting");
+
+  if (!bridge) {
+    return s.stage === "asking" || s.pendingTask ? (
+      <p className="flex items-start gap-2 pt-3 text-sm leading-relaxed text-muted">
+        <MonitorSmartphone size={17} className="mt-0.5 shrink-0 text-gold" />
+        Venus Harness works on your own computer, so it runs in the AgenticVenus PC app.
+        Open this chat there, tap Harness, and give me the task in chat.
+      </p>
+    ) : null;
+  }
 
   return (
-    <div className="mb-2 overflow-hidden rounded-[22px] border border-line bg-panel shadow-[0_10px_40px_rgba(0,0,0,0.18)]" aria-label="Venus Harness">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line px-4 py-2.5">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gold/15 text-gold"><Hammer size={15} /></span>
-        <span className="text-[13px] font-bold text-ink">Venus Harness</span>
-        <span className="min-w-0 truncate text-xs text-muted">
-          {scopeLabel}{props.model ? ` · ${props.model}` : ""} · chat normally
-        </span>
-        <span className="min-w-2 flex-1" />
-        <label className="sr-only" htmlFor={`harness-mode-${chatId}`}>Harness mode</label>
-        <select
-          id={`harness-mode-${chatId}`}
-          value={s.mode}
-          disabled={s.stage === "running"}
-          onChange={(e) => patch(chatId, { mode: e.target.value as HarnessMode })}
-          className="rounded-full border border-line bg-panel2 px-2.5 py-1.5 text-xs font-semibold text-ink focus:outline-none disabled:opacity-50"
-        >
-          {MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-        </select>
-        {s.scopeChosen && s.stage !== "running" && (
-          <button type="button" onClick={() => changeHarnessScope(chatId)}
-            className="press rounded-full border border-line px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-ink">
-            Change scope
-          </button>
-        )}
-        {s.stage === "running" ? (
-          <button type="button" onClick={() => void stopHarness(chatId)}
-            className="press inline-flex items-center gap-1.5 rounded-full bg-[#2f6bff] px-3 py-1.5 text-xs font-bold text-white">
-            <Square size={12} /> Stop
-          </button>
-        ) : (
-          <button type="button" onClick={() => toggleHarness(chatId)} aria-label="Turn Venus Harness off"
-            className="press rounded-full p-1.5 text-muted hover:bg-panel2 hover:text-ink">
-            <X size={15} />
-          </button>
-        )}
-      </div>
-
-      <div className="max-h-[46dvh] overflow-y-auto px-4 py-3">
-        {!bridge ? (
-          <p className="flex items-start gap-2 text-sm leading-relaxed text-muted">
-            <MonitorSmartphone size={17} className="mt-0.5 shrink-0 text-gold" />
-            Venus Harness works on your own computer, so it runs in the AgenticVenus PC app.
-            Open this chat there, tap Harness, and give me the task in chat.
+    <div aria-label="Venus Harness">
+      {s.stage === "asking" && (
+        <>
+          <SuggestionOptions options={[
+            ...(prevFolder ? [{
+              key: "prev",
+              label: <>Use <span className="text-gold">{prevFolder.name}</span> again</>,
+              onClick: () => void choosePreviousHarnessFolder(chatId),
+            }] : []),
+            {
+              key: "folder",
+              label: prevFolder ? "Choose a different local folder" : "Use a local folder",
+              onClick: () => void chooseHarnessFolder(chatId),
+            },
+            {
+              key: "pc",
+              label: "Work across my whole PC",
+              onClick: () => void chooseWholePc(chatId),
+            },
+            ...(s.pendingTask ? [{
+              key: "cancel", label: "Cancel this task", quiet: true,
+              onClick: () => cancelHarnessTask(chatId),
+            }] : []),
+          ]} />
+          <p className="mt-2.5 text-xs leading-relaxed text-faint">
+            A local folder keeps me inside it. Whole-PC work starts in your home folder.
+            Either way, secret files stay blocked, I plan first, and important steps ask first.
           </p>
-        ) : s.stage === "asking" ? (
-          <>
-            <p className="text-[15px] font-medium leading-relaxed text-ink">{HARNESS_SCOPE_QUESTION}</p>
-            <SuggestionOptions options={[
-              ...(prevFolder ? [{
-                key: "prev",
-                label: <>Use <span className="text-gold">{prevFolder.name}</span> again</>,
-                onClick: () => void choosePreviousHarnessFolder(chatId),
-              }] : []),
-              {
-                key: "folder",
-                label: prevFolder ? "Choose a different local folder" : "Use a local folder",
-                onClick: () => void chooseHarnessFolder(chatId),
-              },
-              {
-                key: "pc",
-                label: "Work across my whole PC",
-                onClick: () => void chooseWholePc(chatId),
-              },
-              ...(s.pendingTask ? [{
-                key: "cancel", label: "Cancel this task", quiet: true,
-                onClick: () => cancelHarnessTask(chatId),
-              }] : []),
-            ]} />
-            <p className="mt-2.5 text-xs leading-relaxed text-faint">
-              A local folder keeps me inside it. Whole-PC work starts in your home folder.
-              Either way, secret files stay blocked and risky steps ask first.
-            </p>
-          </>
-        ) : s.stage === "trust" && ws ? (
-          <>
-            <p className="flex items-start gap-2 text-[15px] font-medium leading-relaxed text-ink">
-              <FolderGit2 size={18} className="mt-0.5 shrink-0 text-gold" />
-              Trust <span className="min-w-0 break-all">{ws.root}</span>?
-            </p>
-            <p className="mt-1.5 text-sm leading-relaxed text-muted">
-              I&apos;ll read and edit files inside this folder, run approved commands, and use its
-              AGENTS.md / CLAUDE.md, skills, memory and hooks. I stay inside it, and secret files stay blocked.
-            </p>
-            <SuggestionOptions options={[
-              { key: "trust", label: "Trust this folder", onClick: () => void trustHarnessFolder(chatId) },
-              { key: "other", label: "Choose a different folder", onClick: () => void chooseHarnessFolder(chatId) },
-              { key: "pc", label: "Work across my whole PC instead", onClick: () => void chooseWholePc(chatId) },
-              { key: "cancel", label: "Cancel this task", quiet: true, onClick: () => cancelHarnessTask(chatId) },
-            ]} />
-          </>
-        ) : (
-          <>
-            {s.stage === "idle" && (
-              <p className="flex items-start gap-2 text-sm leading-relaxed text-muted">
-                <ShieldCheck size={16} className="mt-0.5 shrink-0 text-avatar-teal" />
-                {s.scopeChosen
-                  ? <>Ready in <b className="text-ink">{scopeLabel}</b>. Tell me the task in chat — fix, build, test, explain.</>
-                  : "Tell me the task in chat. I'll ask whether to use a local folder or your whole PC."}
-              </p>
-            )}
-            {s.steps.length > 0 && (
-              <ol className="space-y-1.5" aria-live="polite">
-                {s.steps.map((step) => (
-                  <li key={step.id} className="flex items-start gap-2.5 rounded-xl bg-panel2/45 px-3 py-2 text-xs">
-                    {step.status === "working" ? <Loader2 size={15} className="mt-0.5 shrink-0 animate-spin text-gold" />
-                      : step.status === "done" ? <Check size={15} className="mt-0.5 shrink-0 text-avatar-teal" />
-                      : step.status === "waiting" ? <ChevronRight size={15} className="mt-0.5 shrink-0 text-gold" />
-                      : <X size={15} className="mt-0.5 shrink-0 text-red-300" />}
-                    <span className="min-w-0">
-                      <span className="block font-medium text-ink">{step.label}</span>
-                      {step.detail && <span className="block truncate text-muted">{step.detail}</span>}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            )}
-            {s.approval && (
-              <div className="mt-3 rounded-2xl border border-gold/50 bg-gold/10 p-4" role="alertdialog" aria-label="Needs your OK">
-                <p className="text-sm font-bold text-ink">Needs your OK</p>
-                {s.approval.reason && <p className="mt-1 text-xs text-muted">{s.approval.reason}</p>}
-                <pre className="mt-3 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-bg/70 p-3 text-xs leading-relaxed text-ink">{approvalText(s.approval)}</pre>
-                <SuggestionOptions options={[
-                  { key: "run", label: "Run it", onClick: () => decideHarnessApproval(chatId, true) },
-                  { key: "review", label: "Review first", quiet: true, onClick: () => decideHarnessApproval(chatId, false) },
-                ]} />
-              </div>
-            )}
-            {s.stage === "done" && s.result && (
-              <div className="mt-3">
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink">{s.result}</p>
-                {s.changed.length > 0 && <p className="mt-2 text-xs text-muted">Changed: {s.changed.join(", ")}</p>}
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" onClick={() => void showHarnessDiff(chatId)}
-                    className="press rounded-full border border-line px-3.5 py-2 text-xs font-semibold text-ink">Show diff</button>
-                  <button type="button" onClick={() => void restoreHarnessCheckpoint(chatId)}
-                    className="press inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-2 text-xs font-semibold text-ink">
-                    <RotateCcw size={13} /> Restore checkpoint
-                  </button>
-                  <span className="self-center text-[11px] text-faint">Commit/push only with your OK</span>
-                </div>
-              </div>
-            )}
-            {s.diff && (
-              <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-line bg-bg/70 p-4 text-xs leading-relaxed text-ink">{s.diff}</pre>
-            )}
-          </>
-        )}
-        {s.queue.length > 0 && (
-          <p className="mt-2.5 text-xs text-muted">{s.queue.length} task{s.queue.length > 1 ? "s" : ""} queued next.</p>
-        )}
-        {s.note && <p className="mt-2.5 rounded-xl bg-panel2/60 px-3.5 py-2.5 text-xs leading-relaxed text-muted">{s.note}</p>}
-      </div>
+        </>
+      )}
+
+      {s.stage === "trust" && ws && (
+        <>
+          <p className="flex items-start gap-2 pt-3 text-[15px] font-medium leading-relaxed text-ink">
+            <FolderGit2 size={18} className="mt-0.5 shrink-0 text-gold" />
+            Trust <span className="min-w-0 break-all">{ws.root}</span>?
+          </p>
+          <p className="mt-1.5 text-sm leading-relaxed text-muted">
+            I&apos;ll read and edit files inside this folder, run approved commands, and use its
+            AGENTS.md / CLAUDE.md, skills, memory and hooks. I stay inside it, and secret files stay blocked.
+          </p>
+          <SuggestionOptions options={[
+            { key: "trust", label: "Trust this folder", onClick: () => void trustHarnessFolder(chatId) },
+            { key: "other", label: "Choose a different folder", onClick: () => void chooseHarnessFolder(chatId) },
+            { key: "pc", label: "Work across my whole PC instead", onClick: () => void chooseWholePc(chatId) },
+            { key: "cancel", label: "Cancel this task", quiet: true, onClick: () => cancelHarnessTask(chatId) },
+          ]} />
+        </>
+      )}
+
+      {s.stage === "running" && (
+        <div className="space-y-2.5 pt-4" aria-live="polite">
+          {doneSteps.length > 0 && <TickSteps steps={doneSteps.slice(-4)} />}
+          {!s.approval && <StatusLine label={currentStep?.label ?? "Planning"} />}
+        </div>
+      )}
+
+      {s.approval && (
+        <NeedsOkCard
+          key={`${s.approval.tool}-${approvalText(s.approval).slice(0, 80)}`}
+          title={approvalTitle(s.approval)}
+          sub={s.approval.tool === "plan_approval"
+            ? "Nothing changes until you approve the plan."
+            : "Important step — nothing runs until you tap."}
+          detail={approvalText(s.approval)}
+          onApprove={() => decideHarnessApproval(chatId, true)}
+          onDecline={() => decideHarnessApproval(chatId, false)}
+        />
+      )}
+
+      {s.stage === "done" && (s.changed.length > 0 || s.diff) && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => void showHarnessDiff(chatId)}
+            className="press rounded-full border border-line px-3.5 py-2 text-xs font-semibold text-ink">Show diff</button>
+          <button type="button" onClick={() => void restoreHarnessCheckpoint(chatId)}
+            className="press inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-2 text-xs font-semibold text-ink">
+            <RotateCcw size={13} /> Restore checkpoint
+          </button>
+          <span className="text-[11px] text-faint">Commit/push only with your OK</span>
+        </div>
+      )}
+      {s.diff && (
+        <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-line bg-bg/70 p-4 text-xs leading-relaxed text-ink">{s.diff}</pre>
+      )}
+      {s.queue.length > 0 && (
+        <p className="mt-2.5 text-xs text-muted">{s.queue.length} task{s.queue.length > 1 ? "s" : ""} queued next.</p>
+      )}
+      {s.note && <p className="mt-2.5 text-sm leading-relaxed text-muted">{s.note}</p>}
     </div>
   );
 });
