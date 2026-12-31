@@ -100,7 +100,7 @@ export function toolPrompt(specs: ToolSpec[]): string {
     `buy, compare or find a product to purchase (headphones, phone, shoes ...) → shop.compare for prices across stores, shop.search then shop.show (cards in the chat), shop.checkout to show the exact total + merchant UPI id before any payment (owner pays in their own UPI app; never guess a UPI id, never pay yourself), shop.orders to track; the browser only to order or when a store blocks shop.search; ` +
     `join / leave / status / participants / transcript of a Zoom, Meet or Teams call → the meeting.* tools (meeting.join, meeting.status, meeting.leave), NEVER the Composio Google Meet app; `+
     `send email, calendar, docs, sheets, CRM, chat apps, social media → the connected Composio app (composio.search, then composio.run); `+
-    `current facts/news/prices → the cloud browser (browser.run); ` +
+    `ONE WEB DOOR, ROUTER BEHIND IT: public research, facts, news, prices, comparisons → web.search, then web.read the best pages together with urls:[...] (the fast reader behind web.read renders them; you never pick a browser engine); login, click, form, checkout, payment, downloads → browser.run (the real cloud browser); email/calendar/docs/CRM/social → the connected Composio app, never its website; local folder/PC code work → Venus Harness only when the owner chose Harness in the chat box; ` +
     `` +
     `analyse how software works, rebuild a feature ourselves → reverse.guide; ` +
     `a file / photo / video / zip the owner attached → attachments.read (or attachments.link for the browser agent); ` +

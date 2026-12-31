@@ -3771,6 +3771,78 @@ async function meterJobTokens(env, uid, tokens, estimated) {
     ...(estimated || (sameWeek && usage.tokensEstimated) ? { tokensEstimated: true } : {}),
   }).catch(() => {});
 }
+// ---- Blood Browser fast reader (Prince, 31 Dec) ----
+// One web door for always-on jobs: web.read. Behind it, Blood Browser reads
+// public pages in parallel when its service is configured; any page it
+// cannot read falls back to the cloud computer browser. The model never
+// sees Blood's own tools, so it cannot confuse them with Composio's.
+// Secrets: BLOOD_BROWSER_URL + BLOOD_BROWSER_TOKEN (service token only),
+// BLOOD_BROWSER_ENABLED=false is the kill switch. No user key, cookie or
+// login is ever sent to the Blood service. Mirrors lib/web-router-core.ts.
+export function bloodConfigPure(env) {
+  const off = /^(0|false|off|no)$/i.test(str(env.BLOOD_BROWSER_ENABLED).trim());
+  if (off) return { enabled: false, url: "", hasToken: false, reason: "kill switch off" };
+  const raw = str(env.BLOOD_BROWSER_URL).trim().replace(/\/+$/, "");
+  if (!raw) return { enabled: false, url: "", hasToken: false, reason: "not configured" };
+  let u;
+  try { u = new URL(raw); } catch { return { enabled: false, url: "", hasToken: false, reason: "invalid URL" }; }
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password)
+    return { enabled: false, url: "", hasToken: false, reason: "invalid URL" };
+  return { enabled: true, url: u.toString().replace(/\/+$/, ""),
+    hasToken: Boolean(str(env.BLOOD_BROWSER_TOKEN).trim()), reason: "configured" };
+}
+export function bloodPublicUrlPure(raw) {
+  let u;
+  try { u = new URL(/^https?:\/\//i.test(str(raw)) ? str(raw) : `https://${str(raw)}`); } catch { return false; }
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password) return false;
+  const h = u.hostname.toLowerCase();
+  if (h === "localhost" || h.endsWith(".local") || h.endsWith(".internal") || h.startsWith("[")) return false;
+  return !/^(127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h);
+}
+export function bloodNeedsFallbackPure(status, text, error) {
+  const s = Number(status || 0);
+  if (s === 401 || s === 403 || s === 429 || s >= 500 || error) return true;
+  const t = str(text).trim();
+  if (t.length < 200) return true;
+  return /\b(access denied|are you a robot|captcha|verify you are human|please enable javascript|sign in to continue|log in to continue|consent|cookie policy|blocked|unusual traffic)\b/i.test(t.slice(0, 1200));
+}
+const bloodCache = new Map();
+let bloodFailures = 0, bloodPausedUntil = 0;
+async function bloodReadOne(env, url, maxChars = 3000) {
+  const cfg = bloodConfigPure(env);
+  if (!cfg.enabled || Date.now() < bloodPausedUntil || !bloodPublicUrlPure(url)) return null;
+  const target = /^https?:\/\//i.test(str(url)) ? str(url) : `https://${str(url)}`;
+  const ck = `${target}:${maxChars}`;
+  const hit = bloodCache.get(ck);
+  if (hit && Date.now() - hit.t < 5 * 60_000) return hit.v;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15_000);
+    let res;
+    try {
+      res = await fetch(`${cfg.url}/v1/markdown`, {
+        method: "POST", signal: ctrl.signal,
+        headers: { "Content-Type": "application/json", Accept: "application/json",
+          ...(str(env.BLOOD_BROWSER_TOKEN).trim() ? { Authorization: `Bearer ${str(env.BLOOD_BROWSER_TOKEN).trim()}` } : {}) },
+        body: JSON.stringify({ url: target, json: true, main_only: true, images: false,
+          timeout_ms: 12_000, wait_until: "settled" }),
+      });
+    } finally { clearTimeout(timer); }
+    const data = await res.json().catch(() => null);
+    const markdown = str(data?.content ?? data?.data);
+    if (!res.ok || bloodNeedsFallbackPure(Number(data?.status ?? res.status), markdown, data?.error?.message))
+      throw new Error("blood fallback");
+    const text = `SOURCE: ${target}\nREADER: Blood Browser (public page, JavaScript rendered)\n\n${markdown.trim().slice(0, maxChars)}`;
+    if (bloodCache.size > 250) bloodCache.clear();
+    bloodCache.set(ck, { t: Date.now(), v: text });
+    bloodFailures = 0;
+    return text;
+  } catch {
+    bloodFailures += 1;
+    if (bloodFailures >= 3) { bloodPausedUntil = Date.now() + 60_000; bloodFailures = 0; }
+    return null;
+  }
+}
 const JOB_SYSTEM = (job) => [
   "You are AgenticVenus, the owner's always-on teammate, working in the background while the app may be closed.",
   "Reply with ONE JSON object only, no other text:",
@@ -3782,7 +3854,8 @@ const JOB_SYSTEM = (job) => [
   "- composio.search {query, app?} — find the exact connected-app tool",
   "- composio.run {tool, args} — run it. Anything that sends, creates, changes or deletes asks the owner for approval first; if approval is needed the job pauses and the owner gets a notification. Never try to work around approval.",
   "- composio.connect {app} — show the owner a Connect button when an app is not signed in",
-  "- cloud.open {url} — open a page in the owner's cloud computer browser",
+  "- web.read {url} or {urls:[...up to 8]} — ONE web door for public research: read public pages together in parallel with source links (a fast reader renders them behind this door; never pick a browser engine yourself). Login, click, form, checkout or payment work uses the cloud tools below; email/calendar/docs use Composio, never their websites.",
+  "- cloud.open {url} — open a page in the owner's cloud computer browser (login/click/form work, or when web.read says a page is blocked)",
   "- cloud.page {} — read the current page: text + clickable labels",
   "- cloud.click {label} — click by visible label",
   "- cloud.type {label, text, enter?} — type into a field by label. Never type passwords or card numbers.",
@@ -3989,6 +4062,32 @@ async function jobToolCall(env, uid, email, job, name, args, approved) {
   if (jobDepsForTest?.toolCall) return jobDepsForTest.toolCall({ name, args, approved, job });
   if (name.startsWith("composio."))
     return cxRunTool(env, uid, str(job.chatId), name, args, approved || job.allowWrites === true, false);
+  if (name === "web.read") {
+    const urls = [...new Set((Array.isArray(args.urls) ? args.urls : [args.url])
+      .map((u) => str(u).trim()).filter(Boolean))].slice(0, 8);
+    if (!urls.length) return { ok: false, text: "web.read needs a url, or urls:[...] up to 8." };
+    const blood = await Promise.all(urls.map((u) => bloodReadOne(env, u, urls.length > 1 ? 3000 : 4500)));
+    const parts = [];
+    let cloudUsed = 0;
+    for (let i = 0; i < urls.length; i++) {
+      if (blood[i]) { parts.push(blood[i]); continue; }
+      // Fallback: the real cloud browser, at most 3 pages per call so one
+      // job slice cannot burn the whole cloud allowance on reading.
+      if (cloudUsed < 3 && bloodPublicUrlPure(urls[i])) {
+        cloudUsed += 1;
+        const opened = await jobCloudTool(env, uid, email, job, "cloud.open", { url: urls[i] }, approved);
+        if (opened.queued) return opened;
+        const page = opened.ok
+          ? await jobCloudTool(env, uid, email, job, "cloud.page", {}, approved)
+          : opened;
+        parts.push(page.ok ? `SOURCE: ${urls[i]}\nREADER: Cloud browser (fallback)\n\n${str(page.text).slice(0, 4500)}`
+          : `SOURCE: ${urls[i]}\nCOULD NOT READ: ${str(page.text).slice(0, 300)}`);
+      } else {
+        parts.push(`SOURCE: ${urls[i]}\nCOULD NOT READ in this call. Read it next with web.read, or use cloud.open if it needs login/clicks.`);
+      }
+    }
+    return { ok: parts.some((p) => !p.includes("COULD NOT READ")), text: parts.join("\n\n---\n\n").slice(0, 16000) };
+  }
   if (name.startsWith("cloud.")) return jobCloudTool(env, uid, email, job, name, args, approved);
   if (name === "notify.send") {
     const out = await channelNotify(env, uid, str(job.chatId), str(args.text).slice(0, 6000), undefined);
@@ -4688,6 +4787,8 @@ function handleStatus(env) {
     { id: "whop", label: "Paid plans (Whop checkout)", ok: c.WHOP_API_KEY && c.WHOP_WEBHOOK_SECRET, note: c.WHOP_API_KEY ? "Checkout configured" : "Not set up yet" },
     { id: "connectors", label: "Connected apps", ok: c.COMPOSIO_API_KEY },
     { id: "cloud", label: "Cloud computer", ok: c.E2B_API_KEY },
+    { id: "blood-browser", label: "Fast web reader (Blood Browser)", ok: bloodConfigPure(env).enabled,
+      note: bloodConfigPure(env).enabled ? "Public research reads fast; cloud browser is the fallback" : "Not configured yet; public research uses the old reader + cloud browser" },
     { id: "meetings", label: "Meeting notetaker", ok: c.MEETINGBAAS_API_KEY },
     { id: "email", label: "Coworker email", ok: c.RESEND_API_KEY },
     { id: "storage", label: "File storage", ok: Boolean(str(env.SUPABASE_URL).trim() && storageKey(env)) },
@@ -6746,7 +6847,8 @@ const SECRET_NAMES = ["WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_PLAN_PRO", "W
   "ROUTINE_RUNNER_SECRET", "FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY",
   "OWNER_EMAILS", "RESEND_WEBHOOK_SECRET", "COMPOSIO_API_KEY", "COMPOSIO_BASE_URL",
   "COMPOSIO_TOOL_VERSION", "APP_PUBLIC_URL", "E2B_API_KEY", "E2B_TEMPLATE", "MEETINGBAAS_API_KEY", "MEETINGBAAS_API_URL", "MEETINGBAAS_STT_PROVIDER", "RESEND_API_KEY", "RESEND_DOMAIN", "VAULT_KEY", "VAULT_KEY_OLD", "SITES_DOMAIN", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY",
-  "CHATGPT_SIGNIN_ENABLED", "FOUNT_ENABLED", "LINK_CLIENT_ID", "LINK_CLIENT_SECRET", "STRIPE_PUBLISHABLE_KEY", "LINK_REDIRECT_URI", "LINK_COUNTRIES", "CHANNEL_PAY_PEPPER", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "ARTIFACT_SALT"];
+  "CHATGPT_SIGNIN_ENABLED", "FOUNT_ENABLED", "LINK_CLIENT_ID", "LINK_CLIENT_SECRET", "STRIPE_PUBLISHABLE_KEY", "LINK_REDIRECT_URI", "LINK_COUNTRIES", "CHANNEL_PAY_PEPPER", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "ARTIFACT_SALT",
+  "BLOOD_BROWSER_URL", "BLOOD_BROWSER_TOKEN", "BLOOD_BROWSER_ENABLED"];
 export function envFromRuntime() {
   const get = (k) => {
     try { return globalThis.Deno?.env?.get(k) ?? ""; } catch { return ""; }
@@ -6791,7 +6893,10 @@ export async function handleRequest(req, env) {
     if (path === "/health") {
       const check = new URL(req.url).searchParams.get("check");
       const checks = check === "composio" ? await composioKeyCheck(env) : undefined;
-      return json({ ok: true, role: "postman", host: "supabase", configured: configured(env), ...(checks ? { checks } : {}) });
+      const blood = bloodConfigPure(env);
+      return json({ ok: true, role: "postman", host: "supabase", configured: configured(env),
+        bloodBrowser: { configured: blood.enabled, hasToken: blood.hasToken, reason: blood.reason },
+        ...(checks ? { checks } : {}) });
     }
     if (path === "/checkout" && req.method === "POST") return await handleCheckout(env, req);
     if (path === "/billing/state" && req.method === "POST") return await handleState(env, req);

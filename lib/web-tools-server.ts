@@ -1,6 +1,11 @@
 // Server-only. Lets the agent search the web and read pages as plain text.
 // Search order: keyed providers first (Tavily, Brave, Serper: reliable), free HTML scrapers only as a fallback.
+// Page reading is ONE door (web.read) with engines behind it (31 Dec):
+// Blood Browser fast reader first when configured, then this safe fetcher,
+// then a reader proxy; the model then falls back to browser.run for
+// login/click/payment pages. See lib/web-router-core.ts.
 import { safeFetch } from "@/lib/tools/net";
+import { bloodRead, bloodReadMany } from "@/lib/blood-browser-server";
 
 const UA =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
@@ -98,6 +103,15 @@ export async function webRead(url: string, maxChars = 4500): Promise<string> {
   const hit = cacheGet(ck);
   if (hit) return hit;
 
+  // Fast engine first: Blood Browser renders the page's JavaScript and
+  // returns clean Markdown with its source link. Null means not configured,
+  // kill-switched, blocked or empty — fall through to the old reader.
+  const blood = await bloodRead(u.toString(), maxChars).catch(() => null);
+  if (blood) {
+    cacheSet(ck, blood, 5 * 60_000);
+    return blood;
+  }
+
   try {
     // safeFetch resolves the host and re-checks it on every redirect, so a page can't lead into a private network.
     const res = await withRetry(() =>
@@ -129,6 +143,28 @@ export async function webRead(url: string, maxChars = 4500): Promise<string> {
     }
     throw new Error(firstErr instanceof Error ? firstErr.message : "Could not read the page.");
   }
+}
+
+/**
+ * Read up to 8 public pages in parallel through the same web.read door.
+ * Blood Browser serves them together when configured; any page it cannot
+ * read falls back to the old reader on its own, so one blocked site never
+ * loses the batch. Every block keeps its SOURCE link.
+ */
+export async function webReadMany(urls: string[], maxCharsEach = 3000): Promise<string> {
+  const list = [...new Set(urls.map((u) => String(u ?? "").trim()).filter(Boolean))].slice(0, 8);
+  if (!list.length) throw new Error("web.read needs at least one URL.");
+  if (list.length === 1) return webRead(list[0], Math.max(maxCharsEach, 4500));
+  const blood = await bloodReadMany(list, maxCharsEach).catch(() => list.map(() => null));
+  const parts = await Promise.all(list.map(async (url, i) => {
+    if (blood[i]) return blood[i] as string;
+    try {
+      return await webRead(url, maxCharsEach);
+    } catch (e) {
+      return `SOURCE: ${url}\nCOULD NOT READ: ${e instanceof Error ? e.message : "blocked"}. Try browser.run for this page, or another source.`;
+    }
+  }));
+  return parts.join("\n\n---\n\n");
 }
 
 // ---------------- Searching ----------------

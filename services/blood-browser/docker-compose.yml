@@ -1,0 +1,33 @@
+# Blood Browser fast public-page reader for AgenticVenus (31 Dec 2026).
+#
+# This service only reads PUBLIC pages. It never receives user API keys,
+# Gmail/login cookies or sessions: the app and postman send it a URL and
+# get clean Markdown back. Login/click/checkout work stays on the cloud
+# computer browser; email/calendar stays on Composio.
+#
+# Run on a small Linux server/container host:
+#   BLOOD_BROWSER_TOKEN=<long-random-token> docker compose up -d
+# Then set the SAME token + this service's https URL as:
+#   Supabase Edge Function secrets: BLOOD_BROWSER_URL, BLOOD_BROWSER_TOKEN
+#   App/desktop server env:         BLOOD_BROWSER_URL, BLOOD_BROWSER_TOKEN
+# Kill switch everywhere: BLOOD_BROWSER_ENABLED=false
+services:
+  blood-browser:
+    image: ghcr.io/context-dot-dev/blood-browser:latest
+    restart: unless-stopped
+    environment:
+      BLOOD_BROWSER_TOKEN: ${BLOOD_BROWSER_TOKEN:?set a long random token first}
+    command: ["serve", "--port", "9222", "--workers", "8"]
+    ports:
+      # Bind to localhost by default. Put a TLS reverse proxy in front
+      # before exposing it to the postman/app over the internet.
+      - "127.0.0.1:9222:9222"
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    cpus: 2.0

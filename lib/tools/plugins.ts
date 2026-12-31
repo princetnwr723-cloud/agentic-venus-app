@@ -1,4 +1,4 @@
-import { webRead, webSearch } from "@/lib/web-tools-server";
+import { webRead, webReadMany, webSearch } from "@/lib/web-tools-server";
 import { assertPublicUrl, http } from "./net";
 import type { Risk, ToolCtx } from "./types";
 
@@ -22,8 +22,15 @@ export const FREE_TOOLS: Def[] = [
     run: async (a) => webSearch(s(a.query)),
   },
   {
-    name: "web.read", description: "Read a public web page as plain text. If it is blocked or JavaScript-only, fall back to browser.run, or web.search for another source.", params: "url:string", risk: "read",
-    run: async (a) => webRead(s(a.url), 4500),
+    // ONE web door (31 Dec): the router behind it picks Blood Browser's
+    // fast reader for public pages and falls back by itself. The model
+    // never chooses between browser engines, so it cannot get confused.
+    name: "web.read", description: "Read public web pages as clean text with source links. Give one url, or urls:[...] up to 8 to read them together in parallel (best for comparing prices, hotels, products, competitors). Public research only: login, click, form, checkout or payment work goes to browser.run; email/calendar/docs go to the connected Composio app. If a page is blocked, fall back to browser.run or web.search for another source.", params: "url?:string, urls?:string[]", risk: "read",
+    run: async (a) => {
+      const urls = Array.isArray(a.urls) ? a.urls.map((u) => s(u)).filter(Boolean) : [];
+      if (urls.length > 1) return webReadMany(urls, 3000);
+      return webRead(s(a.url) || urls[0] || "", 4500);
+    },
   },
   {
     name: "weather.now", description: "Current weather + 3-day outlook for a city.", params: "city:string", risk: "read",
