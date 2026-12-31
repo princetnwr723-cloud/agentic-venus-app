@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle, ArrowUp, AtSign, Check, CornerUpLeft, File as FileIcon, FileArchive, FileCode2, FileSpreadsheet, FileText,
@@ -192,6 +192,12 @@ export default function ChatComposer({
   onTemplates?: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
+  // Smooth (31 Dec): the dive button reads the freshest draft/context at tap
+  // time through these refs, so typing does not re-render it.
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const diveContextRef = useRef(diveContext); diveContextRef.current = diveContext;
+  const getDraft = useCallback(() => draftRef.current, []);
+  const getDiveContext = useCallback(() => diveContextRef.current ?? "", []);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const plusRef = useRef<HTMLDivElement>(null);
   const [caret, setCaret] = useState(0);
@@ -547,7 +553,7 @@ export default function ChatComposer({
             {chatId && onDiveSummary && (
               <InChatDive
                 agentName={agentName} chatId={chatId}
-                context={diveContext ?? ""} draft={draft}
+                context="" draft="" getContext={getDiveContext} getDraft={getDraft}
                 members={diveMembers} onSummary={onDiveSummary}
                 model={diveModel} provider={diveProvider}
               />

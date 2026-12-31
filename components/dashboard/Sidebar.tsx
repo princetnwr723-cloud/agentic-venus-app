@@ -11,7 +11,7 @@
 // slides right to uncover them, see .vs-stage in workspace.css), chat full width.
 // Tablet / PC: rail + list are a normal column beside the chat.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Archive, CalendarCheck2, ChevronRight, CircleHelp, CreditCard, FolderInput, Gauge,
@@ -23,7 +23,7 @@ import BotAvatar from "@/components/BotAvatar";
 import VenusDiveLogo from "@/components/VenusDiveLogo";
 import "@/components/dashboard/workspace.css";
 import { byRecent, lastActivity, type Chat } from "@/lib/chats";
-import { PRESET_AGENTS } from "@/lib/bots";
+import { PRESET_AGENTS, type AvatarColor } from "@/lib/bots";
 import { avatarFor, setActiveChat, useAnyActivity, useAvatarStore } from "@/lib/avatar-activity";
 import { closeDrawer, openDrawer, useDashFlag, useDrawer, useSidebarHidden } from "@/lib/mobile-ui";
 import { isWorkspaceView, setWorkspaceView, useWorkspaceView } from "@/lib/workspace-view";
@@ -85,7 +85,62 @@ function statusLine(chat: Chat, live: boolean, unread: boolean): string {
   return at ? `Active ${ago(at)}` : "Ready when you are";
 }
 
-export default function Sidebar({
+/** One coworker row, memoised: a keystroke in the chat box (or a reply
+ *  streaming into another chat) must not repaint every row. All props are
+ *  primitives / stable callbacks / the chat object itself, except group
+ *  members (a fresh array each render, so group rows repaint as before —
+ *  never worse). Avatar colour is resolved by the parent and passed in, so
+ *  an avatar change still reaches the row through the memo. */
+const CoworkerRow = memo(function CoworkerRow({
+  chat, active, live, unread, dragSrc, color, statusText, statusCls, members, workingKey,
+  onBeginDrag, onSelect, onArchive, clickGuard,
+}: {
+  chat: Chat;
+  active: boolean;
+  live: boolean;
+  unread: boolean;
+  dragSrc: boolean;
+  color: AvatarColor;
+  statusText: string;
+  statusCls: string;
+  /** group only: member buddies (null = single agent) */
+  members: Array<{ id: string; color: AvatarColor }> | null;
+  /** group only: comma-joined ids of members currently working */
+  workingKey: string;
+  onBeginDrag: (e: React.PointerEvent, chat: Chat) => void;
+  onSelect: (id: string) => void;
+  onArchive: (chatId: string) => void;
+  clickGuard: () => boolean;
+}) {
+  const group = members !== null;
+  return (
+    <div className="group relative">
+      <button type="button" data-drop-id={chat.id} onPointerDown={(e) => onBeginDrag(e, chat)} onDragStart={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()} draggable={false} onClick={() => { if (clickGuard()) return; setWorkspaceView("chat"); onSelect(chat.id); closeDrawer(); }} aria-current={active ? "true" : undefined} className={`vs-chat press ${active ? "on" : ""} ${dragSrc ? "grp-drag-src" : ""}`} title={group ? `${chat.agentName} (group)` : `${chat.agentName} — hold and drag onto another buddy to make a group`}>
+        <span className="vs-buddy">{group
+          ? <GroupCluster members={members} size={40} workingIds={new Set(workingKey ? workingKey.split(",") : [])} />
+          : <BotAvatar color={color} size={40} working={live} animate={active ? true : "hover"} />}</span>
+        <span className="vs-chat-text">
+          <span className="vs-chat-name" title={chat.agentName}>{chat.agentName}</span>
+          <span className={`vs-chat-status ${statusCls}`}>{statusText}</span>
+        </span>
+        {live && <i className="vs-dot live" />}
+        {unread && <i className="vs-dot" />}
+        <span className="grp-grip" data-grip title="Drag onto another buddy to create a group" aria-hidden><GripVertical size={16} /></span>
+      </button>
+      {!group && <button
+        type="button"
+        onClick={() => onArchive(chat.id)}
+        aria-label={`Archive ${chat.agentName}`}
+        title="Archive (Settings → Archived brings it back)"
+        className="vs-arch"
+      >
+        <Archive size={14} />
+      </button>}
+    </div>
+  );
+});
+
+function Sidebar({
   chats: allChats,
   activeId,
   onSelect,
@@ -368,7 +423,12 @@ export default function Sidebar({
   };
   // never leave listeners or the dragging class behind
   useEffect(() => () => { dragRef.current?.cleanup(); document.body.classList.remove("grp-dragging"); document.querySelectorAll(".grp-drop-on").forEach((el) => el.classList.remove("grp-drop-on")); }, []);
-  const clickGuard = () => Date.now() < suppressClickUntil.current;
+  const clickGuard = useCallback(() => Date.now() < suppressClickUntil.current, []);
+  // Stable identity for the memoised coworker rows: always calls the latest
+  // beginDrag closure (which reads current chats/callbacks) via ref.
+  const beginDragRef = useRef(beginDrag);
+  beginDragRef.current = beginDrag;
+  const stableBeginDrag = useCallback((e: React.PointerEvent, chat: Chat) => beginDragRef.current(e, chat), []);
 
   // pinned rail items, remembered on this device
   useEffect(() => {
@@ -400,7 +460,8 @@ export default function Sidebar({
 
   // the chat with the newest message is always on top, and it moves up by itself when a new message arrives
   const ordered = useMemo(() => byRecent(chats), [chats]);
-  const needle = q.trim().toLowerCase();
+  const deferredQ = useDeferredValue(q);
+  const needle = deferredQ.trim().toLowerCase();
   // the list shows the open workspace; a search looks through ALL workspaces
   const shown = useMemo(
     () => needle
@@ -547,7 +608,7 @@ export default function Sidebar({
         <nav className="vs-rail" aria-label="AgenticVenus">
           <button type="button" onClick={() => navigate("/home")} aria-label="Dashboard" data-tip="Dashboard" className="vs-rail-logo press">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.png" alt="" width={34} height={34} />
+            <img src="/logo.png" alt="" width={34} height={34} decoding="async" />
           </button>
 
           {railItems.map((item) => {
@@ -719,29 +780,23 @@ export default function Sidebar({
                 const gStatus = group ? groupStatus?.[chat.id] : undefined;
                 const anyWorking = group && members.some((m) => gStatus?.[m.id] === "working" || gStatus?.[m.id] === "thinking");
                 return (
-                  <div key={chat.id} className="group relative">
-                    <button type="button" data-drop-id={chat.id} onPointerDown={(e) => beginDrag(e, chat)} onDragStart={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()} draggable={false} onClick={() => { if (clickGuard()) return; setWorkspaceView("chat"); onSelect(chat.id); closeDrawer(); }} aria-current={active ? "true" : undefined} className={`vs-chat press ${active ? "on" : ""} ${drag?.chat.id === chat.id ? "grp-drag-src" : ""}`} title={group ? `${chat.agentName} (group)` : `${chat.agentName} — hold and drag onto another buddy to make a group`}>
-                      <span className="vs-buddy">{group
-                        ? <GroupCluster members={members.map((m) => ({ id: m.id, color: avatarFor(m.id, m.agentColor) }))} size={40} workingIds={new Set(members.filter((m) => gStatus?.[m.id] === "working").map((m) => m.id))} />
-                        : <BotAvatar color={avatarFor(chat.id, chat.agentColor)} size={40} working={live} animate={active ? true : "hover"} />}</span>
-                      <span className="vs-chat-text">
-                        <span className="vs-chat-name" title={chat.agentName}>{chat.agentName}</span>
-                        <span className={`vs-chat-status ${live || anyWorking ? "live" : unread ? "unread" : ""}`}>{group ? groupStatusLine(members.map((m) => ({ id: m.id, name: m.agentName })), gStatus) : statusLine(chat, live, unread)}</span>
-                      </span>
-                      {live && <i className="vs-dot live" />}
-                      {unread && <i className="vs-dot" />}
-                      <span className="grp-grip" data-grip title="Drag onto another buddy to create a group" aria-hidden><GripVertical size={16} /></span>
-                    </button>
-                    {!group && <button
-                      type="button"
-                      onClick={() => onArchive(chat.id)}
-                      aria-label={`Archive ${chat.agentName}`}
-                      title="Archive (Settings → Archived brings it back)"
-                      className="vs-arch"
-                    >
-                      <Archive size={14} />
-                    </button>}
-                  </div>
+                  <CoworkerRow
+                    key={chat.id}
+                    chat={chat}
+                    active={active}
+                    live={live}
+                    unread={unread}
+                    dragSrc={drag?.chat.id === chat.id}
+                    color={avatarFor(chat.id, chat.agentColor)}
+                    statusText={group ? groupStatusLine(members.map((m) => ({ id: m.id, name: m.agentName })), gStatus) : statusLine(chat, live, unread)}
+                    statusCls={live || anyWorking ? "live" : unread ? "unread" : ""}
+                    members={group ? members.map((m) => ({ id: m.id, color: avatarFor(m.id, m.agentColor) })) : null}
+                    workingKey={group ? members.filter((m) => gStatus?.[m.id] === "working").map((m) => m.id).join(",") : ""}
+                    onBeginDrag={stableBeginDrag}
+                    onSelect={onSelect}
+                    onArchive={onArchive}
+                    clickGuard={clickGuard}
+                  />
                 );
               })}
             </nav>
@@ -882,3 +937,7 @@ export default function Sidebar({
     </>
   );
 }
+
+// Memo: draft keystrokes in the page must not re-render the sidebar; it
+// still re-renders on its own drawer/avatar/activity subscriptions.
+export default memo(Sidebar);

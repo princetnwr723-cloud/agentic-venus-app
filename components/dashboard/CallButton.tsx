@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AudioLines, Check, Loader2, Mic, MicOff, Phone, PhoneOff, Square, Volume2, X } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
@@ -52,7 +52,7 @@ function useStrings() {
 
 const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 
-export default function CallButton({ agentName, chatId, variant = "plain" }: { agentName: string; chatId?: string; /** "voice" = the white round waveform button at the end of the message box */ variant?: "plain" | "voice" }) {
+function CallButton({ agentName, chatId, variant = "plain" }: { agentName: string; chatId?: string; /** "voice" = the white round waveform button at the end of the message box */ variant?: "plain" | "voice" }) {
   const mounted = useMounted();
   const { user } = useAuth();
   const { apiKeys, customProviders } = useKeys();
@@ -406,3 +406,5 @@ export default function CallButton({ agentName, chatId, variant = "plain" }: { a
     </>
   );
 }
+
+export default memo(CallButton);

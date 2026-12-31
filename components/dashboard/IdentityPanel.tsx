@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { Activity, AlertTriangle, Archive, Bell, Brain, CalendarClock, Check, ChevronRight, Clock, Command, Copy, Fingerprint, Globe, Heart, KeyRound, LayoutDashboard, LayoutGrid, List, Mail, MapPin, MessageCircle, Monitor, Pencil, Plug, Puzzle, RefreshCw, ShieldCheck, Users, X, Zap } from "lucide-react";
 import { doc, updateDoc } from "firebase/firestore";
 import BotAvatar from "@/components/BotAvatar";
@@ -14,7 +14,7 @@ import { friendlyErrorText } from "@/lib/friendly-error";
 import CoworkerEmailCard from "@/components/dashboard/CoworkerEmailCard";
 import { watchChatRuns, type RunView } from "@/lib/agent/client";
 import { registerBackHandler } from "@/lib/back-stack";
-import { isNativeShell } from "@/lib/app-home";
+import { isAppShell } from "@/lib/app-home";
 import {
   emptyIdentityOverview, hasIdentityOverviewShape, normalizeIdentityOverview,
   type IdentityOverview,
@@ -24,7 +24,7 @@ type Overview = IdentityOverview;
 
 const when = (v: string | number) => { const d = new Date(v); return isNaN(d.getTime()) ? "" : d.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
 
-export default function IdentityPanel({
+function IdentityPanelInner({
   open, onClose, chatId, uid, scheduledCount, name, color, presetRole, role, model, plugins, memories, skills, computer, getToken, onEmailCreated,
   onApps, onSkills, onKnowledge, onRoutines, onArchive,
 }: {
@@ -223,7 +223,7 @@ export default function IdentityPanel({
 
         <div className="ip-hero">
           <div className="ip-avatar">
-            <span className="ip-avatar-disc"><BotAvatar color={shown} size={150} /></span>
+            <span className="ip-avatar-disc"><BotAvatar color={shown} size={150} animate /></span>
             <button type="button" onClick={() => setEditing(true)} aria-label="Edit avatar" className="ip-pencil press"><Pencil size={26} /></button>
           </div>
           <h2 className="ip-name">{name}</h2>
@@ -365,7 +365,7 @@ export default function IdentityPanel({
                 unavailable ? (
                   <div className="ip-card">
                     <p className="text-[15px] leading-relaxed text-muted">
-                      {isNativeShell()
+                      {isAppShell()
                         ? `Coworker email is not set up yet — for now ${name} works without an email of its own, and everything else in this profile is ready.`
                         : `Email is not set up yet, or it could not be checked just now. ${name} keeps working without it; open this profile again in a moment to retry.`}
                     </p>
@@ -482,7 +482,7 @@ export default function IdentityPanel({
         {openRun && (
           <div className="absolute inset-0 z-10 flex items-end bg-black/55" onClick={() => setOpenRun(null)} role="presentation">
             <div
-              className="cc-in max-h-[82%] w-full overflow-y-auto rounded-t-[28px] bg-panel px-5 pb-[max(1.5rem,var(--sab))] pt-3 shadow-2xl"
+              className="cc-in max-h-[82%] w-full overflow-y-auto overscroll-contain rounded-t-[28px] bg-panel px-5 pb-[max(1.5rem,var(--sab))] pt-3 shadow-2xl"
               role="dialog" aria-modal="true" aria-label="Task details"
               onClick={(e) => e.stopPropagation()}
             >
@@ -511,3 +511,9 @@ export default function IdentityPanel({
     </div>
   );
 }
+
+// Memoised: dashboard re-renders (streaming replies, timers) must not
+// re-render the whole profile tree while it sits closed/open unchanged.
+// `if (!open) return null` inside is kept as before.
+const IdentityPanel = memo(IdentityPanelInner);
+export default IdentityPanel;

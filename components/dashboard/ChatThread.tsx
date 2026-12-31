@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ArrowDown, Check, CheckCircle2, Copy, CornerUpLeft, MoreHorizontal, Pencil, Plus, Repeat, Reply, RotateCcw, Share, TextSelect, ThumbsDown, ThumbsUp, Wrench, XCircle } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -258,7 +258,25 @@ function segsOf(d: Derived, shownText: string): Derived["segs"] {
   return d.segs;
 }
 
-export default function ChatThread({
+/* Off-screen message rows skip rendering work (content-visibility), so
+   scrolling a long chat only paints what is near the screen. The last row
+   never gets it: a streaming reply grows there and must not jump.
+   content-visibility also clips overflow (paint containment), and two bits
+   deliberately overflow the row: the reaction badge (-bottom-3) and the
+   hover dots button (-top-2). So the row carries 12px of padding top and
+   bottom INSIDE the clip box, cancelled by margins, keeping the exact same
+   visual spacing (space-y-5 = 20px between bubbles): non-first rows get
+   marginTop 8 (+12 padding = 20), the first row -12 (bubble flush at top),
+   marginBottom -12 cancels the bottom padding for whatever follows.
+   contain-intrinsic-size "auto" remembers each row's real height once it
+   has rendered, so scroll position stays put after the first pass. */
+const CV_ROW: React.CSSProperties = { contentVisibility: "auto", containIntrinsicSize: "auto 140px" };
+function cvStyle(isLast: boolean, flushTop: boolean): React.CSSProperties | undefined {
+  if (isLast) return undefined;
+  return { ...CV_ROW, paddingTop: 12, paddingBottom: 12, marginTop: flushTop ? -12 : 8, marginBottom: -12 };
+}
+
+function ChatThread({
   chatId,
   messages,
   pending,
@@ -453,7 +471,7 @@ export default function ChatThread({
         // legacy team-system messages stay readable as plain notes (the team system is removed)
         const mark = isAssistant ? m.team : undefined;
         if (mark && (mark.kind === "task" || mark.kind === "handoff" || mark.kind === "wait")) {
-          return <div key={i} data-msg={i} className="w-full"><p className="my-2 rounded-2xl border border-line bg-panel px-4 py-2.5 text-[13px] text-muted">{m.content}</p></div>;
+          return <div key={i} data-msg={i} className="w-full" style={isLast ? undefined : CV_ROW}><p className="my-2 rounded-2xl border border-line bg-panel px-4 py-2.5 text-[13px] text-muted">{m.content}</p></div>;
         }
         // group chat: which member agent is speaking (buddy + name above the bubble)
         const from = isAssistant && m.from ? { name: m.from.name, color: m.from.color as AvatarColor, kind: m.kind } : null;
@@ -510,7 +528,7 @@ export default function ChatThread({
         };
         const segs = isAssistant ? segsOf(d, shownText) : null;
         return (
-          <div key={i} data-msg={i} className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"} ${selectable === i ? "vw-selectable" : ""}`}>
+          <div key={i} data-msg={i} style={cvStyle(isLast, rel === 0 && startIndex === 0)} className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"} ${selectable === i ? "vw-selectable" : ""}`}>
             <MessageShell
               label={m.role === "user" ? "Your message. Swipe to reply, hold for options." : "Agent reply. Swipe to reply, hold for options."}
               onReplySwipe={onReply ? () => onReply(replyPreview(plainText), m.at) : undefined}
@@ -747,3 +765,7 @@ export default function ChatThread({
     </div>
   );
 }
+
+// Memo: draft keystrokes in the page must not re-render the whole thread.
+// (Streaming still re-renders via the messages prop, as before.)
+export default memo(ChatThread);

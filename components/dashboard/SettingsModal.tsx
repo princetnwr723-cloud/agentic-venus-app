@@ -2,7 +2,7 @@
 // Settings home, modelled on the reference sheet Prince sent: big title, X circle,
 // plan card with usage bar, then grouped rounded cards of icon + label + chevron rows.
 // Every row opens a real existing section or page. Detail pages keep the old sections.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -86,7 +86,7 @@ function fmtHours(sec: number) {
   return h >= 10 ? `${Math.round(h)}` : `${Math.round(h * 10) / 10}`;
 }
 
-function PlanCard({ onUpgrade }: { onUpgrade: () => void }) {
+const PlanCard = memo(function PlanCard({ onUpgrade }: { onUpgrade: () => void }) {
   const access = useAccess();
   const plan = planById(access?.plan ?? "free");
   const paid = access?.access === "paid";
@@ -141,7 +141,7 @@ function PlanCard({ onUpgrade }: { onUpgrade: () => void }) {
       </div>
     </section>
   );
-}
+});
 
 
 type UpdateState = { status?: string; version?: string | null; percent?: number | null; current?: string | null };
@@ -156,7 +156,7 @@ type UpdateBridge = {
 /** Settings Update button (Prince 30 Dec): automatic update was not
  *  reaching him, so one tap checks, downloads and restarts into the
  *  new version. On phone/web it just shows the version honestly. */
-function UpdateCard() {
+const UpdateCard = memo(function UpdateCard() {
   const [st, setSt] = useState<UpdateState>({ status: "idle" });
   const bridge = () => (window as unknown as { venusDesktop?: UpdateBridge }).venusDesktop;
   useEffect(() => {
@@ -209,9 +209,9 @@ function UpdateCard() {
       </div>
     </section>
   );
-}
+});
 
-export default function SettingsModal({
+function SettingsModalInner({
   open, onClose, section, chats = [], onSignOut, onMoveChat, onRenameWorkspace, onRestoreChat, onDeleteChat,
 }: {
   open: boolean;
@@ -230,6 +230,7 @@ export default function SettingsModal({
   const [q, setQ] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const goPlans = useCallback(() => setView("plans"), []);
 
   useEffect(() => {
     if (open) { setView(!section || section === "general" ? "home" : section); setQ(""); }
@@ -245,7 +246,8 @@ export default function SettingsModal({
     return () => window.removeEventListener("keydown", k);
   }, [open, onClose, aboutOpen, view]);
 
-  const needle = q.trim().toLowerCase();
+  // typing stays instant; filtering follows the deferred value
+  const needle = useDeferredValue(q).trim().toLowerCase();
   const groups = useMemo(
     () => GROUPS.map((g) => g.filter((r) => {
       if (!needle) return true;
@@ -307,7 +309,7 @@ export default function SettingsModal({
   return (
     <div className="fixed inset-0 z-50 bg-black/60 pt-[calc(var(--sat)+10px)] md:p-6" role="dialog" aria-modal="true" aria-label="Settings">
       <div className="mx-auto flex h-full w-full max-w-[1040px] flex-col overflow-hidden rounded-t-[28px] bg-panel shadow-2xl md:rounded-[28px]">
-        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {view === "home" ? (
             <div className="mx-auto w-full max-w-[640px] px-4 pb-16 pt-4 md:max-w-[960px] md:px-8 md:pt-6">
               <div className="flex items-start justify-between gap-4">
@@ -330,7 +332,7 @@ export default function SettingsModal({
               </label>
 
               <div className="mt-5">
-                <PlanCard onUpgrade={() => setView("plans")} />
+                <PlanCard onUpgrade={goPlans} />
               </div>
               <div className="mt-5">
                 <UpdateCard />
@@ -376,3 +378,9 @@ export default function SettingsModal({
     </div>
   );
 }
+
+// Memoised: dashboard re-renders (streaming replies, timers) must not
+// re-render the whole settings tree while it sits closed/open unchanged.
+// `if (!open) return null` inside is kept as before.
+const SettingsModal = memo(SettingsModalInner);
+export default SettingsModal;

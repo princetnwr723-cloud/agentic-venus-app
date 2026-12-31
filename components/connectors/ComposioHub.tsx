@@ -4,7 +4,7 @@
 //   mode "page"  -> /connectors: apps are switched on for ALL chats (universal).
 //   mode "chat"  -> the window inside a chat: apps can be limited to this chat, or shared with every chat.
 // Every app comes from Composio (about a thousand). Signing in happens on Composio's own page; AgenticVenus never sees a password.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Eye, LoaderCircle, Pencil, Plug, Search, Unlink, X } from "lucide-react";
 import AppLogo from "./AppLogo";
 import RoutineSuggestCard from "@/components/dashboard/RoutineSuggestCard";
@@ -24,14 +24,59 @@ type Filter = "all" | "connected";
 
 const EMPTY: State = EMPTY_CONNECTORS_STATE;
 
-function Switch({ on, disabled, label, onChange }: { on: boolean; disabled?: boolean; label: string; onChange: (v: boolean) => void }) {
+const Switch = memo(function Switch({ on, disabled, label, onChange }: { on: boolean; disabled?: boolean; label: string; onChange: (v: boolean) => void }) {
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
       className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold disabled:opacity-45 ${on ? "border-avatar-teal bg-avatar-teal/90" : "border-line bg-panel2"}`}>
       <span className={`absolute top-0.5 h-[18px] w-[18px] rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`} />
     </button>
   );
-}
+});
+
+// One app line. Memoised with plain boolean props so a state refresh
+// (connect watch, toggles elsewhere) does not re-render every row in
+// a long list — only rows whose own state actually changed.
+const ToolkitRow = memo(function ToolkitRow({ app, isConn, here, waiting, busy, configured, onOpen, onConnect }: {
+  app: Toolkit; isConn: boolean; here: boolean; waiting: boolean; busy: boolean; configured: boolean;
+  onOpen: (a: Toolkit) => void; onConnect: (a: Toolkit) => void;
+}) {
+  return (
+    <div className="cx-row">
+      <button type="button" onClick={() => onOpen(app)} className="cx-main press">
+        <AppLogo src={app.logo} slug={app.slug} name={app.name} size={42} />
+        <span className="min-w-0 flex-1">
+          <b>{app.name}</b>
+          {(isConn || app.toolsCount > 0) && <small>{isConn ? (here ? "On for your coworkers" : "Connected, off here") : `${app.toolsCount} tools`}</small>}
+        </span>
+      </button>
+      {isConn ? (
+        <span className={`cx-state ${here ? "on" : ""}`}>{here ? "On" : "Off"}</span>
+      ) : waiting ? (
+        <LoaderCircle size={18} className="animate-spin text-muted" aria-label="Waiting for sign-in" />
+      ) : (
+        <button type="button" disabled={busy || !configured} onClick={() => onConnect(app)} className="cx-connect press">{app.noAuth ? "Turn on" : "Connect"}</button>
+      )}
+    </div>
+  );
+});
+
+const FeaturedRow = memo(function FeaturedRow({ app, onOpen }: { app: Toolkit; onOpen: (a: Toolkit) => void }) {
+  return (
+    <button type="button" onClick={() => onOpen(app)} className="press">
+      <span className="min-w-0 flex-1">
+        <b>{app.name}</b>
+        <small>{app.description || "Let your coworkers work in this app."}</small>
+      </span>
+      <AppLogo src={app.logo} slug={app.slug} name={app.name} size={62} />
+    </button>
+  );
+});
+
+// Rendered-row caps: a thousand-app catalogue must not put hundreds of
+// rows in the DOM at once. "Show more" reveals the next chunk (and
+// fetches the next server page once everything loaded is visible).
+const APP_ROW_CAP = 72;
+const TOOL_ROW_CAP = 80;
 
 export default function ComposioHub({
   mode, chatId, chatName, getToken, onChanged, justConnected,
@@ -66,6 +111,14 @@ export default function ComposioHub({
   const [confirmOff, setConfirmOff] = useState(false);
   const [watch, setWatch] = useState<string[]>([]);
   const seq = useRef(0);
+  // Typing stays instant; the list work (fetch + grouping) follows the
+  // deferred value so fast typing never queues renders behind it.
+  const deferredQ = useDeferredValue(q);
+  const deferredToolQ = useDeferredValue(toolQ);
+  // Row caps keyed by what is being listed: a new search/filter/app
+  // starts back at the first chunk without an effect round-trip.
+  const [appCap, setAppCap] = useState<{ key: string; n: number }>({ key: "", n: APP_ROW_CAP });
+  const [toolCap, setToolCap] = useState<{ key: string; n: number }>({ key: "", n: TOOL_ROW_CAP });
 
   const call = useCallback(async <T,>(body: Record<string, unknown>): Promise<T> => {
     const token = await tokenRef.current();
@@ -136,7 +189,7 @@ export default function ComposioHub({
     const my = ++seq.current;
     setLoading(true);
     try {
-      const r = normalizeConnectorsPage(await call<unknown>({ action: "toolkits", q: q.trim(), category, page, size: 36, filter: filter === "connected" ? "connected" : "all" }));
+      const r = normalizeConnectorsPage(await call<unknown>({ action: "toolkits", q: deferredQ.trim(), category, page, size: 36, filter: filter === "connected" ? "connected" : "all" }));
       if (my !== seq.current) return;
       setList((cur) => ({ ...r, items: append ? [...cur.items, ...r.items.filter((x) => !cur.items.some((y) => y.slug === x.slug))] : r.items }));
       if (!cats.length && r.categories.length) setCats(r.categories);
@@ -145,13 +198,13 @@ export default function ComposioHub({
       if (my === seq.current) setErr(friendlyErrorText(e, "Could not load apps."));
     } finally { if (my === seq.current) setLoading(false); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [call, q, category, filter, mode]);
+  }, [call, deferredQ, category, filter, mode]);
 
   useEffect(() => {
     if (!st.configured) { setLoading(false); return; }
-    const h = setTimeout(() => void load(1, false), q ? 260 : 0);
+    const h = setTimeout(() => void load(1, false), deferredQ ? 260 : 0);
     return () => clearTimeout(h);
-  }, [load, q, st.configured, st.universal.length, st.chat.length, st.connected.length]);
+  }, [load, deferredQ, st.configured, st.universal.length, st.chat.length, st.connected.length]);
 
   // drawer: the tools of the open app
   useEffect(() => {
@@ -169,7 +222,8 @@ export default function ComposioHub({
   const onHere = (s: string) => universal.has(s) || (mode === "chat" && chat.has(s));
   const bySlug = useMemo(() => new Map([...st.apps, ...list.items].map((a) => [a.slug, a] as const)), [st.apps, list.items]);
 
-  async function connect(app: Toolkit) {
+  // Stable identity so memoised rows do not re-render on every refresh.
+  const connect = useCallback(async (app: Toolkit) => {
     setBusy(app.slug); setErr(""); setNote("");
     // PC app: never pre-open a blank window — it became the black
     // "Sign in" window (29 Dec). Sign-in opens in the system browser
@@ -193,7 +247,8 @@ export default function ComposioHub({
       void refresh(true);
     } catch (e) { w?.close(); setErr(friendlyErrorText(e, "Could not start the sign-in.")); }
     setBusy("");
-  }
+  }, [call, mode, refresh]);
+  const connectRow = useCallback((a: Toolkit) => { void connect(a); }, [connect]);
 
   async function toggle(app: Toolkit, scope: "chat" | "universal", on: boolean) {
     setSt((s) => scope === "universal"
@@ -233,35 +288,34 @@ export default function ComposioHub({
     }
     return out;
   }, [list.items, featured]);
-  const grouped = filter === "all" && !q.trim() && !category && list.items.length > 0;
+  const grouped = filter === "all" && !deferredQ.trim() && !category && list.items.length > 0;
 
-  const shownTools = (tools ?? []).filter((t) => !toolQ.trim() || `${t.slug} ${t.name} ${t.description}`.toLowerCase().includes(toolQ.trim().toLowerCase()));
-  const reads = (tools ?? []).filter((t) => t.risk === "read").length;
+  const shownTools = useMemo(() => {
+    const needle = deferredToolQ.trim().toLowerCase();
+    return (tools ?? []).filter((t) => !needle || `${t.slug} ${t.name} ${t.description}`.toLowerCase().includes(needle));
+  }, [tools, deferredToolQ]);
+  const reads = useMemo(() => (tools ?? []).filter((t) => t.risk === "read").length, [tools]);
+
+  // flat list (search / category / connected): cap the rendered rows
+  const appListKey = `${filter}|${category}|${deferredQ.trim().toLowerCase()}`;
+  const visibleApps = appCap.key === appListKey ? appCap.n : APP_ROW_CAP;
+  const toolListKey = `${open?.slug ?? ""}|${deferredToolQ.trim().toLowerCase()}`;
+  const visibleTools = toolCap.key === toolListKey ? toolCap.n : TOOL_ROW_CAP;
 
   // one line of a list: logo, name, and either Connect or the state
-  const renderRow = (a: Toolkit) => {
-    const isConn = connected.has(a.slug);
-    const here = onHere(a.slug);
-    const waiting = watch.includes(a.slug) || st.waiting.includes(a.slug);
-    return (
-      <div key={a.slug} className="cx-row">
-        <button type="button" onClick={() => setOpen(a)} className="cx-main press">
-          <AppLogo src={a.logo} slug={a.slug} name={a.name} size={42} />
-          <span className="min-w-0 flex-1">
-            <b>{a.name}</b>
-            {(isConn || a.toolsCount > 0) && <small>{isConn ? (here ? "On for your coworkers" : "Connected, off here") : `${a.toolsCount} tools`}</small>}
-          </span>
-        </button>
-        {isConn ? (
-          <span className={`cx-state ${here ? "on" : ""}`}>{here ? "On" : "Off"}</span>
-        ) : waiting ? (
-          <LoaderCircle size={18} className="animate-spin text-muted" aria-label="Waiting for sign-in" />
-        ) : (
-          <button type="button" disabled={busy === a.slug || !st.configured} onClick={() => void connect(a)} className="cx-connect press">{a.noAuth ? "Turn on" : "Connect"}</button>
-        )}
-      </div>
-    );
-  };
+  const renderRow = (a: Toolkit) => (
+    <ToolkitRow
+      key={a.slug}
+      app={a}
+      isConn={connected.has(a.slug)}
+      here={onHere(a.slug)}
+      waiting={watch.includes(a.slug) || st.waiting.includes(a.slug)}
+      busy={busy === a.slug}
+      configured={st.configured}
+      onOpen={setOpen}
+      onConnect={connectRow}
+    />
+  );
 
   return (
     <div className="cx">
@@ -303,15 +357,7 @@ export default function ComposioHub({
         <>
           <h2 className="cx-h">Featured</h2>
           <div className="cx-card cx-feat">
-            {featured.map((a) => (
-              <button key={a.slug} type="button" onClick={() => setOpen(a)} className="press">
-                <span className="min-w-0 flex-1">
-                  <b>{a.name}</b>
-                  <small>{a.description || "Let your coworkers work in this app."}</small>
-                </span>
-                <AppLogo src={a.logo} slug={a.slug} name={a.name} size={62} />
-              </button>
-            ))}
+            {featured.map((a) => <FeaturedRow key={a.slug} app={a} onOpen={setOpen} />)}
           </div>
 
           {groups.map((g) => (
@@ -325,7 +371,7 @@ export default function ComposioHub({
           ))}
         </>
       ) : (
-        list.items.length > 0 && <div className="cx-card mt-6">{list.items.map(renderRow)}</div>
+        list.items.length > 0 && <div className="cx-card mt-6">{list.items.slice(0, visibleApps).map(renderRow)}</div>
       )}
 
       {loading && list.items.length === 0 && (
@@ -342,10 +388,19 @@ export default function ComposioHub({
         </div>
       )}
 
-      {list.items.length < list.total && (
+      {(list.items.length < list.total || (!grouped && visibleApps < list.items.length)) && (
         <div className="mt-6 flex justify-center">
-          <button type="button" disabled={loading} onClick={() => void load(list.page + 1, true)} className="cx-more press">
-            {loading ? "Loading…" : `Show more (${list.total - list.items.length} left)`}
+          <button type="button" disabled={loading} onClick={() => {
+            // Reveal already-loaded rows first; fetch the next page only
+            // once everything loaded is on screen (cap grows with it).
+            if (!grouped && visibleApps < list.items.length) {
+              setAppCap({ key: appListKey, n: visibleApps + APP_ROW_CAP });
+            } else {
+              setAppCap({ key: appListKey, n: visibleApps + APP_ROW_CAP });
+              void load(list.page + 1, true);
+            }
+          }} className="cx-more press">
+            {loading ? "Loading…" : `Show more (${list.total - (grouped ? list.items.length : Math.min(visibleApps, list.items.length))} left)`}
           </button>
         </div>
       )}
@@ -363,7 +418,7 @@ export default function ComposioHub({
               <button type="button" aria-label="Close" onClick={() => setOpen(null)} className="rounded-full p-1.5 text-muted hover:bg-panel2 hover:text-ink"><X size={18} /></button>
             </div>
 
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto overscroll-contain">
               <div className="space-y-4 p-5">
                 {open.description && <p className="text-sm leading-relaxed text-muted">{open.description}</p>}
 
@@ -424,8 +479,8 @@ export default function ComposioHub({
                 )}
                 {tools === null && <div className="mt-4 space-y-2" aria-hidden="true">{[0, 1, 2, 3].map((i) => <div key={i} className="h-12 animate-pulse rounded-xl bg-panel2" />)}</div>}
                 {tools && tools.length === 0 && <p className="mt-4 text-sm text-muted">No tools were listed for this app.</p>}
-                <ul className="mt-3 space-y-0.5">
-                  {shownTools.slice(0, 120).map((t) => (
+                <ul className="cx-tools mt-3 space-y-0.5">
+                  {shownTools.slice(0, visibleTools).map((t) => (
                     <li key={t.slug} className="flex gap-3 rounded-xl px-2 py-2.5 hover:bg-panel2/60">
                       <span className="relative mt-0.5 shrink-0">
                         <AppLogo src={open.logo} slug={open.slug} name={open.name} size={30} />
@@ -439,7 +494,14 @@ export default function ComposioHub({
                     </li>
                   ))}
                 </ul>
-                {shownTools.length > 120 && <p className="mt-3 text-xs text-muted">Showing 120 of {shownTools.length}. Search to narrow it down; your coworker can search all of them.</p>}
+                {shownTools.length > visibleTools && (
+                  <div className="mt-3 flex items-center gap-3">
+                    <button type="button" onClick={() => setToolCap({ key: toolListKey, n: visibleTools + TOOL_ROW_CAP })} className="cx-more press">
+                      Show more ({shownTools.length - visibleTools} left)
+                    </button>
+                    <p className="text-xs text-muted">Showing {visibleTools} of {shownTools.length}. Search to narrow it down; your coworker can search all of them.</p>
+                  </div>
+                )}
               </div>
             </div>
           </aside>

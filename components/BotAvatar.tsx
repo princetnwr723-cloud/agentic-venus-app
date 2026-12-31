@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState, type CSSProperties } from "react";
+import { memo, useEffect, useId, useState, type CSSProperties } from "react";
 import { buildTheme, type AvatarTheme } from "@/lib/avatar-theme";
 import { parseAvatar, type AvatarColor, type MascotExpr } from "@/lib/bots";
 import { isBuddy, type BuddyState } from "@/lib/buddies";
@@ -469,7 +469,7 @@ function Mascot({
   value: AvatarColor;
   size: number;
   working: boolean;
-  animate: boolean;
+  animate: boolean | "hover";
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const { expr, hex } = parseAvatar(value);
@@ -494,7 +494,7 @@ function Mascot({
     `mv-expr-${expr}`,
     working ? "mv-working" : "",
     pc === "in" ? "mv-pc-in" : pc === "out" ? "mv-pc-out" : "",
-    animate ? "" : "mv-still",
+    animate === false ? "mv-still" : animate === "hover" && !working ? "mv-hoveronly" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -606,16 +606,16 @@ function Any({
     );
   }
   const busy = working || state === "thinking" || state === "working";
-  return <Mascot value={value} size={size} working={busy} animate={animate !== false} />;
+  return <Mascot value={value} size={size} working={busy} animate={animate} />;
 }
 
-export default function BotAvatar({
+function BotAvatarInner({
   color,
   paired,
   size = 36,
   ring = false,
   working = false,
-  animate = true,
+  animate,
   happy = false,
   state,
 }: {
@@ -628,14 +628,19 @@ export default function BotAvatar({
   happy?: boolean;
   state?: BuddyState;
 }) {
+  // Blinking buddies are Prince's design (22 Dec) — they stay animated by
+  // default. Smoothness comes from memo + the idle-pause CSS in lists,
+  // not from stilling the buddies. Explicit animate always wins.
+  // Note: there is no <img> here — both buddy kinds are inline SVG.
+  const effAnimate: boolean | "hover" = animate ?? true;
   if (paired) {
     return (
       <div className="relative shrink-0" style={{ width: size, height: size }}>
         <div className="absolute left-0 top-0">
-          <Any value={paired} size={size * 0.72} working={working} animate={animate} happy={happy} state={state} />
+          <Any value={paired} size={size * 0.72} working={working} animate={effAnimate} happy={happy} state={state} />
         </div>
         <div className="absolute bottom-0 right-0 rounded-full ring-2 ring-panel">
-          <Any value={color} size={size * 0.72} working={working} animate={animate} happy={happy} state={state} />
+          <Any value={color} size={size * 0.72} working={working} animate={effAnimate} happy={happy} state={state} />
         </div>
       </div>
     );
@@ -646,7 +651,13 @@ export default function BotAvatar({
       className={`shrink-0 ${ring ? "rounded-full ring-2 ring-gold/70" : ""}`}
       style={{ width: size, height: size }}
     >
-      <Any value={color} size={size} working={working} animate={animate} happy={happy} state={state} />
+      <Any value={color} size={size} working={working} animate={effAnimate} happy={happy} state={state} />
     </div>
   );
 }
+
+// Memoised: every prop is a primitive, so list re-renders (streaming
+// replies, timers) skip every unchanged buddy instead of rebuilding
+// its SVG tree.
+const BotAvatar = memo(BotAvatarInner);
+export default BotAvatar;

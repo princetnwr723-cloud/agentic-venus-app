@@ -106,6 +106,20 @@ html[data-touch="1"] .vw-orb, html[data-touch="1"] .vw-name {
   backdrop-filter: blur(6px);
 }
 html[data-touch="1"] .blob { filter: blur(36px); will-change: auto; }
+html[data-touch="1"] .vw-top::before {
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  backdrop-filter: blur(10px) saturate(1.3);
+}
+html[data-touch="1"] .vw-orb, html[data-touch="1"] .vw-name {
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+  backdrop-filter: blur(10px) saturate(1.4);
+}
+/* Every scroll pane inside the app shell: momentum scrolling, and the
+   scroll never chains into the fixed shell behind it. */
+.av-app-shell .overflow-y-auto {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
 
 /* Off-screen messages cost nothing to paint (browser skips them);
    intrinsic size keeps the scrollbar honest. */
@@ -117,8 +131,12 @@ html[data-touch="1"] .blob { filter: blur(36px); will-change: auto; }
 /* Every buddy in a long chat list was animating SVG transforms forever.
    In lists, idle buddies rest; the working buddy + hover still move.
    Header / new-chat / loader buddies are untouched (full motion). */
-.vs-panel .bd:not(.bd-working):not(:hover) *,
-.vs-rail .bd:not(.bd-working):not(:hover) * {
+.vs-panel .bd:not(.bd-working):not(.bd-happy):not([class*="bd-s-"]):not(:hover) *,
+.vs-rail .bd:not(.bd-working):not(.bd-happy):not([class*="bd-s-"]):not(:hover) *,
+.vs-panel .mv:not(.mv-working):not(:hover) *,
+.vs-rail .mv:not(.mv-working):not(:hover) *,
+.vw-scroll .bd:not(.bd-working):not(.bd-happy):not([class*="bd-s-"]):not(:hover) *,
+.vw-scroll .mv:not(.mv-working):not(:hover) * {
   animation-play-state: paused !important;
 }
 /* App in background / screen off: nothing animates. */

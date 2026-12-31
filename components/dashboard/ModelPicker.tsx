@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { PROVIDERS, providerMeta, type ProviderId } from "@/lib/providers";
 import FountBadge from "@/components/fount/FountBadge";
@@ -25,7 +25,7 @@ function shortModel(id: string): string {
  *  - variant="inline" (default): the two small drop-downs, used on the Venus Pro start page.
  *  - variant="pill": a pill like Claude's ("Sonnet 5.5 · Medium") that opens a sheet with the providers and a searchable list of models.
  */
-export default function ModelPicker({
+function ModelPicker({
   provider,
   model,
   apiKeys,
@@ -44,7 +44,7 @@ export default function ModelPicker({
   onPowerChange?: (level: PowerLevel) => void;
 }) {
   const { customProviders } = useKeys();
-  const available = PROVIDERS.filter((p) => apiKeys[p.id]);
+  const available = useMemo(() => PROVIDERS.filter((p) => apiKeys[p.id]), [apiKeys]);
   const customOf = (id: ProviderId) => customProviders.find((c) => c.providerId === id);
   const [models, setModels] = useState<string[]>(providerMeta(provider).models);
   const [loading, setLoading] = useState(false);
@@ -152,10 +152,23 @@ export default function ModelPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProvider, key, customProviders]);
 
+  const deferredQ = useDeferredValue(q);
   const filtered = useMemo(() => {
-    const n = q.trim().toLowerCase();
+    const n = deferredQ.trim().toLowerCase();
     return n ? models.filter((m) => m.toLowerCase().includes(n)) : models;
-  }, [models, q]);
+  }, [models, deferredQ]);
+
+  // Stable handlers so the memoised chips/rows below skip re-rendering
+  // while the search box is typed in (only rows whose props change paint).
+  const pickProvider = useCallback((p: ProviderId) => {
+    setSheetProvider(p);
+    setQ("");
+  }, []);
+  const pickModel = useCallback((p: ProviderId, m: string) => {
+    onChange(p, m);
+    setOpen(false);
+    setQ("");
+  }, [onChange]);
 
   if (available.length === 0 && customProviders.length === 0) return null;
 
@@ -172,10 +185,6 @@ export default function ModelPicker({
 
   // ------------------------------------------------------------------ pill (Claude style)
   if (variant === "pill") {
-    const pickProvider = (p: ProviderId) => {
-      setSheetProvider(p);
-      setQ("");
-    };
     return (
       <>
         <button
@@ -228,30 +237,10 @@ export default function ModelPicker({
           )}
           <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {available.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => pickProvider(p.id)}
-                aria-pressed={sheetProvider === p.id}
-                className={`press shrink-0 rounded-full border px-3.5 py-1.5 text-[13px] transition-colors ${
-                  sheetProvider === p.id ? "border-gold/60 bg-gold/15 text-gold" : "border-line bg-panel text-muted"
-                }`}
-              >
-                {p.label.replace(/\s*\(.*\)$/, "")}
-              </button>
+              <ProviderChip key={p.id} id={p.id} label={p.label.replace(/\s*\(.*\)$/, "")} pressed={sheetProvider === p.id} onPick={pickProvider} />
             ))}
             {customProviders.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => pickProvider(c.providerId as ProviderId)}
-                aria-pressed={sheetProvider === c.providerId}
-                className={`press shrink-0 rounded-full border px-3.5 py-1.5 text-[13px] transition-colors ${
-                  sheetProvider === c.providerId ? "border-gold/60 bg-gold/15 text-gold" : "border-line bg-panel text-muted"
-                }`}
-              >
-                {c.name}
-              </button>
+              <ProviderChip key={c.id} id={c.providerId as ProviderId} label={c.name} pressed={sheetProvider === c.providerId} onPick={pickProvider} />
             ))}
           </div>
 
@@ -268,25 +257,20 @@ export default function ModelPicker({
 
           <div className="overflow-hidden rounded-2xl border border-line bg-panel/70">
             {loading && <p className="px-4 py-6 text-center text-sm text-muted">Loading your models…</p>}
-            {!loading && filtered.length === 0 && <p className="px-4 py-6 text-center text-sm text-faint">No model matches “{q}”.</p>}
+            {!loading && filtered.length === 0 && <p className="px-4 py-6 text-center text-sm text-faint">No model matches “{deferredQ}”.</p>}
             {!loading &&
-              filtered.slice(0, 80).map((m, i) => {
-                const on = m === model && sheetProvider === provider;
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => { onChange(sheetProvider, m); setOpen(false); setQ(""); }}
-                    className={`press flex w-full items-center gap-3 px-4 py-3 text-left text-[14px] transition-colors hover:bg-panel2/70 ${i > 0 ? "border-t border-line/70" : ""} ${on ? "bg-panel2/80 text-ink" : "text-ink"}`}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate">{sheetCustom ? sheetCustom.name : m}</span>
-                      {sheetCustom && <span className="block truncate text-[12px] text-muted">{m}</span>}
-                    </span>
-                    {on && <Check size={16} className="shrink-0 text-gold" />}
-                  </button>
-                );
-              })}
+              filtered.slice(0, 60).map((m, i) => (
+                <ModelRow
+                  key={m}
+                  providerId={sheetProvider}
+                  modelId={m}
+                  label={sheetCustom ? sheetCustom.name : m}
+                  sublabel={sheetCustom ? m : undefined}
+                  on={m === model && sheetProvider === provider}
+                  first={i === 0}
+                  onPick={pickModel}
+                />
+              ))}
           </div>
 
           {sheetCustom ? (
@@ -391,3 +375,52 @@ export default function ModelPicker({
     </div>
   );
 }
+
+/** One provider chip in the sheet; memoised so search typing does not repaint every chip. */
+const ProviderChip = memo(function ProviderChip({ id, label, pressed, onPick }: {
+  id: ProviderId;
+  label: string;
+  pressed: boolean;
+  onPick: (p: ProviderId) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onPick(id)}
+      aria-pressed={pressed}
+      className={`press shrink-0 rounded-full border px-3.5 py-1.5 text-[13px] transition-colors ${
+        pressed ? "border-gold/60 bg-gold/15 text-gold" : "border-line bg-panel text-muted"
+      }`}
+    >
+      {label}
+    </button>
+  );
+});
+
+/** One model row in the sheet; memoised so search typing only repaints rows that change. */
+const ModelRow = memo(function ModelRow({ providerId, modelId, label, sublabel, on, first, onPick }: {
+  providerId: ProviderId;
+  modelId: string;
+  label: string;
+  sublabel?: string;
+  on: boolean;
+  first: boolean;
+  onPick: (p: ProviderId, m: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onPick(providerId, modelId)}
+      className={`press flex w-full items-center gap-3 px-4 py-3 text-left text-[14px] transition-colors hover:bg-panel2/70 ${!first ? "border-t border-line/70" : ""} ${on ? "bg-panel2/80 text-ink" : "text-ink"}`}
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{label}</span>
+        {sublabel && <span className="block truncate text-[12px] text-muted">{sublabel}</span>}
+      </span>
+      {on && <Check size={16} className="shrink-0 text-gold" />}
+    </button>
+  );
+});
+
+// Memo: draft keystrokes in the page must not re-render the picker pill.
+export default memo(ModelPicker);

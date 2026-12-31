@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Activity, Bell, Clock, Globe, KeyRound, Layers, Map, Plug, Sparkles, Users } from "lucide-react";
 import BotAvatar from "@/components/BotAvatar";
@@ -17,7 +17,7 @@ import { useHeaderButtons } from "@/lib/header-prefs";
 /** Every tool that used to live behind the three dots. The Profile page lists them and sends "venus:tool" with the key. */
 type Def = { key: string; label: string; icon: React.ReactNode; dot?: string; pressed?: boolean; onClick: () => void };
 
-export default function ChatHeader({
+function ChatHeader({
   name,
   color,
   onIdentity,
@@ -143,3 +143,7 @@ export default function ChatHeader({
     </>
   );
 }
+
+// Memo: draft keystrokes in the page must not re-render the header;
+// it still re-renders on its own activity/avatar/mobile subscriptions.
+export default memo(ChatHeader);

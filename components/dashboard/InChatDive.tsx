@@ -9,7 +9,7 @@
 // Phone/small screen: a clear "open on your computer" message.
 // Finish/STOP returns to the chat and posts a short English summary.
 // Frames are never stored: each frame is sent once and dropped.
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Mic, Square, Waves, X } from "lucide-react";
 import { fetchAccess, useAccess } from "@/lib/billing-client";
 import { useAuth } from "@/lib/auth-context";
@@ -42,7 +42,7 @@ declare global {
   }
 }
 
-export default function InChatDive({ agentName, chatId, context, draft, members, onSummary, model, provider }: {
+function InChatDive({ agentName, chatId, context, draft, getContext, getDraft, members, onSummary, model, provider }: {
   agentName: string;
   /** The chat's selected model/provider — Venus Dive runs on this model
    *  (Prince, 29 Dec). Recommended models are only a recommendation. */
@@ -51,6 +51,9 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
   chatId?: string;
   context: string;
   draft: string;
+  /** Smooth (31 Dec): read at tap time so typing does not re-render this button. */
+  getContext?: () => string;
+  getDraft?: () => string;
   /** Group chat: dive as one chosen member (same identity/context). */
   members?: Array<{ id: string; name: string }>;
   onSummary: (text: string) => void;
@@ -84,6 +87,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
   const workedRef = useRef(0); // asal actions hue = minute ka zikr tabhi
   const redirectRef = useRef<string | null>(null);
   const approvalRef = useRef<((ok: boolean) => void) | null>(null);
+  const liveContextRef = useRef(context);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const speedRef = useRef(speed);
@@ -185,7 +189,8 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
       }
       if (left !== null && left !== undefined) setMinutesLeft(left);
     }
-    const command = draft.trim() || "Help me with what is on my screen. Ask me if you need anything.";
+    const command = (getDraft ? getDraft() : draft).trim() || "Help me with what is on my screen. Ask me if you need anything.";
+    liveContextRef.current = getContext ? getContext() : context;
     if (isDesktop) {
       // Desktop app: the Electron overlay does the acting. Any failure is
       // shown here in plain English — never silently swallowed and never
@@ -220,7 +225,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
         // Same agent, same context: the overlay pill opens and runs,
         // the chat minimises, summary returns here.
         const r = await window.venusDesktop.startDive({
-          bucket: "in-chat", chatId, agentName: diveAs, context, command,
+          bucket: "in-chat", chatId, agentName: diveAs, context: liveContextRef.current, command,
           model: model || "", provider: provider || "",
           ...customStep,
         });
@@ -336,7 +341,7 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
           command, frame: { data: frame, mediaType: "image/jpeg" },
           bucket: "in-chat", sessionId: sessionRef.current,
           chatId: chatId || null,
-          context, agentName: diveAs, history, step,
+          context: liveContextRef.current, agentName: diveAs, history, step,
           ...(model ? { model } : {}), ...(provider ? { provider } : {}),
           ...customStep,
           screen: { width: video.videoWidth, height: video.videoHeight },
@@ -530,3 +535,5 @@ export default function InChatDive({ agentName, chatId, context, draft, members,
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export default memo(InChatDive);

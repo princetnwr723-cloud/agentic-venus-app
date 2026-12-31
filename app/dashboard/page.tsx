@@ -150,6 +150,16 @@ const histText = (m: ChatMessage) => {
 
 type Work = WorkEntry;
 
+/** Smooth (31 Dec): a callback whose identity never changes but which always
+ *  calls the latest closure. Memoised children (Sidebar, ChatThread,
+ *  ChatHeader, ModelPicker) can then skip re-rendering on every keystroke
+ *  in the message box — before this, typing re-rendered the whole dashboard. */
+function useStableCallback<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const ref = useRef(fn);
+  ref.current = fn;
+  return useCallback((...args: A) => ref.current(...args), []);
+}
+
 export default function DashboardPage() {
   const { user, loading: authLoading } = useAuth();
   const { apiKeys, customProviders, e2bKey, pcCredentials, savePcCredential, loading: keysLoading } = useKeys();
@@ -316,7 +326,7 @@ export default function DashboardPage() {
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
-  const openSettings = (section: SettingsSection) => { setSettingsSection(section); setSettingsOpen(true); };
+  const openSettings = useCallback((section: SettingsSection) => { setSettingsSection(section); setSettingsOpen(true); }, []);
   const [routinePrefill, setRoutinePrefill] = useState<string | null>(null);
   const [runningRoutineId, setRunningRoutineId] = useState<string | null>(null);
 
@@ -2739,11 +2749,105 @@ export default function DashboardPage() {
     } finally { setRunningRoutineId(null); }
   }
 
+
+  // Smooth (31 Dec): stable identities for memoised children, so typing in
+  // the message box no longer re-renders the sidebar / chat / header.
+  const sbNewChat = useStableCallback(() => setNewChatOpen(true));
+  const sbSignOut = useStableCallback(() => { void signOut(auth); });
+  const sbMoveChat = useStableCallback((chatId: string, workspace: string) => handleMoveChat(chatId, workspace));
+  const sbRenameWorkspace = useStableCallback((from: string, to: string) => handleRenameWorkspace(from, to));
+  const sbArchive = useStableCallback((id: string) => { void handleArchive(id); });
+  const sbMainChat = useStableCallback(() => { void handleMainChat(); });
+  const sbMergeChats = useStableCallback((dragId: string, targetId: string) => { void handleMergeChats(dragId, targetId); });
+  const sbCreateGroup = useStableCallback((ids: string[], name: string) => { void createGroup(ids, name); });
+  const hdrIdentity = useStableCallback(() => {
+    const c = chatsRef.current.find((x) => x.id === activeIdRef.current);
+    if (c && isGroupChat(c)) setGroupSheetOpen(true); else setIdentityOpen(true);
+  });
+  const hdrGroup = useStableCallback(() => setGroupSheetOpen(true));
+  const hdrSkills = useStableCallback(() => router.push(`/skills?chat=${activeIdRef.current}`));
+  const hdrRuns = useStableCallback(() => router.push("/runs"));
+  const hdrVpassword = useStableCallback(() => router.push(`/vpassword?chat=${activeIdRef.current}`));
+  const hdrConnectors = useStableCallback(() => setConnectorsOpen(true));
+  const hdrRoutines = useStableCallback(() => setRoutinesOpen(true));
+  const stablePcClick = useStableCallback(() => handlePcClick());
+  const thSaveAsRoutine = useStableCallback((t: string) => { setRoutinePrefill(t); setRoutinesOpen(true); });
+  const thSuggest = useStableCallback((t: string) => { void submitText(t); });
+  const thReply = useStableCallback((preview: string, at: number) => setReplyTo({ at, preview }));
+  const thRetry = useStableCallback((t: string) => { void submitText(t); });
+  const thEdit = useStableCallback((t: string) => {
+    if (draftRef.current.trim() && draftRef.current !== t) { toast("You already have a message typed. Send or clear it first, then edit this one."); return; }
+    setDraft(t);
+  });
+  const thReact = useStableCallback(async (at: number, reaction: string | undefined) => {
+    const chatId = activeIdRef.current;
+    if (!chatId || !user) return false;
+    const before = chatsRef.current.find((c) => c.id === chatId)?.messages ?? [];
+    let touched = false;
+    const msgs = before.map((mm) => {
+      if (touched || mm.at !== at) return mm;
+      touched = true;
+      const copy = { ...mm };
+      if (reaction) copy.reaction = reaction; else delete copy.reaction;
+      return copy;
+    });
+    patchChat(chatId, { messages: msgs });
+    try {
+      if (!(await reactToMessage(user.uid, chatId, at, reaction))) throw new Error("not found");
+      return true;
+    } catch {
+      patchChat(chatId, { messages: before });
+      toast("That reaction could not be saved. Check your connection and try again.");
+      return false;
+    }
+  });
+  const stableModelChange = useStableCallback((provider: ProviderId, model: string) => handleModelChange(provider, model));
+  const stablePowerChange = useStableCallback((level: PowerLevel) => handlePowerChange(level));
+  const stableToggleAuto = useStableCallback(() => toggleAuto());
+  const closeSettings = useStableCallback(() => setSettingsOpen(false));
+  const closeNewChat = useStableCallback(() => setNewChatOpen(false));
+  const closeRoutines = useStableCallback(() => { setRoutinesOpen(false); setRoutinePrefill(null); });
+  const closeConnectors = useStableCallback(() => setConnectorsOpen(false));
+  const closeIdentity = useStableCallback(() => setIdentityOpen(false));
+  const stableRestore = useStableCallback((id: string) => { void handleRestore(id); });
+  const stableDeleteChat = useStableCallback((id: string) => { void handleDeleteChat(id); });
+  const stablePickAgent = useStableCallback((agent: { name: string; color: AvatarColor }) => handlePickAgent(agent));
+  const stableCreateAgent = useStableCallback((name: string, color: AvatarColor) => handleCreateAgent(name, color));
+  const stableCreateRoutine = useStableCallback((input: { name: string; instructions: string; everyMinutes: number; startAt: number }) => handleCreateRoutine(input));
+  const stableToggleRoutine = useStableCallback((id: string, enabled: boolean) => handleToggleRoutine(id, enabled));
+  const stableDeleteRoutine = useStableCallback((id: string) => handleDeleteRoutine(id));
+  const stableRunRoutine = useStableCallback((routine: Routine) => handleRunRoutineNow(routine));
+  const stableGetToken = useStableCallback(() => (user ? user.getIdToken() : Promise.resolve("")));
+  // group header members: same array identity while the group is unchanged,
+  // so the memoised header does not re-render on every keystroke
+  const stableDiveSummary = useStableCallback((text: string) => {
+    const id = activeIdRef.current;
+    if (id) appendMessages(id, [{ role: "assistant", content: text, at: Date.now() }]);
+  });
+  const diveMembersCache = useRef<{ key: string; value: Array<{ id: string; name: string }> | undefined }>({ key: "", value: undefined });
+  const groupMembersCache = useRef<{ key: string; value: Array<{ id: string; color: AvatarColor; name: string }> | undefined }>({ key: "", value: undefined });
+
   if (authLoading || !user) return <LoadingScreen />;
 
   // group: the browser panel shows ONE member's own browser at a time (tabs switch members)
   const activeGroup = activeChat && isGroupChat(activeChat) ? activeChat : null;
   const activeMembers = activeGroup ? groupMembersOf(activeGroup) : [];
+  const headerGroupMembers = (() => {
+    if (!activeGroup) return undefined;
+    const key = activeMembers.map((m) => `${m.id}:${m.agentName}:${avatarFor(m.id, m.agentColor)}`).join("|");
+    if (groupMembersCache.current.key !== key) {
+      groupMembersCache.current = { key, value: activeMembers.map((m) => ({ id: m.id, color: avatarFor(m.id, m.agentColor), name: m.agentName })) };
+    }
+    return groupMembersCache.current.value;
+  })();
+  const composerDiveMembers = (() => {
+    if (!activeGroup) return undefined;
+    const key = activeMembers.map((m) => `${m.id}:${m.agentName}`).join("|");
+    if (diveMembersCache.current.key !== key) {
+      diveMembersCache.current = { key, value: activeMembers.map((m) => ({ id: m.id, name: m.agentName })) };
+    }
+    return diveMembersCache.current.value;
+  })();
   const pcChat = activeGroup
     ? activeMembers.find((m) => m.id === pcMemberId) ?? activeMembers.find((m) => sessions[m.id]?.running) ?? activeMembers[0] ?? activeChat
     : activeChat;
@@ -2767,9 +2871,9 @@ export default function DashboardPage() {
 
   return (
     <div className="av-app-shell flex w-full overflow-hidden bg-bg">
-      <Sidebar loading={!chatsLoaded} chats={chats} activeId={activeId} onSelect={setActiveId} onNewChat={() => setNewChatOpen(true)} userLabel={user.email ?? "Account"} onOpenSettings={openSettings} onSignOut={() => signOut(auth)} onMoveChat={handleMoveChat} onRenameWorkspace={handleRenameWorkspace} onArchive={(id) => void handleArchive(id)} onMainChat={() => void handleMainChat()}
-        onMergeChats={(dragId, targetId) => void handleMergeChats(dragId, targetId)}
-        onCreateGroup={(ids, name) => void createGroup(ids, name)}
+      <Sidebar loading={!chatsLoaded} chats={chats} activeId={activeId} onSelect={setActiveId} onNewChat={sbNewChat} userLabel={user.email ?? "Account"} onOpenSettings={openSettings} onSignOut={sbSignOut} onMoveChat={sbMoveChat} onRenameWorkspace={sbRenameWorkspace} onArchive={sbArchive} onMainChat={sbMainChat}
+        onMergeChats={sbMergeChats}
+        onCreateGroup={sbCreateGroup}
         groupStatus={groupStatus} />
 
       <div className="vs-stage flex min-w-0 flex-1" data-open={drawerOpen ? "true" : "false"}
@@ -2787,13 +2891,13 @@ export default function DashboardPage() {
           {activeChat && (
             <ChatHeader
               name={activeChat.agentName} color={activeChat.agentColor}
-              onIdentity={() => (activeGroup ? setGroupSheetOpen(true) : setIdentityOpen(true))}
-              groupMembers={activeGroup ? activeMembers.map((m) => ({ id: m.id, color: avatarFor(m.id, m.agentColor), name: m.agentName })) : undefined}
-              onGroup={activeGroup ? () => setGroupSheetOpen(true) : undefined}
-              onSkills={() => router.push(`/skills?chat=${activeChat.id}`)} onRuns={() => router.push("/runs")} onVpassword={() => router.push(`/vpassword?chat=${activeChat.id}`)}
-              onConnectors={() => setConnectorsOpen(true)} hasConnectors={connectedNames.length > 0}
-              onRoutines={() => setRoutinesOpen(true)} hasRoutines={routines.some((r) => r.enabled)}
-              onPc={handlePcClick} pcOpen={pcOpen} hasComputer={Boolean(activeSandboxId)} pcPaused={session.status === "paused"}
+              onIdentity={hdrIdentity}
+              groupMembers={headerGroupMembers}
+              onGroup={activeGroup ? hdrGroup : undefined}
+              onSkills={hdrSkills} onRuns={hdrRuns} onVpassword={hdrVpassword}
+              onConnectors={hdrConnectors} hasConnectors={connectedNames.length > 0}
+              onRoutines={hdrRoutines} hasRoutines={routines.some((r) => r.enabled)}
+              onPc={stablePcClick} pcOpen={pcOpen} hasComputer={Boolean(activeSandboxId)} pcPaused={session.status === "paused"}
             />
           )}
           {loadError && chats.length > 0 && <div className="vw-note flex items-center justify-between gap-3 border-b border-line bg-panel px-6 py-2 text-xs text-muted"><span>{loadError}</span><button onClick={() => setReloadTick((n) => n + 1)} className="shrink-0 text-ink underline">Try again</button></div>}
@@ -2843,12 +2947,12 @@ export default function DashboardPage() {
                       attach={attach} onPickFiles={(f) => void handleAttachFiles(f)} onRemoveAttach={(id) => setAttach((cur) => { cur.filter((x) => x.id === id).forEach(revokePreview); return cur.filter((x) => x.id !== id); })}
                       mentionables={mentionables} onMention={(token, id) => { pickedRef.current[token] = id; }}
                       replyTo={replyTo} onClearReply={() => setReplyTo(null)}
-                      chatId={activeChat.id} autoMode={autoMode} onToggleAuto={toggleAuto}
+                      chatId={activeChat.id} autoMode={autoMode} onToggleAuto={stableToggleAuto}
                       diveContext={diveContextFromChat({ agentName: activeChat.agentName, messages: activeChat.messages, draft })}
-                      diveMembers={activeGroup ? activeMembers.map((m) => ({ id: m.id, name: m.agentName })) : undefined}
-                      onDiveSummary={(text) => appendMessages(activeChat.id, [{ role: "assistant", content: text, at: Date.now() }])}
+                      diveMembers={composerDiveMembers}
+                      onDiveSummary={stableDiveSummary}
                       diveModel={powerModel(power, activeChat.provider, activeChat.model)} diveProvider={activeChat.provider}
-                      modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={handleModelChange} power={power} onPowerChange={handlePowerChange} />}
+                      modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={stableModelChange} power={power} onPowerChange={stablePowerChange} />}
                     />
                   </NewChatScreen>
                 </>
@@ -2863,37 +2967,12 @@ export default function DashboardPage() {
                         messages={viewMessages}
                         pending={sending && !streaming && !activeWork}
                         busy={sending || Boolean(activeWork)}
-                        onSaveAsRoutine={(t) => { setRoutinePrefill(t); setRoutinesOpen(true); }}
-                        onSuggest={(t) => void submitText(t)}
-                        onReply={(preview, at) => setReplyTo({ at, preview })}
-                        onReact={async (at, reaction) => {
-                          const chatId = activeChat.id;
-                          const before = chatsRef.current.find((c) => c.id === chatId)?.messages ?? [];
-                          let touched = false;
-                          const msgs = before.map((mm) => {
-                            if (touched || mm.at !== at) return mm;
-                            touched = true;
-                            const copy = { ...mm };
-                            if (reaction) copy.reaction = reaction; else delete copy.reaction;
-                            return copy;
-                          });
-                          patchChat(chatId, { messages: msgs });
-                          try {
-                            // a transaction over the freshest chat: writing this screen's whole
-                            // array back could erase a message that arrived meanwhile
-                            if (!(await reactToMessage(user.uid, chatId, at, reaction))) throw new Error("not found");
-                            return true;
-                          } catch {
-                            patchChat(chatId, { messages: before });
-                            toast("That reaction could not be saved. Check your connection and try again.");
-                            return false;
-                          }
-                        }}
-                        onRetry={(t) => void submitText(t)}
-                        onEdit={(t) => {
-                          if (draft.trim() && draft !== t) { toast("You already have a message typed. Send or clear it first, then edit this one."); return; }
-                          setDraft(t);
-                        }}
+                        onSaveAsRoutine={thSaveAsRoutine}
+                        onSuggest={thSuggest}
+                        onReply={thReply}
+                        onReact={thReact}
+                        onRetry={thRetry}
+                        onEdit={thEdit}
                         replyingAt={replyTo?.at ?? null}
                         agentColor={activeChat.agentColor}
                       />
@@ -2937,12 +3016,12 @@ export default function DashboardPage() {
                     attach={attach} onPickFiles={(f) => void handleAttachFiles(f)} onRemoveAttach={(id) => setAttach((cur) => { cur.filter((x) => x.id === id).forEach(revokePreview); return cur.filter((x) => x.id !== id); })}
                     mentionables={mentionables} onMention={(token, id) => { pickedRef.current[token] = id; }}
                     replyTo={replyTo} onClearReply={() => setReplyTo(null)}
-                    chatId={activeChat.id} autoMode={autoMode} onToggleAuto={toggleAuto}
+                    chatId={activeChat.id} autoMode={autoMode} onToggleAuto={stableToggleAuto}
                     diveContext={diveContextFromChat({ agentName: activeChat.agentName, messages: activeChat.messages, draft })}
-                    diveMembers={activeGroup ? activeMembers.map((m) => ({ id: m.id, name: m.agentName })) : undefined}
-                    onDiveSummary={(text) => appendMessages(activeChat.id, [{ role: "assistant", content: text, at: Date.now() }])}
+                    diveMembers={composerDiveMembers}
+                    onDiveSummary={stableDiveSummary}
                     diveModel={powerModel(power, activeChat.provider, activeChat.model)} diveProvider={activeChat.provider}
-                    modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={handleModelChange} power={power} onPowerChange={handlePowerChange} />}
+                    modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={stableModelChange} power={power} onPowerChange={stablePowerChange} />}
                   />
                 </>
               )}
@@ -3001,7 +3080,7 @@ export default function DashboardPage() {
                   <h1 className="cx-title">Connectors</h1>
                 </div>
                 <ViewErrorBoundary title="Connectors could not open" onBack={() => setWorkspaceView("chat")}>
-                  <ComposioHub mode="page" getToken={() => user!.getIdToken()} />
+                  <ComposioHub mode="page" getToken={stableGetToken} />
                 </ViewErrorBoundary>
               </div>
             )}
@@ -3010,24 +3089,24 @@ export default function DashboardPage() {
         )}
       </div>
 
-      <NewChatModal open={newChatOpen} onClose={() => setNewChatOpen(false)} customAgents={customAgents} onPick={handlePickAgent} onCreateAgent={handleCreateAgent} />
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} section={settingsSection} chats={chats} onSignOut={() => signOut(auth)} onMoveChat={handleMoveChat} onRenameWorkspace={handleRenameWorkspace} onRestoreChat={(id) => void handleRestore(id)} onDeleteChat={(id) => void handleDeleteChat(id)} />
+      <NewChatModal open={newChatOpen} onClose={closeNewChat} customAgents={customAgents} onPick={stablePickAgent} onCreateAgent={stableCreateAgent} />
+      <SettingsModal open={settingsOpen} onClose={closeSettings} section={settingsSection} chats={chats} onSignOut={sbSignOut} onMoveChat={sbMoveChat} onRenameWorkspace={sbRenameWorkspace} onRestoreChat={stableRestore} onDeleteChat={stableDeleteChat} />
       <ToastHost />
       {activeChat && (
-        <RoutinesPanel open={routinesOpen} onClose={() => { setRoutinesOpen(false); setRoutinePrefill(null); }} chatName={activeChat.agentName} routines={routines} prefillInstructions={routinePrefill} busyId={runningRoutineId} onCreate={handleCreateRoutine} onToggle={handleToggleRoutine} onDelete={handleDeleteRoutine} onRunNow={handleRunRoutineNow} />
+        <RoutinesPanel open={routinesOpen} onClose={closeRoutines} chatName={activeChat.agentName} routines={routines} prefillInstructions={routinePrefill} busyId={runningRoutineId} onCreate={stableCreateRoutine} onToggle={stableToggleRoutine} onDelete={stableDeleteRoutine} onRunNow={stableRunRoutine} />
       )}
       {activeChat && (
-        <ConnectorsModal open={connectorsOpen} onClose={() => setConnectorsOpen(false)} chatName={activeChat.agentName} chatId={activeChat.id} getToken={() => user!.getIdToken()} onChanged={() => { delete toolCache.current[activeChat.id]; }} />
+        <ConnectorsModal open={connectorsOpen} onClose={closeConnectors} chatName={activeChat.agentName} chatId={activeChat.id} getToken={stableGetToken} onChanged={() => { delete toolCache.current[activeChat.id]; }} />
       )}
       {activeChat && (
         <IdentityPanel
-          open={identityOpen} onClose={() => setIdentityOpen(false)} chatId={activeChat.id} uid={user.uid}
+          open={identityOpen} onClose={closeIdentity} chatId={activeChat.id} uid={user.uid}
           scheduledCount={routines.filter((r) => r.enabled).length}
           name={activeChat.agentName} color={activeChat.agentColor}
           presetRole={PRESET_AGENTS.find((a) => a.name === activeChat.agentName)?.role} role={roleOf(activeChat.id)}
           model={`${activeChat.provider} · ${activeChat.model}`} plugins={connectedNames}
           memories={brainOf(activeChat.id).memories.length} skills={brainOf(activeChat.id).skills.length} computer={pcStatus}
-          getToken={() => user.getIdToken()}
+          getToken={stableGetToken}
           onEmailCreated={(ph) => { patchChat(activeChat.id, { connectors: { ...(activeChat.connectors ?? {}), identity: ph } }); delete toolCache.current[activeChat.id]; }}
           onApps={() => setWorkspaceView("connectors")}
           onSkills={() => router.push(`/skills?chat=${activeChat.id}#skills`)}
