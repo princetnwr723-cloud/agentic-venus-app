@@ -106,7 +106,18 @@ test("first app open installs OpenCode automatically, bina click (Prince 1 Jan)"
   assert.doesNotMatch(engineSrc, /tap Install on OpenCode/);
 });
 
-test("version is 1.0.35 everywhere Prince looks", () => {
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.35"/);
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.35"/);
+test("version is 1.0.36 everywhere Prince looks", () => {
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.36"/);
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.36"/);
+});
+
+test("free model send never opens Secure credentials (Prince 1 Jan video: hlo, no reply)", () => {
+  const page = read("app/dashboard/page.tsx");
+  // The send gate must exempt the no-key free provider, like callLLM/streamLLM already did.
+  assert.match(page, /!key && chat\.provider !== "opencodefree" && !bridgeConfigured\(\)\) \{ openSettings\("keys"\)/);
+  // Server queue has no OpenCode engine/key: free chats stay in the in-app loop.
+  assert.match(page, /chat\.provider !== "opencodefree" && shouldUseCloudJob/);
+  // Native browser task + due-routine catch-up also run keyless on free models.
+  assert.match(page, /!key && chat\.provider !== "opencodefree"\) \{ openSettings\("keys"\); return "No API key for this chat's model\. Add your key/);
+  assert.match(page, /!apiKeys\[activeChat\.provider\] && activeChat\.provider !== "opencodefree"\) \{\s*\n\s*toast\("A routine is due/);
 });

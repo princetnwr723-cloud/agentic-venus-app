@@ -621,7 +621,7 @@ export default function DashboardPage() {
         (r.enabled && r.name.includes("[auto:") && r.nextRunAt > Date.now() && r.nextRunAt <= Date.now() + 45 * 60_000)) &&
       !dueRunRef.current.has(`${r.id}:${r.nextRunAt}:${r.lastRunAt ?? 0}`));
     if (!due.length) return;
-    if (!apiKeys[activeChat.provider]) {
+    if (!apiKeys[activeChat.provider] && activeChat.provider !== "opencodefree") {
       toast("A routine is due. Add your API key in Settings and it will run here.");
       return;
     }
@@ -1605,8 +1605,8 @@ export default function DashboardPage() {
     const chatId = chat.id;
     if (!user) return "";
     if (runningRef.current[chatId]) { const m = "This chat's computer is already running a task — one at a time."; setPcMessage(m, chatId); return m; }
-    const key = apiKeys[chat.provider];
-    if (!key) { openSettings("keys"); return "No API key for this chat's model. Add your key in Settings, then try again."; }
+    const key = apiKeys[chat.provider] ?? "";
+    if (!key && chat.provider !== "opencodefree") { openSettings("keys"); return "No API key for this chat's model. Add your key in Settings, then try again."; }
     runningRef.current[chatId] = true;
     stopRef.current[chatId] = false;
     stopGateRef.current[chatId] = newStopGate();
@@ -2373,7 +2373,10 @@ export default function DashboardPage() {
     const slash = Boolean(team || recipe);
     const analysis = hasCloud() && !slash ? analyzePcMessage(text) : { pureCommand: null, compound: false, stopAfter: false };
     const key = apiKeys[chat.provider];
-    if (!analysis.pureCommand && !forget && !remember && !recipe && !cIntent && !key && !bridgeConfigured()) { openSettings("keys"); return; }
+    // OpenCode free needs no key at all (Prince 1 Jan video: "hlo" on a free
+    // model opened Secure credentials instead of replying — this gate was
+    // the one send-path check that forgot the free provider).
+    if (!analysis.pureCommand && !forget && !remember && !recipe && !cIntent && !key && chat.provider !== "opencodefree" && !bridgeConfigured()) { openSettings("keys"); return; }
 
     const files = slash || !fromComposer ? [] : attach.filter((a) => a.status === "ready");
     const payload = text + attachmentBlock(files);
@@ -2479,7 +2482,9 @@ export default function DashboardPage() {
     // agent. Gate refusals (trial-only, limits) are calm answers shown here —
     // never a reason to run the same work around them. Bridge NOT configured:
     // this branch never runs and the existing path below is untouched.
-    if (!isCustomProviderId(chat.provider) && shouldUseCloudJob({ bridgeConfigured: bridgeConfigured(), isGroup: isGroupChat(chat), hasVision: Boolean(vision), computerMode })) {
+    // OpenCode free runs on this PC only — the server queue has no engine
+    // and no key for it, so free chats always take the in-app loop below.
+    if (!isCustomProviderId(chat.provider) && chat.provider !== "opencodefree" && shouldUseCloudJob({ bridgeConfigured: bridgeConfigured(), isGroup: isGroupChat(chat), hasVision: Boolean(vision), computerMode })) {
       try {
         if (!brains.current[chat.id]) await loadChatBrain(chat.id);
         const prompt = (text + fileLinks + extraSystem + brainPrompt(brainOf(chat.id), text)).slice(0, 32_000);
