@@ -370,7 +370,7 @@ export default function ChatComposer({
   const roundBtn = "press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel2 text-muted transition-colors hover:text-ink sm:h-9 sm:w-9";
 
   return (
-    <div className={`av-composer mx-auto w-full max-w-[820px] px-3 pt-2 sm:px-6 ${hero ? "pb-3" : "pb-[max(0.75rem,var(--sab))]"}`}>
+    <div className={`av-composer mx-auto w-full max-w-[780px] px-3 pt-2 sm:px-6 ${hero ? "pb-3" : "pb-[max(0.75rem,var(--sab))]"}`}>
       <style>{CSS}</style>
 
       {replyTo && (
@@ -535,7 +535,7 @@ export default function ChatComposer({
             enterKeyHint="enter"
             aria-label={`Message ${agentName}`}
             placeholder={placeholder}
-            className={`cc-ta block w-full resize-none bg-transparent px-5 pb-1 pt-4 text-[16px] leading-[24px] text-ink placeholder:text-faint focus:outline-none ${hero ? "min-h-[72px]" : "min-h-[52px]"}`}
+            className={`cc-ta block w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[16px] leading-[22px] text-ink placeholder:text-faint focus:outline-none sm:text-[14.5px] sm:leading-[21px] ${hero ? "min-h-[60px]" : "min-h-[44px]"}`}
             style={{ maxHeight: MAX_TEXTAREA_PX }}
           />
 

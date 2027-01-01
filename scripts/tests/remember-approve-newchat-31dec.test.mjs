@@ -43,7 +43,7 @@ test("harness folder is remembered across off/on and app restart", async () => {
   assert.match(ui, /chooseWholePc\(chatId\)/);
 });
 
-test("approval only for important work — normal commands and plan run at once", async () => {
+test("approval only for very important work — normal commands and plan run at once", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "venus-approve-"));
   const state = path.join(dir, "..", `${path.basename(dir)}-state.json`);
   const h = new VenusHarness({ stateFile: state });
@@ -55,9 +55,9 @@ test("approval only for important work — normal commands and plan run at once"
   const echo = await h.tool("chat-2", "run_command", { command: "echo hello-venus" }, { mode: "smart" });
   assert.equal(echo.needsApproval, undefined);
   const del = await h.tool("chat-2", "run_command", { command: "rm some-file.txt" }, { mode: "smart" });
-  assert.equal(del.needsApproval, true);
-  const install = await h.tool("chat-2", "run_command", { command: "npm install left-pad" }, { mode: "smart" });
-  assert.equal(install.needsApproval, true);
+  assert.equal(del.needsApproval, undefined); // Prince 1 Jan: single-file delete is ordinary
+  const install = await h.tool("chat-2", "run_command", { command: "npm install left-pad --dry-run" }, { mode: "smart" });
+  assert.equal(install.needsApproval, undefined); // installing is an ordinary dev step
   const push = await h.tool("chat-2", "git_push", {}, { mode: "smart" });
   assert.equal(push.needsApproval, true);
 

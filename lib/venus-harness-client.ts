@@ -95,7 +95,7 @@ Rules:
 - Never commit or push unless the user explicitly asked.
 - Do not claim success before a tool result proves it.
 - In the planning pass, only inspect and finish with a concrete plan.
-- Then carry the plan out at once — do not wait for plan approval (Prince, 31 Dec night). Only important steps (deleting, installing, network, commit, push, payment-like actions) ask first; ordinary edits and normal commands run without asking.
+- Then carry the plan out at once — do not wait for plan approval (Prince, 31 Dec night). Permission is asked ONLY for very important steps (push, publish/deploy, wiping a folder tree, admin rights, payment-like actions). Installing packages, edits, single-file deletes and normal commands run without asking — never wait for permission on ordinary steps.
 `;
 
 function parseModelJson(raw: string): Record<string, any> | null {
@@ -356,7 +356,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
   let plan: string;
   try {
     plan = await runLoop(
-      `Plan this task before doing anything. Inspect the workspace with read-only tools only (at most 6 inspection calls) — change nothing, run no commands that change anything. Then finish with a short, concrete plan in plain English: numbered steps, the files you will touch, how you will test, and anything important you will ask about before doing it (deleting, installing, network, commit, push). Keep it under 12 lines.\n\nTask: ${input.task}`,
+      `Plan this task before doing anything. Inspect the workspace with read-only tools only (at most 6 inspection calls) — change nothing, run no commands that change anything. Then finish with a short, concrete plan in plain English: numbered steps, the files you will touch, how you will test, and anything very important you will ask about before doing it (push, publish/deploy, wiping a folder tree). Keep it under 12 lines.\n\nTask: ${input.task}`,
       { readOnly: true, maxSteps: 12 },
     );
   } catch (e) {
@@ -374,7 +374,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
   let text: string;
   try {
     text = await runLoop(
-    `Your plan:\n${plan}\n\nNow carry it out for this task: ${input.task}\nFollow the plan, inspect before editing, test after editing, and finish with what changed and what you verified. Ordinary edits and normal commands run without asking; important steps ask first.`,
+    `Your plan:\n${plan}\n\nNow carry it out for this task: ${input.task}\nFollow the plan, inspect before editing, test after editing, and finish with what changed and what you verified. Ordinary edits, installs and normal commands run without asking; only very important steps ask first.`,
       { readOnly: false, maxSteps: 60 },
     );
   } catch (e) {

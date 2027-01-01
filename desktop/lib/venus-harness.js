@@ -120,14 +120,22 @@ function commandRisk(command) {
     /\b(mimikatz|sekurlsa|lsass)\b/,
   ];
   if (catastrophic.some((re) => re.test(lower))) return "deny";
+  // Prince (1 Jan): permission ONLY for very, very important work.
+  // Installing packages, reading a URL, deleting one file, chmod, killing
+  // a stuck process — ordinary dev steps, they run without asking.
+  // Ask only when it leaves the PC, publishes/deploys/destroys, wipes a
+  // tree, or needs admin rights.
   const ask = [
-    /\bgit\s+(push|reset\s+--hard|clean\s+-[^\s]*f|branch\s+-D)\b/,
-    /\b(npm|pnpm|yarn|bun|pip|pip3|uv|cargo|go|gem|composer)\s+(install|add|update|upgrade|publish)\b/,
-    /\b(curl|wget|invoke-webrequest|invoke-restmethod|ssh|scp|ftp)\b/,
-    /\b(remove-item|rm|rmdir|del|erase)\b/,
-    /\b(chmod|chown|icacls|takeown|set-executionpolicy)\b/,
-    /\b(docker|kubectl|terraform|aws|gcloud|az)\b[^\n]*\b(delete|destroy|remove|deploy|apply|push)\b/,
-    /\b(taskkill|kill|stop-process)\b/,
+    /\bgit\s+(push\b|reset\s+--hard\b|clean\s+-[^\s]*f|branch\s+-D\b)/,
+    /\b(npm|pnpm|yarn|bun|cargo|gem|composer|twine)\s+publish\b/,
+    /\b(docker|kubectl|terraform|aws|gcloud|az|vercel|netlify|flyctl|railway)\b[^\n]*\b(delete|destroy|remove|deploy|apply|push)\b/,
+    /\brm\s+(-[^\s]*r[^\s]*f|-[^\s]*f[^\s]*r|-[^\s]*r)\b/,
+    /\b(remove-item)\b[^\n]*-recurse\b/,
+    /\b(rmdir|rd)\b[^\n]*\/s\b/,
+    /\b(del|erase)\b[^\n]*\/s\b/,
+    /\b(curl|wget|invoke-webrequest|invoke-restmethod)\b[^\n]*(\s-d\s+@|--data(-binary|-raw)?\s+@|-F\s+\S+=@|--upload-file|\s-T\s)/,
+    /\bscp\b[^\n]*\S+@\S+:/,
+    /(^|\s)(sudo|runas)\b/,
   ];
   if (ask.some((re) => re.test(lower))) return "ask";
   const safe = [
@@ -469,21 +477,24 @@ class VenusHarness {
       if (approved || decision === "allow") return false;
       if (decision === "ask") return true;
       if (READ_TOOLS.has(name)) return false;
-      // Smart (the only way the app runs now, Prince 31 Dec): the plan was
-      // already approved, so ordinary edits run; deleting and restoring a
-      // checkpoint are important, so they ask first.
-      if (WRITE_TOOLS.has(name)) return mode === "manual" || (mode === "smart" && (name === "delete_file" || name === "checkpoint_restore"));
+      // Prince (1 Jan): permission ONLY for very, very important work.
+      // Edits and single-file deletes run at once — every touched file is
+      // checkpointed first, so they are undoable. Restoring a checkpoint
+      // overwrites many files at once, so that one still asks.
+      if (WRITE_TOOLS.has(name)) return mode === "manual" || (mode === "smart" && name === "checkpoint_restore");
       if (name === "run_command") {
         const risk = commandRisk(input.command);
         if (risk === "deny") return false;
-        // Prince (31 Dec night): approval only for important work. A normal
-        // PC command runs at once; deleting, installing, network, push and
-        // the like (risk "ask") still ask first.
         if (mode === "smart" || mode === "auto") return risk === "ask";
         return true;
       }
-      if (name === "git_commit" || name === "git_push" || name === "git_worktree") return true;
-      return true;
+      // Commit/push leave a permanent mark (push leaves the PC) — ask.
+      // A worktree is just a local copy; it runs without asking.
+      if (name === "git_commit" || name === "git_push") return true;
+      // Unknown tool: no permission card — execute() answers "unknown
+      // tool" and the model picks a real one (Prince 1 Jan: har step par
+      // permission nahi).
+      return false;
     })();
     if (name === "run_command" && commandRisk(input.command) === "deny") {
       return { ok: false, denied: true, error: "That command is blocked because it could damage the computer." };

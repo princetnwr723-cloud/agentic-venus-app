@@ -26,27 +26,27 @@ export function useSettingsStore() {
 
 export const Card = ({ title, children }: { title?: string; children: React.ReactNode }) => (
   <section className="overflow-hidden rounded-[22px] bg-panel2">
-    {title && <h3 className="px-5 pb-1 pt-4 text-[13px] font-semibold uppercase tracking-wide text-muted">{title}</h3>}
+    {title && <h3 className="px-4 pb-1 pt-3.5 text-[12px] font-semibold uppercase tracking-wide text-muted">{title}</h3>}
     {children}
   </section>
 );
 export const ToggleRow = ({ label, sub, on, onChange }: { label: string; sub?: string; on: boolean; onChange: (v: boolean) => void }) => (
-  <div className="flex items-center gap-4 px-5 py-3.5">
+  <div className="flex items-center gap-3 px-4 py-2.5">
     <div className="min-w-0 flex-1">
-      <p className="text-[15px] font-medium text-ink">{label}</p>
-      {sub && <p className="mt-0.5 text-[13px] leading-snug text-muted">{sub}</p>}
+      <p className="text-[13.5px] font-medium text-ink">{label}</p>
+      {sub && <p className="mt-0.5 text-[12px] leading-snug text-muted">{sub}</p>}
     </div>
     <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}
-      className={`relative h-[30px] w-[52px] shrink-0 rounded-full transition-colors ${on ? "bg-[#0a84ff]" : "bg-line"}`}>
-      <span className={`absolute top-[3px] h-6 w-6 rounded-full bg-white shadow transition-all ${on ? "left-[25px]" : "left-[3px]"}`} />
+      className={`relative h-[26px] w-[46px] shrink-0 rounded-full transition-colors ${on ? "bg-[#0a84ff]" : "bg-line"}`}>
+      <span className={`absolute top-[3px] h-5 w-5 rounded-full bg-white shadow transition-all ${on ? "left-[23px]" : "left-[3px]"}`} />
     </button>
   </div>
 );
 export const SelectRow = ({ label, sub, value, options, onChange }: { label: string; sub?: string; value: string; options: string[]; onChange: (v: string) => void }) => (
-  <div className="flex items-center gap-4 px-5 py-3.5">
+  <div className="flex items-center gap-3 px-4 py-2.5">
     <div className="min-w-0 flex-1">
-      <p className="text-[15px] font-medium text-ink">{label}</p>
-      {sub && <p className="mt-0.5 text-[13px] leading-snug text-muted">{sub}</p>}
+      <p className="text-[13.5px] font-medium text-ink">{label}</p>
+      {sub && <p className="mt-0.5 text-[12px] leading-snug text-muted">{sub}</p>}
     </div>
     <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}
       className="shrink-0 rounded-full bg-panel px-3 py-1.5 text-[13px] font-medium text-ink outline-none ring-1 ring-line">
@@ -71,8 +71,8 @@ export const GeneralExtras = memo(function GeneralExtras() {
         <ToggleRow label="Stay awake with the lid closed" sub="Keeps running with the lid shut. Pauses on low battery." on={bool("lidAwake")} onChange={(v) => set("lidAwake", v)} />
       </Card>
       <Card title="On your screen">
-        <div className="flex items-center gap-4 px-5 py-3.5">
-          <div className="min-w-0 flex-1"><p className="text-[15px] font-medium text-ink">Push to talk</p></div>
+        <div className="flex items-center gap-3 px-4 py-2.5">
+          <div className="min-w-0 flex-1"><p className="text-[13.5px] font-medium text-ink">Push to talk</p></div>
           <span className="rounded-full bg-panel px-3 py-1.5 text-[13px] font-medium text-muted ring-1 ring-line">{str("pushToTalkKey", "Ctrl+Alt+Space")}</span>
         </div>
         <Divider />
@@ -101,20 +101,20 @@ export const ComputerUseSection = memo(function ComputerUseSection() {
         ))}
       </Card>
       <Card title="Permissions">
-        <div className="flex items-center gap-4 px-5 py-3.5">
+        <div className="flex items-center gap-3 px-4 py-2.5">
           <Monitor size={20} className="shrink-0 text-muted" />
           <div className="min-w-0 flex-1">
-            <p className="text-[15px] font-medium text-ink">UI Automation</p>
-            <p className="mt-0.5 text-[13px] text-muted">Lets your coworker click, type and read buttons in your apps, the same way you would.</p>
+            <p className="text-[13.5px] font-medium text-ink">UI Automation</p>
+            <p className="mt-0.5 text-[12px] text-muted">Lets your coworker click, type and read buttons in your apps, the same way you would.</p>
           </div>
           <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium text-[#2aa88c]"><Check size={15} /> Working</span>
         </div>
         <Divider />
-        <div className="flex items-center gap-4 px-5 py-3.5">
+        <div className="flex items-center gap-3 px-4 py-2.5">
           <Monitor size={20} className="shrink-0 text-muted" />
           <div className="min-w-0 flex-1">
-            <p className="text-[15px] font-medium text-ink">Screen capture</p>
-            <p className="mt-0.5 text-[13px] text-muted">Venus Harness and the cloud computer see the screen only while a task runs.</p>
+            <p className="text-[13.5px] font-medium text-ink">Screen capture</p>
+            <p className="mt-0.5 text-[12px] text-muted">Venus Harness and the cloud computer see the screen only while a task runs.</p>
           </div>
           <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium text-[#2aa88c]"><Check size={15} /> Working</span>
         </div>
@@ -135,7 +135,7 @@ export const VoiceSection = memo(function VoiceSection() {
         <ToggleRow label="Answer voice messages with voice" on={bool("voiceReplies", true)} onChange={(v) => set("voiceReplies", v)} />
       </Card>
       <Card>
-        <div className="flex items-center gap-3 px-5 py-3.5 text-[15px] font-medium text-ink">
+        <div className="flex items-center gap-3 px-5 py-3.5 text-[13.5px] font-medium text-ink">
           <Mic size={18} className="text-muted" /> Advanced
           <ChevronRight size={18} className="ml-auto text-muted" />
         </div>
@@ -190,9 +190,9 @@ export const DataSection = memo(function DataSection() {
   return (
     <div className="space-y-5">
       <Card title="Storage">
-        <div className="px-5 py-4">
+        <div className="px-4 py-3">
           <div className="flex items-baseline justify-between gap-3">
-            <p className="text-[22px] font-semibold text-ink">{mb == null ? "On this device" : mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`}</p>
+            <p className="text-[19px] font-semibold text-ink">{mb == null ? "On this device" : mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`}</p>
             <button type="button" onClick={clean} className="press flex items-center gap-1.5 rounded-full bg-panel px-3.5 py-1.5 text-[13px] font-medium text-ink ring-1 ring-line">
               <Trash2 size={14} /> Clean up now
             </button>
@@ -204,10 +204,10 @@ export const DataSection = memo(function DataSection() {
         </div>
         {rows.map(([label, sub, size]) => (
           <div key={label}><Divider />
-            <div className="flex items-center gap-4 px-5 py-3.5">
+            <div className="flex items-center gap-3 px-4 py-2.5">
               <div className="min-w-0 flex-1">
-                <p className="text-[15px] font-medium text-ink">{label}</p>
-                <p className="mt-0.5 text-[13px] text-muted">{sub}</p>
+                <p className="text-[13.5px] font-medium text-ink">{label}</p>
+                <p className="mt-0.5 text-[12px] text-muted">{sub}</p>
               </div>
               <span className="shrink-0 text-[13px] text-muted">{size}</span>
               <ChevronRight size={17} className="shrink-0 text-muted" />
@@ -223,10 +223,10 @@ export const AboutSection = memo(function AboutSection() {
   return (
     <div className="space-y-5">
       <Card>
-        <div className="px-5 py-4">
-          <p className="text-[17px] font-semibold text-ink">AgenticVenus</p>
-          <p className="mt-1 text-[14px] text-muted">{BUILD_LABEL} · version {BUILD_VERSION}</p>
-          <p className="mt-3 text-[14px] leading-relaxed text-muted">
+        <div className="px-4 py-3">
+          <p className="text-[15.5px] font-semibold text-ink">AgenticVenus</p>
+          <p className="mt-1 text-[13px] text-muted">{BUILD_LABEL} · version {BUILD_VERSION}</p>
+          <p className="mt-3 text-[13px] leading-relaxed text-muted">
             Your AI coworkers, always on. Free models run through the OpenCode engine on your own PC — no account, no API key.
             Your own keys and plans work too, and always take over when free limits end.
           </p>
@@ -292,32 +292,32 @@ export const BotsSection = memo(function BotsSection() {
       </Card>
 
       <Card title="About you">
-        <div className="px-5 py-4">
+        <div className="px-4 py-3">
           <p className="font-mono text-[12px] font-semibold text-muted">ABOUT-YOU.md</p>
           <textarea value={str("aboutYou", "# About you\n\nWhat every coworker knows about you. Coworkers add what they learn; edit it any time.")}
             onChange={(e) => set("aboutYou", e.target.value)} rows={4} aria-label="About you"
-            className="mt-2 w-full resize-y rounded-2xl bg-panel px-4 py-3 text-[14px] leading-relaxed text-ink outline-none ring-1 ring-line focus:ring-[#0a84ff]/60" />
+            className="mt-2 w-full resize-y rounded-2xl bg-panel px-4 py-3 text-[13px] leading-relaxed text-ink outline-none ring-1 ring-line focus:ring-[#0a84ff]/60" />
           <p className="mt-1.5 text-[12px] text-muted">{str("aboutYou").length} characters · saved on this device</p>
         </div>
         <Divider />
-        <div className="px-5 py-4">
-          <p className="text-[15px] font-medium text-ink">Instructions</p>
+        <div className="px-4 py-3">
+          <p className="text-[13.5px] font-medium text-ink">Instructions</p>
           <textarea value={str("botInstructions")} onChange={(e) => set("botInstructions", e.target.value)} rows={3}
             placeholder="Instructions for every coworker — how every coworker should work" aria-label="Instructions for every coworker"
-            className="mt-2 w-full resize-y rounded-2xl bg-panel px-4 py-3 text-[14px] leading-relaxed text-ink outline-none ring-1 ring-line placeholder:text-muted focus:ring-[#0a84ff]/60" />
+            className="mt-2 w-full resize-y rounded-2xl bg-panel px-4 py-3 text-[13px] leading-relaxed text-ink outline-none ring-1 ring-line placeholder:text-muted focus:ring-[#0a84ff]/60" />
           <p className="mt-1.5 text-[12px] text-muted">{str("botInstructions").length} characters</p>
         </div>
       </Card>
 
       <Card title="Agents on this PC">
-        <div className="px-5 py-4">
+        <div className="px-4 py-3">
           <div className="flex items-start gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-panel text-[15px] font-bold text-ink ring-1 ring-line">OC</span>
             <div className="min-w-0 flex-1">
               <p className="text-[15px] font-semibold text-ink">OpenCode {st?.version ? <span className="font-normal text-muted">v{st.version}</span> : null}</p>
               {st?.installed
                 ? <p className="mt-0.5 text-[13px] font-medium text-[#2aa88c]">Ready · Free models · No account needed</p>
-                : <p className="mt-0.5 text-[13px] text-muted">Free models with no account, plus the model providers you connect.</p>}
+                : <p className="mt-0.5 text-[12px] text-muted">Free models with no account, plus the model providers you connect.</p>}
               {(busy || st?.installing || (bridge && st && !st.installed)) && <p className="mt-1 text-[13px] text-muted" role="status">Installing OpenCode automatically{pct != null ? ` · ${pct}%` : ""}… no click needed, then free models run on this PC.</p>}
             </div>
             {st?.installed ? (
@@ -333,8 +333,8 @@ export const BotsSection = memo(function BotsSection() {
             )}
             <button type="button" role="switch" aria-checked={bool("opencodeOn", true)} aria-label="OpenCode on"
               onClick={() => set("opencodeOn", !bool("opencodeOn", true))}
-              className={`relative h-[30px] w-[52px] shrink-0 rounded-full transition-colors ${bool("opencodeOn", true) ? "bg-[#0a84ff]" : "bg-line"}`}>
-              <span className={`absolute top-[3px] h-6 w-6 rounded-full bg-white shadow transition-all ${bool("opencodeOn", true) ? "left-[25px]" : "left-[3px]"}`} />
+              className={`relative h-[26px] w-[46px] shrink-0 rounded-full transition-colors ${bool("opencodeOn", true) ? "bg-[#0a84ff]" : "bg-line"}`}>
+              <span className={`absolute top-[3px] h-5 w-5 rounded-full bg-white shadow transition-all ${bool("opencodeOn", true) ? "left-[23px]" : "left-[3px]"}`} />
             </button>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -355,7 +355,7 @@ export const BotsSection = memo(function BotsSection() {
             <div className="flex items-center gap-3 px-5 py-3.5">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-panel text-[13px] font-bold text-ink ring-1 ring-line">{a.name.slice(0, 2)}</span>
               <div className="min-w-0 flex-1">
-                <p className="text-[15px] font-medium text-ink">{a.name} <span className="text-[12px] font-normal text-muted">Not installed</span></p>
+                <p className="text-[13.5px] font-medium text-ink">{a.name} <span className="text-[12px] font-normal text-muted">Not installed</span></p>
                 <p className="mt-0.5 truncate text-[13px] text-muted">{a.sub}</p>
               </div>
               <a href={a.url} target="_blank" rel="noreferrer"
@@ -390,7 +390,7 @@ export const BotsSection = memo(function BotsSection() {
             </div>
           </div>
         ))}
-        {more.length === 0 && <p className="px-5 py-6 text-center text-[14px] text-muted">No agent matches “{q}”.</p>}
+        {more.length === 0 && <p className="px-5 py-6 text-center text-[13px] text-muted">No agent matches “{q}”.</p>}
       </Card>
     </div>
   );

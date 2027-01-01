@@ -24,7 +24,7 @@ export default function SuggestionOptions({ options }: { options: SuggestionOpti
           type="button"
           disabled={o.disabled}
           onClick={o.onClick}
-          className={`w-full rounded-[14px] border border-dashed border-line px-4 py-3.5 text-left text-[15px] font-semibold leading-snug transition-colors hover:bg-panel2/60 active:bg-panel2 disabled:opacity-50 ${
+          className={`w-full rounded-[12px] border border-dashed border-line px-3.5 py-2.5 text-left text-[13.5px] font-semibold leading-snug transition-colors hover:bg-panel2/60 active:bg-panel2 disabled:opacity-50 ${
             o.quiet ? "font-medium text-muted" : "text-ink"
           }`}
         >

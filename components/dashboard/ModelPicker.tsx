@@ -209,7 +209,7 @@ function ModelPicker({
           aria-haspopup="dialog"
           aria-label={`Model: ${activeCustom ? activeCustom.name : model}. Tap to change`}
           title={activeCustom ? `${activeCustom.name} · ${model}` : `${providerMeta(provider).label} · ${model}`}
-          className="press flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full bg-panel2 px-3.5 text-[14px] text-ink transition-colors hover:bg-line/70 sm:h-9"
+          className="press flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full bg-panel2 px-3 text-[13px] text-ink transition-colors hover:bg-line/70 sm:h-9"
         >
           <span className="truncate font-medium">{activeCustom ? activeCustom.name : shortModel(model)}</span>
           {power && onPowerChange && <span className="shrink-0 text-muted">{powerInfo(power, provider, model).title}</span>}
@@ -220,7 +220,7 @@ function ModelPicker({
           {power && onPowerChange && (
             <div className="mb-4 rounded-2xl border border-line bg-panel/70 p-3.5">
               <div className="flex items-baseline justify-between gap-3">
-                <span className="text-[15px] font-medium text-ink">Power</span>
+                <span className="text-[13.5px] font-medium text-ink">Power</span>
                 <span className="min-w-0 truncate text-[12px] text-muted" aria-live="polite">
                   Now performs like {powerInfo(power, provider, model).likeModel}
                 </span>
@@ -427,7 +427,7 @@ const ModelRow = memo(function ModelRow({ providerId, modelId, label, sublabel, 
     <button
       type="button"
       onClick={() => onPick(providerId, modelId)}
-      className={`press flex w-full items-center gap-3 px-4 py-3 text-left text-[14px] transition-colors hover:bg-panel2/70 ${!first ? "border-t border-line/70" : ""} ${on ? "bg-panel2/80 text-ink" : "text-ink"}`}
+      className={`press flex w-full items-center gap-3 px-3.5 py-2.5 text-left text-[13.5px] transition-colors hover:bg-panel2/70 ${!first ? "border-t border-line/70" : ""} ${on ? "bg-panel2/80 text-ink" : "text-ink"}`}
     >
       <span className="min-w-0 flex-1">
         <span className="block truncate">{label}</span>

@@ -118,7 +118,7 @@ export default function KeysSection() {
       <div className="flex items-start gap-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-bg text-gold"><Plug size={18} /></span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-medium text-ink">{c.name}</span>
+          <span className="block truncate text-[13.5px] font-medium text-ink">{c.name}</span>
           <span className="block truncate text-xs text-muted">{c.model} · {c.baseUrl.replace(/^https?:\/\//, "")}</span>
           <span className="mt-0.5 block text-xs text-avatar-teal">
             {savedFlash === `custom:${c.id}` ? "Saved — pick it from the model list in any chat." : `Connected · ••••${c.apiKey.slice(-4)}`}
@@ -143,7 +143,7 @@ export default function KeysSection() {
     <Card className="!p-4">
       <div className="mb-1 flex items-center gap-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-bg text-gold"><Plug size={18} /></span>
-        <h3 className="text-[15px] font-medium text-ink">{customForm === "new" ? "Add custom provider" : "Edit custom provider"}</h3>
+        <h3 className="text-[13.5px] font-medium text-ink">{customForm === "new" ? "Add custom provider" : "Edit custom provider"}</h3>
       </div>
       <p className="mb-3 text-xs leading-relaxed text-muted">
         Any OpenAI-compatible provider works — for example a credits gateway. If the URL has no /v1 at the end, we add it.
@@ -192,7 +192,7 @@ export default function KeysSection() {
   const keyCard = (p: (typeof PROVIDERS)[number]) => (
     <Card key={p.id} className="!p-4">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-[15px] font-medium text-ink">{p.id === "openai" ? "OpenAI API key (ChatGPT / GPT models)" : p.label}</span>
+        <span className="text-[13.5px] font-medium text-ink">{p.id === "openai" ? "OpenAI API key (ChatGPT / GPT models)" : p.label}</span>
         <a href={p.keysUrl} target="_blank" rel="noreferrer" className="shrink-0 text-faint hover:text-ink" title="Get a key" aria-label={`Get a ${p.label} key`}><ExternalLink size={14} /></a>
       </div>
       {apiKeys[p.id] && <p className="mb-2 text-xs text-avatar-teal">Connected · {mask(apiKeys[p.id])}</p>}
@@ -250,7 +250,7 @@ export default function KeysSection() {
             >
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-bg text-gold">{it.icon}</span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[15px] font-medium text-ink">{it.name}</span>
+                <span className="block text-[13.5px] font-medium text-ink">{it.name}</span>
                 <span className="flex items-center gap-1.5 text-xs text-muted"><span className={`h-1.5 w-1.5 rounded-full ${it.on ? "bg-avatar-teal shadow-[0_0_8px_rgba(63,201,174,0.7)]" : "bg-faint"}`} />{it.on ? "Connected" : "Not connected"} · {it.sub}</span>
               </span>
               <ChevronRight size={15} className="hidden shrink-0 text-muted lg:block" />
@@ -262,12 +262,12 @@ export default function KeysSection() {
           {pane === "claude" && (
             <div className="space-y-3">
               <Card className="!p-4">
-                <h3 className="mb-1 text-[15px] font-medium text-ink">Connect AI plan</h3>
+                <h3 className="mb-1 text-[13.5px] font-medium text-ink">Connect AI plan</h3>
                 <p className="mb-3 text-xs leading-relaxed text-muted">Your coworkers run on your Claude Pro/Max plan — no API key bill.</p>
                 <PlanConnect engine="claude-plan" />
               </Card>
               <div>
-                <h3 className="mb-2 text-[15px] font-medium text-ink">Claude API key (for chat)</h3>
+                <h3 className="mb-2 text-[13.5px] font-medium text-ink">Claude API key (for chat)</h3>
                 <ClaudeConnect />
               </div>
               <LocalAgentsLink />
@@ -276,7 +276,7 @@ export default function KeysSection() {
           {pane === "chatgpt" && (
             <div className="space-y-3">
               <Card className="!p-4">
-                <h3 className="mb-1 text-[15px] font-medium text-ink">Connect AI plan</h3>
+                <h3 className="mb-1 text-[13.5px] font-medium text-ink">Connect AI plan</h3>
                 <p className="mb-3 text-xs leading-relaxed text-muted">Your coworkers run on your ChatGPT Plus/Pro plan — no API key bill.</p>
                 <PlanConnect engine="chatgpt-plan" />
               </Card>
@@ -293,7 +293,7 @@ export default function KeysSection() {
                   className="press flex w-full items-center gap-3 rounded-3xl border border-dashed border-line bg-panel p-4 text-left transition-colors hover:border-gold/50">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-bg text-gold"><Plus size={18} /></span>
                   <span className="min-w-0">
-                    <span className="block text-[15px] font-medium text-ink">Add custom</span>
+                    <span className="block text-[13.5px] font-medium text-ink">Add custom</span>
                     <span className="block text-xs text-muted">Your own provider URL, API key and model — any OpenAI-compatible endpoint.</span>
                   </span>
                 </button>
@@ -306,7 +306,7 @@ export default function KeysSection() {
             ) : (
               <Card>
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="text-[15px] font-medium text-ink">E2B API key (cloud computer)</span>
+                  <span className="text-[13.5px] font-medium text-ink">E2B API key (cloud computer)</span>
                   <div className="flex items-center gap-2">
                     {hasOwnE2b && <span className="text-xs text-avatar-teal">Connected · {mask(savedE2bKey)}</span>}
                     <a href="https://e2b.dev/dashboard?tab=keys" target="_blank" rel="noreferrer" className="text-faint hover:text-ink" title="Get a key" aria-label="Get an E2B key"><ExternalLink size={14} /></a>

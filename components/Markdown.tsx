@@ -602,7 +602,7 @@ function readImageRun(lines: string[], start: number) {
 const startsBlock = (lines: string[], i: number) =>
   isFence(lines[i]) || isHeading(lines[i]) || isListLine(lines[i]) || isHr(lines[i]) || isQuote(lines[i]) || tableStarts(lines, i);
 
-const HEAD_CLS = ["", "mb-1 mt-3 text-[17px] font-semibold text-ink", "mb-1 mt-3 text-[15.5px] font-semibold text-ink", "mb-1 mt-2.5 text-[14.5px] font-semibold text-ink", "mb-1 mt-2 text-[14px] font-semibold text-muted"];
+const HEAD_CLS = ["", "mb-1 mt-3 text-[15.5px] font-semibold text-ink", "mb-1 mt-2.5 text-[14.5px] font-semibold text-ink", "mb-1 mt-2 text-[13.5px] font-semibold text-ink", "mb-1 mt-2 text-[13px] font-semibold text-muted"];
 
 function MarkdownView({ text }: { text: string }) {
   const lines = projectFromFences(text).replace(/\r\n/g, "\n").split("\n");

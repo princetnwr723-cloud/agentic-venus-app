@@ -178,7 +178,8 @@ test("no Plan/Auto/Manual choice, no box above chat box, plan shown then work at
   const edit = await h.tool("chat-smart", "edit_file", { path: "src/login.ts", oldText: "'old'", newText: "'new'" }, { mode: "smart" });
   assert.equal(edit.ok, true);
   const del = await h.tool("chat-smart", "delete_file", { path: "src/login.ts" }, { mode: "smart" });
-  assert.equal(del.needsApproval, true);
+  assert.equal(del.needsApproval, undefined); // Prince 1 Jan: checkpointed single-file delete runs, no card
+  assert.equal(del.ok, true);
   const safe = await h.tool("chat-smart", "run_command", { command: "node -e \"console.log('smart-ok')\"" }, { mode: "smart" });
   assert.equal(safe.ok, true);
   const unknown = await h.tool("chat-smart", "run_command", { command: "some-unknown-tool --go" }, { mode: "smart" });
@@ -187,7 +188,7 @@ test("no Plan/Auto/Manual choice, no box above chat box, plan shown then work at
   assert.equal(planWrite.ok, false);
 });
 
-test("version is 1.0.38 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.38"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.38"/);
+test("version is 1.0.39 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.39"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.39"/);
 });

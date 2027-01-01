@@ -369,7 +369,7 @@ function registerBridge() {
     try {
       return await getHarness().tool(String(p.chatId || "main"), String(p.tool || ""), p.args || {}, {
         approved: Boolean(p.approved),
-        mode: ["manual", "accept-edits", "plan", "auto"].includes(p.mode) ? p.mode : "manual",
+        mode: ["smart", "manual", "accept-edits", "plan", "auto"].includes(p.mode) ? p.mode : "manual",
       });
     } catch (err) {
       return { ok: false, error: err?.message || "Venus Harness could not finish that step." };

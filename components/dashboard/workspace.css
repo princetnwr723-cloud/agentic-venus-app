@@ -502,3 +502,47 @@ body.grp-dragging .grp-grip { cursor: grabbing; }
 .vw-new-divider { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; margin: 2px 0 10px; color: #d97a3f; }
 .vw-new-divider svg { width: 60px; height: 8px; flex: none; }
 .vw-new-divider span { font-size: 12.5px; font-weight: 800; letter-spacing: .14em; }
+
+/* Compact professional density (Prince 1 Jan: "sab kuch itna bada hai
+   text aur sab, chota aur professional bnao chats setting aur sab").
+   Same design, one notch smaller everywhere in the workspace: narrower
+   sidebar, smaller rail/tiles/rows, tighter header pill. Touch targets
+   stay >= 36px on phone; text never below 11.5px. */
+.vs-shell { width: 304px; }
+@media (min-width: 1024px) { .vs-shell { width: 324px; } }
+.vs-rail { width: 54px; padding-left: 6px; padding-right: 6px; }
+.vs-rail-logo, .vs-rail-btn { width: 40px; height: 40px; border-radius: 12px; }
+.vs-rail-logo img { width: 30px; height: 30px; border-radius: 9px; }
+.vs-avatar { width: 34px; height: 34px; font-size: 13.5px; }
+.vs-avatar-rail { width: 36px; height: 36px; }
+.vs-panel-head { padding: calc(var(--sat) + 10px) 12px 8px; }
+@media (min-width: 768px) { .vs-panel-head { padding-top: 12px; } .vs-rail { padding-top: 10px; } }
+.vs-panel .vs-find { height: 36px; }
+.vs-panel .vs-find input { font-size: 13.5px; }
+.vs-newchat { width: 36px; height: 36px; }
+.vs-panel-scroll { padding: 2px 10px 12px; }
+.vs-tile { padding: 8px 2px 6px; border-radius: 14px; gap: 4px; }
+.vs-tile-buddy, .vs-tile-plus { width: 42px; height: 42px; }
+.vs-tile-name { font-size: 11.5px; }
+.vs-cap-row { padding: 10px 4px 4px; }
+.vs-panel .vs-cap { font-size: 11.5px; }
+.vs-cap-spaces { padding-top: 12px !important; }
+.vs-panel .vs-chat { min-height: 50px; gap: 10px; padding: 6px 9px; border-radius: 13px; font-size: 14px; }
+.vs-panel .vs-buddy { width: 36px; height: 36px; }
+.vs-chat-name { font-size: 14px; font-weight: 600; }
+.vs-chat-status { font-size: 12px; }
+.vs-panel .vs-empty { font-size: 13px; }
+.vs-panel .vs-row { height: 34px; font-size: 13.5px; border-radius: 10px; }
+.vs-panel-foot { gap: 8px; padding: 8px 12px calc(var(--sab) + 10px); }
+.vs-profile { padding: 4px 6px; border-radius: 12px; }
+.vs-profile-text b { font-size: 13.5px; }
+.vs-profile-text small { font-size: 11.5px; }
+.vs-connect { height: 38px; font-size: 13.5px; }
+.vs-user { font-size: 20px; padding-bottom: 10px; }
+.vs-row { height: 38px; font-size: 14.5px; }
+.vs-chat { min-height: 42px; font-size: 14.5px; }
+.vs-menu { width: 236px; border-radius: 16px; }
+.vs-menu-item { padding: 7px 9px; border-radius: 10px; }
+.vs-menu-ic { width: 28px; height: 28px; }
+.vw-island { gap: 8px; padding: 5px 13px 5px 6px; font-size: 14.5px; }
+@media (max-width: 430px) { .vw-island { padding: 5px 11px 5px 6px; font-size: 13.5px; } }

@@ -193,7 +193,7 @@ export function ArchivedSection({ chats, onRestore, onDelete }: { chats: Chat[];
             <div key={c.id} className="flex items-center gap-3 rounded-2xl px-3 py-2.5">
               <BotAvatar color={avatarFor(c.id, c.agentColor)} size={44} animate={false} />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[15px] font-medium text-ink">{c.agentName}</p>
+                <p className="truncate text-[13.5px] font-medium text-ink">{c.agentName}</p>
                 <p className="text-xs text-muted">{c.messages.length} message{c.messages.length === 1 ? "" : "s"} · last active {ago(lastActivity(c))}</p>
               </div>
               {confirm === c.id ? (
@@ -245,7 +245,7 @@ export function WorkspacesSection({ chats, onMoveChat, onRenameWorkspace }: { ch
                   </form>
                 ) : (
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[16px] font-medium text-ink">{w.label}{active && <span className="ml-2 rounded-full bg-goldSoft px-2 py-0.5 text-[11px] font-semibold text-gold">open</span>}</p>
+                    <p className="truncate text-[14.5px] font-medium text-ink">{w.label}{active && <span className="ml-2 rounded-full bg-goldSoft px-2 py-0.5 text-[11px] font-semibold text-gold">open</span>}</p>
                     <p className="text-xs text-muted">{members.length} coworker{members.length === 1 ? "" : "s"}</p>
                   </div>
                 )}
@@ -300,7 +300,7 @@ export function WalletSection({ onClose }: { onClose: () => void }) {
       <Card className="mt-3">
         <Link href="/vpassword" onClick={onClose} className="press flex items-center justify-between gap-3">
           <span>
-            <span className="block text-[15px] text-ink">Saved cards and logins</span>
+            <span className="block text-[13.5px] text-ink">Saved cards and logins</span>
             <span className="block text-[13px] text-muted">Your encrypted vault (vPassword).</span>
           </span>
           <ChevronRight size={16} className="shrink-0 text-muted" />

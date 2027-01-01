@@ -572,7 +572,7 @@ function ChatThread({
                           {sent.files.map((f, k) => <AttachCard key={k} name={f.name} kind={f.kind as AttachKind} preview={f.id ? previewFor(f.id) : undefined} />)}
                         </div>
                       )}
-                      {(sent.text.trim() || sent.files.length === 0) && <div style={meStyle} className="vw-me whitespace-pre-wrap break-words rounded-[22px] px-4 py-2.5 text-[15px] leading-relaxed">{sent.text}</div>}
+                      {(sent.text.trim() || sent.files.length === 0) && <div style={meStyle} className="vw-me whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-[1.55]">{sent.text}</div>}
                     </>
                   );
                 })()}
@@ -599,7 +599,7 @@ function ChatThread({
                       if (sg.kind === "loading") return <div key={k} className="vrun-skel h-24 w-72 max-w-full rounded-2xl" role="status" aria-label={sg.what} />;
                       return (
                         <div key={k} className="flex">
-                          <div className={`w-fit min-w-0 max-w-[94%] rounded-[22px] text-[15px] leading-relaxed text-ink transition-colors sm:max-w-[88%] ${active ? "bg-gold/10 px-4 py-3 ring-1 ring-gold/50" : "vw-bot border border-line bg-panel px-4 py-3 shadow-panel"}`}>
+                          <div className={`w-fit min-w-0 max-w-[94%] rounded-[18px] text-[14px] leading-[1.55] text-ink transition-colors sm:max-w-[88%] ${active ? "bg-gold/10 px-3.5 py-2.5 ring-1 ring-gold/50" : "vw-bot border border-line bg-panel px-3.5 py-2.5 shadow-panel"}`}>
                             {k === 0 && st.s && (
                               <div className={`mb-2.5 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${st.s.cls}`}>
                                 <st.s.Icon size={13} /> {st.s.label}
@@ -612,7 +612,7 @@ function ChatThread({
                     })}
                   </div>
                 ) : showBubble && (
-                  <div className={`w-fit min-w-0 max-w-[94%] rounded-[22px] text-[15px] leading-relaxed text-ink transition-colors sm:max-w-[88%] ${active ? "bg-gold/10 px-4 py-3 ring-1 ring-gold/50" : "vw-bot border border-line bg-panel px-4 py-3 shadow-panel"}`}>
+                  <div className={`w-fit min-w-0 max-w-[94%] rounded-[18px] text-[14px] leading-[1.55] text-ink transition-colors sm:max-w-[88%] ${active ? "bg-gold/10 px-3.5 py-2.5 ring-1 ring-gold/50" : "vw-bot border border-line bg-panel px-3.5 py-2.5 shadow-panel"}`}>
                     {st.s && (
                       <div className={`mb-2.5 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${st.s.cls}`}>
                         <st.s.Icon size={13} /> {st.s.label}
@@ -723,7 +723,7 @@ function ChatThread({
                   )}
                   {/* the message itself, bright, in its own place */}
                   <div style={{ left: layout.cloneLeft, top: layout.cloneTop, width: layout.cloneW, maxHeight: layout.cloneMaxH, ...(m.role === "user" ? meStyle : {}) }}
-                    className={`fixed overflow-y-auto rounded-[22px] px-4 py-3 text-[15px] leading-relaxed shadow-panel ${m.role === "user" ? "vw-me" : "vw-bot text-ink"}`}>
+                    className={`fixed overflow-y-auto rounded-[18px] px-3.5 py-2.5 text-[14px] leading-[1.55] shadow-panel ${m.role === "user" ? "vw-me" : "vw-bot text-ink"}`}>
                     <Markdown text={plainText} />
                   </div>
                   {/* menu card directly below the message, same side; scrolls instead of clipping */}

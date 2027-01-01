@@ -76,10 +76,10 @@ export function AccountSection({ onEditProfile, onSignOut, onClose }: { onEditPr
     <div>
       <Card>
         <Row label="Display name" hint={profile.role || undefined}>
-          <span className="max-w-[240px] truncate text-[15px] text-ink">{name}</span>
+          <span className="max-w-[240px] truncate text-[13.5px] text-ink">{name}</span>
         </Row>
-        <Row label="Email"><span className="max-w-[260px] truncate text-[15px] text-ink">{user?.email ?? "—"}</span></Row>
-        {since && <Row label="Member since"><span className="text-[15px] text-ink">{since}</span></Row>}
+        <Row label="Email"><span className="max-w-[260px] truncate text-[13.5px] text-ink">{user?.email ?? "—"}</span></Row>
+        {since && <Row label="Member since"><span className="text-[13.5px] text-ink">{since}</span></Row>}
         <Row label="Profile" hint="Name, mobile number, company, role, bio. Your agents can read and change these too.">
           <button type="button" onClick={onEditProfile} className="press flex items-center gap-2 rounded-xl border border-line px-3.5 py-2 text-sm text-ink hover:border-gold/50"><User size={15} /> Edit profile</button>
         </Row>
@@ -99,7 +99,7 @@ export function AccountSection({ onEditProfile, onSignOut, onClose }: { onEditPr
           <span className="flex items-center gap-3">
             <Trash2 size={18} className="text-gold" />
             <span>
-              <span className="block text-[15px] text-ink">Download or delete my data</span>
+              <span className="block text-[13.5px] text-ink">Download or delete my data</span>
               <span className="block text-[13px] text-muted">Export everything (secrets are never included) or delete the account.</span>
             </span>
           </span>
@@ -266,7 +266,7 @@ export function PlansSection({ onClose }: { onClose: () => void }) {
         <span className="flex items-center gap-3">
           <Maximize2 size={18} className="text-gold" />
           <span>
-            <span className="block text-[15px] font-medium text-ink">Plans, full screen</span>
+            <span className="block text-[13.5px] font-medium text-ink">Plans, full screen</span>
             <span className="block text-[13px] text-muted">See all plans on a full page, two at a time.</span>
           </span>
         </span>
@@ -298,7 +298,7 @@ export function ToolsSection({ onClose }: { onClose: () => void }) {
           <Link key={t.href} href={t.href} onClick={onClose} className="press flex items-center gap-3.5 rounded-3xl border border-line bg-panel p-4 shadow-panel transition-colors hover:border-gold/60">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-panel2 text-gold"><Icon size={20} /></span>
             <span className="min-w-0 flex-1">
-              <span className="block text-[15px] font-medium text-ink">{t.label}</span>
+              <span className="block text-[13.5px] font-medium text-ink">{t.label}</span>
               <span className="block text-[13px] leading-snug text-muted">{t.hint}</span>
             </span>
             <ChevronRight size={16} className="shrink-0 text-muted" />
@@ -329,7 +329,7 @@ export function DownloadsSection({ onClose }: { onClose: () => void }) {
         {!nativeApp && (
           <div className="flex items-center justify-between gap-3 border-b border-line/70 pb-3.5">
             <span className="flex items-center gap-3"><Smartphone size={18} className="text-gold" /><span>
-              <span className="block text-[15px] text-ink">{installed ? "iPhone / iPad app — installed" : "iPhone / iPad app"}</span>
+              <span className="block text-[13.5px] text-ink">{installed ? "iPhone / iPad app — installed" : "iPhone / iPad app"}</span>
               <span className="block text-[13px] text-muted">{installed
                 ? "You are using the installed app. Notifications work from here."
                 : ios
@@ -343,23 +343,23 @@ export function DownloadsSection({ onClose }: { onClose: () => void }) {
           </div>
         )}
         <a href={DOWNLOAD_LINKS.windows} rel="noopener noreferrer" className="press flex items-center justify-between gap-3 border-b border-line/70 pb-3.5">
-          <span className="flex items-center gap-3"><Download size={18} className="text-gold" /><span><span className="block text-[15px] text-ink">Windows app</span><span className="block text-[13px] text-muted">Download the desktop app for Windows (x64).</span></span></span>
+          <span className="flex items-center gap-3"><Download size={18} className="text-gold" /><span><span className="block text-[13.5px] text-ink">Windows app</span><span className="block text-[13px] text-muted">Download the desktop app for Windows (x64).</span></span></span>
           <ChevronRight size={16} className="shrink-0 text-muted" />
         </a>
         <a href={DOWNLOAD_LINKS.macArm} rel="noopener noreferrer" className="press flex items-center justify-between gap-3 border-b border-line/70 py-3.5">
-          <span className="flex items-center gap-3"><Download size={18} className="text-gold" /><span><span className="block text-[15px] text-ink">Mac app</span><span className="block text-[13px] text-muted">Download for Apple silicon. Intel build is on the Venus Dive page.</span></span></span>
+          <span className="flex items-center gap-3"><Download size={18} className="text-gold" /><span><span className="block text-[13.5px] text-ink">Mac app</span><span className="block text-[13px] text-muted">Download for Apple silicon. Intel build is on the Venus Dive page.</span></span></span>
           <ChevronRight size={16} className="shrink-0 text-muted" />
         </a>
         <Link href="/dashboard" onClick={onClose} className="press flex items-center justify-between gap-3 border-b border-line/70 py-3.5">
-          <span className="flex items-center gap-3"><Smartphone size={18} className="text-gold" /><span><span className="block text-[15px] text-ink">Open the app</span><span className="block text-[13px] text-muted">Straight to your Main chat, on this device or your phone.</span></span></span>
+          <span className="flex items-center gap-3"><Smartphone size={18} className="text-gold" /><span><span className="block text-[13.5px] text-ink">Open the app</span><span className="block text-[13px] text-muted">Straight to your Main chat, on this device or your phone.</span></span></span>
           <ChevronRight size={16} className="shrink-0 text-muted" />
         </Link>
         <Link href="/docs" onClick={onClose} className="press flex items-center justify-between gap-3 border-b border-line/70 py-3.5">
-          <span className="flex items-center gap-3"><Download size={18} className="text-gold" /><span><span className="block text-[15px] text-ink">Docs</span><span className="block text-[13px] text-muted">How AgenticVenus works, and for developers.</span></span></span>
+          <span className="flex items-center gap-3"><Download size={18} className="text-gold" /><span><span className="block text-[13.5px] text-ink">Docs</span><span className="block text-[13px] text-muted">How AgenticVenus works, and for developers.</span></span></span>
           <ChevronRight size={16} className="shrink-0 text-muted" />
         </Link>
         {!nativeApp && <Link href="/status" onClick={onClose} className="press flex items-center justify-between gap-3 pt-3.5">
-          <span className="flex items-center gap-3"><ExternalLink size={18} className="text-gold" /><span><span className="block text-[15px] text-ink">Status</span><span className="block text-[13px] text-muted">Is something down? Check here first.</span></span></span>
+          <span className="flex items-center gap-3"><ExternalLink size={18} className="text-gold" /><span><span className="block text-[13.5px] text-ink">Status</span><span className="block text-[13px] text-muted">Is something down? Check here first.</span></span></span>
           <ChevronRight size={16} className="shrink-0 text-muted" />
         </Link>}
       </Card>

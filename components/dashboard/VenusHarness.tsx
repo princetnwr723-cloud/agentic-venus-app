@@ -556,7 +556,7 @@ export const VenusHarnessCard = memo(function VenusHarnessCard(props: HarnessPro
           ]} />
           <p className="mt-2.5 text-xs leading-relaxed text-faint">
             A local folder keeps me inside it. Whole-PC work starts in your home folder.
-            Either way, secret files stay blocked. I plan first, work at once, and only ask before important steps like deleting, installing or pushing.
+            Either way, secret files stay blocked. I plan first, work at once, and only ask before very important steps like pushing or publishing.
           </p>
         </>
       )}

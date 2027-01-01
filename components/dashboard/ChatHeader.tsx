@@ -59,7 +59,7 @@ function ChatHeader({
   const sidebarHidden = useSidebarHidden();
   // the buddy lives inside the dynamic-island pill now: the Buddy size
   // setting still applies, scaled to the pill (small / medium / large)
-  const buddyPx = { small: 34, medium: 40, large: 46 }[useBuddySize()];
+  const buddyPx = { small: 30, medium: 36, large: 42 }[useBuddySize()];
   const savedHeaderKeys = useHeaderButtons();
   // Phone AND tablet (iPad): ONE button only — the Browser orb, opening
   // the Browser directly (onPc) exactly like phone. No menu behind it,
