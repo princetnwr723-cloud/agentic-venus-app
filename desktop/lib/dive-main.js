@@ -207,7 +207,7 @@ function createDive(deps = {}) {
   }
 
   async function endDiveSessionServer() {
-    if (!dive.sessionId) return;
+    if (!dive.sessionId || !auth || !auth.supabaseUrl) { dive.sessionId = null; return; }
     const sessionId = dive.sessionId;
     dive.sessionId = null;
     try {
@@ -414,7 +414,8 @@ function createDive(deps = {}) {
     let text = String(command || "").trim().slice(0, 2000);
     if (!text) return { ok: false, error: "Type or speak a command first." };
     if (!auth || !auth.token) { failDive("Sign in to AgenticVenus first, then dive again."); return { ok: false, error: "Sign in first." }; }
-    if (!auth.supabaseUrl || !auth.anonKey) { failDive("Venus Dive is not set up in this app build yet. Owner: finish the Supabase postman setup, then reopen the app."); return { ok: false, error: "Venus Dive is not set up yet." }; }
+    const freeModel = String(provider || "").toLowerCase() === "opencodefree";
+    if (!freeModel && (!auth.supabaseUrl || !auth.anonKey)) { failDive("Venus Dive is not set up in this app build yet. Owner: finish the Supabase postman setup, then reopen the app."); return { ok: false, error: "Venus Dive is not set up yet." }; }
     const profile = diveCore.speedProfile(speed);
     const display = screen.getPrimaryDisplay();
     const sf = process.platform === "win32" ? display.scaleFactor || 1 : 1;
@@ -544,6 +545,31 @@ function createDive(deps = {}) {
             // Retry par purana frame nahi: capture loop ka sabse naya frame.
             if (attempt > 0 && newestFrame && newestFrame.seq !== got.meta.seq)
               got = { meta: { seq: newestFrame.seq, capturedAt: newestFrame.capturedAt, changedRatio: newestFrame.changedRatio }, frame: newestFrame };
+            if (freeModel) {
+              // Free model (Prince 1 Jan): engine isi PC par hai, key hai hi
+              // nahi — step postman nahi, local OpenCode se chalega, exact
+              // chat model par. Frame temp JPEG bankar model ko jata hai.
+              if (typeof deps.freeDiveStep !== "function")
+                throw new Error("Free models are not ready in this build yet. Update AgenticVenus, then dive again.");
+              const sentAtFree = Date.now();
+              const prompt = diveCore.buildLocalDivePrompt({
+                command: text, history, step, redirect, crop: got.frame.crop || null,
+                context: (dive.inChat || dive.lastInChat) ? (dive.inChat || dive.lastInChat).context : null,
+                agentName: (dive.inChat || dive.lastInChat) ? (dive.inChat || dive.lastInChat).agentName : null,
+                elements: await collectElementMap(display).catch(() => []),
+                screen: { width: display.size.width, height: display.size.height },
+              });
+              const fr = await deps.freeDiveStep({ model, prompt, imageBase64: got.frame.jpegBase64, timeoutMs: profile.stepTimeoutMs });
+              telemetry.noteLatency(Date.now() - sentAtFree);
+              if (!fr || !fr.ok) {
+                const msg = (fr && fr.error) || "The free model could not answer right now. Try again.";
+                throw Object.assign(new Error(msg), {
+                  code: /limit is used up|cannot see the screen|not available any more/i.test(msg) ? "FREE_FINAL" : "MODEL_BUSY",
+                });
+              }
+              reply = fr.text;
+              continue;
+            }
             const token = auth && auth.token;
             const ctrl = new AbortController();
             dive.abortCtrl = ctrl;
@@ -580,7 +606,7 @@ function createDive(deps = {}) {
             // Busy model / timeout / network: khud dobara koshish, backoff
             // ke saath (30 Dec: ek timeout = poora dive fail). Server apne
             // backup model bhi chalata hai; ye uske upar ki safety hai.
-            const busy = err && (err.name === "AbortError" || err.code === "MODEL_BUSY"
+            const busy = err && err.code !== "FREE_FINAL" && (err.name === "AbortError" || err.code === "MODEL_BUSY"
               || [408, 429, 502, 503, 504].includes(Number(err.status))
               || /high demand|overloaded|rate.?limit|took too long/i.test(err.message || ""));
             if ((networky || busy) && attempt < 3) {
@@ -690,7 +716,7 @@ function createDive(deps = {}) {
     if (clean && clean.bucket === "in-chat") {
       if (!auth || !auth.token)
         return { ok: false, error: "Sign in to AgenticVenus first, then tap Venus Dive again." };
-      if (!auth.supabaseUrl || !auth.anonKey)
+      if (String(clean.provider || "").toLowerCase() !== "opencodefree" && (!auth.supabaseUrl || !auth.anonKey))
         return { ok: false, error: "Venus Dive is not set up in this app build yet. Owner: finish the Supabase postman setup, then reopen the app." };
     }
     try { return openDive(clean); }

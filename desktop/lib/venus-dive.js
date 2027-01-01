@@ -125,7 +125,13 @@ function parseActions(input) {
   let data = input;
   if (typeof input === "string") {
     const text = input.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
-    try { data = JSON.parse(text); } catch { return { actions: [], errors: ["reply was not JSON"], done: false, summary: "", say: "", status: "stuck" }; }
+    try { data = JSON.parse(text); } catch {
+      // Free/local models kabhi JSON ke aas-paas prose likh dete hain:
+      // pehla { se aakhri } tak ka hissa hi asal reply hai.
+      const a = text.indexOf("{"), b = text.lastIndexOf("}");
+      try { data = a >= 0 && b > a ? JSON.parse(text.slice(a, b + 1)) : null; } catch { data = null; }
+      if (!data) return { actions: [], errors: ["reply was not JSON"], done: false, summary: "", say: "", status: "stuck" };
+    }
   }
   const status = data && typeof data.status === "string" ? data.status.toLowerCase() : "";
   const annotation = str(data && (data.annotation || data.say), 300);
@@ -133,7 +139,8 @@ function parseActions(input) {
   // its batch in approval.proposed (actions is empty on purpose until the person approves).
   if (status === "done") return { actions: [], errors, done: true, summary: annotation || str(data.summary, 500) || "Done.", say: annotation, status };
   if (status === "blocked" || status === "stuck") return { actions: [], errors, done: false, summary: annotation, say: annotation, status };
-  const proposed = status === "needs_approval" && data.approval && Array.isArray(data.approval.proposed) ? data.approval.proposed : null;
+  const proposed = status === "needs_approval" && data.approval && Array.isArray(data.approval.proposed) ? data.approval.proposed
+    : status === "needs_approval" && Array.isArray(data.actions) ? data.actions : null;
   const list = proposed || (Array.isArray(data) ? data : Array.isArray(data && data.actions) ? data.actions : data && data.type ? [data] : []);
   if (!list.length && !(data && data.done)) errors.push("no actions in reply");
   if (list.length > MAX_ACTIONS) errors.push("too many actions in reply");
@@ -626,12 +633,57 @@ function cropFromDiff(box, sampleWidth, sampleHeight, pad = 60) {
   return { x: x0, y: y0, w, h };
 }
 
+
+/** Local dive prompt (free models run on this PC, no postman). Mirror of
+ * the postman buildDivePromptPure rules so safety/accuracy stay the same. */
+function buildLocalDivePrompt({ command, history = [], step = 0, redirect = null, context = null, agentName = null, elements = [], crop = null, screen = null } = {}) {
+  const lines = [
+    "You are Venus Dive, an agent that operates the user's own computer while watching a LIVE stream of their screen; the attached image is the newest frame.",
+    "Reply with ONLY one JSON object, no markdown, no prose outside it:",
+    '{"status":"working|needs_approval|done|stuck|blocked","annotation":"short line shown in the overlay pill","actions":[ ... ]}',
+    "Each action is one of:",
+    '{"type":"click","x":0,"y":0,"label":"the button or item"} (also double_click / right_click / move)',
+    '{"type":"drag","x":0,"y":0,"x2":0,"y2":0,"label":"what you drag"}',
+    '{"type":"type","text":"text to type","label":"the field"}',
+    '{"type":"key","key":"Enter|Tab|Escape|ctrl+l|cmd+s","label":"why"}',
+    '{"type":"scroll","x":0,"y":0,"dy":-600,"label":"what you scroll"} (dy negative = up)',
+    '{"type":"wait","ms":800,"label":"what you wait for"}',
+    '{"type":"open_app","name":"Chrome","label":"why"} (app name or https URL)',
+    "Coordinates are integers 0..1000 across the image you are shown (x: 0 left, 1000 right; y: 0 top, 1000 bottom). Always answer in that image's space, even when it is a crop.",
+    "Give at most 4 actions: batch predictable ones (click field + type + Enter in ONE reply); stop the batch before anything you must verify first.",
+    "ACCURACY: aim at the centre of the exact element you can see; read its label before clicking. Never repeat a click history shows already happened — if the screen did not change, aim again more precisely or choose a different route. Numbers/names in the annotation must match the screenshot exactly.",
+    "Before typing, click the exact field first in the same batch.",
+    "SAFETY: never click Send, Delete, Pay, Buy, Checkout, Transfer or Submit, and never type a password, OTP or card number. When the next step is one of those, use status \"needs_approval\", describe exactly what will happen in the annotation, and put the single proposed action in actions.",
+    "Use status \"done\" only when the screenshot proves the whole command is finished. \"stuck\" when you cannot proceed, \"blocked\" for sign-in walls/captchas. Do not claim anything the screenshot does not show.",
+    "If you cannot see the attached image, reply status \"blocked\" and say so in the annotation.",
+  ];
+  if (agentName) lines.push(`You are ${agentName}, diving in from the chat with the same task and memory.`);
+  if (context) lines.push(`Chat context:\n${String(context).slice(0, 3000)}`);
+  lines.push(`Command: ${String(command || "").slice(0, 2000)}`);
+  const cropped = crop && crop.w > 0 && crop.h > 0 && (crop.w < 1000 || crop.h < 1000);
+  if (cropped) lines.push("This frame is a zoomed crop of the changed part. Give coordinates in THIS image's 0..1000 space; they are mapped back for you.");
+  if (Array.isArray(elements) && elements.length) {
+    const shown = elements
+      .map((e) => cropped ? { ...e, x: Math.round(((e.x - crop.x) / crop.w) * 1000), y: Math.round(((e.y - crop.y) / crop.h) * 1000) } : e)
+      .filter((e) => e.x >= 0 && e.x <= 1000 && e.y >= 0 && e.y <= 1000).slice(0, 40);
+    if (shown.length) lines.push("Screen elements (aim clicks at these coordinates):", ...shown.map((e) => `- "${e.label}"${e.role ? ` (${e.role})` : ""} at ${e.x},${e.y}`));
+  }
+  if (redirect) lines.push(`The user just redirected you: "${String(redirect).slice(0, 500)}". Follow this newest instruction first.`);
+  if (screen) lines.push(`Screen: ${screen.width}x${screen.height}. Coordinates stay 0..1000.`);
+  if (step) lines.push(`This is step ${step}.`);
+  const hist = (Array.isArray(history) ? history : []).slice(-12)
+    .map((h) => (typeof h === "string" ? h : (h.actions || []).join(", "))).filter(Boolean);
+  if (hist.length) lines.push("Already done (previous steps):", ...hist.map((h, i) => `${i + 1}. ${h}`));
+  lines.push("Look at the screenshot and give the next step as JSON only.");
+  return lines.join("\n");
+}
+
 module.exports = {
   normaliseElements, cropFromDiff,
   MODEL_NOTE, MODELS, modelById, SPEED_PROFILES, speedProfile,
   ACTION_TYPES, MAX_ACTIONS, KEY_ALLOWLIST, normaliseKey, isSafeKey,
   clampCoord, toScreenPoint, parseActions, safetyGate, RISKY_WORDS,
-  frameDiff, batchActions, buildStepRequest,
+  frameDiff, batchActions, buildStepRequest, buildLocalDivePrompt,
   createFramePipeline, createTelemetry, MIC_STATES, micTransition,
   INTERRUPT_WORDS, isInterruptCommand, voiceIntent, isStopCommand,
   streamingPrep, PREP_APPS, PREP_SITES,

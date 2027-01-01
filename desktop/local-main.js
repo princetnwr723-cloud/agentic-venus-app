@@ -84,6 +84,22 @@ function getHarness() {
 const dive = createDive({
   BrowserWindow, screen, shell, desktopCapturer, globalShortcut, systemPreferences,
   getMainWindow: () => win, log,
+  // Venus Dive on a free model (Prince 1 Jan): exact chat model, local
+  // OpenCode engine, frame as a temp JPEG that is deleted right after.
+  freeDiveStep: async ({ model, prompt, imageBase64, timeoutMs }) => {
+    const userData = app.getPath("userData");
+    if (!opencodeEngine.status(userData).installed) {
+      const ready = await ensureOpencodeInstalled("dive");
+      if (!ready?.installed) return { ok: false, error: ready?.error || "Free models are installing automatically. Check your internet and dive again." };
+    }
+    const framePath = path.join(userData, "venus-dive-frame.jpg");
+    try {
+      fs.writeFileSync(framePath, Buffer.from(String(imageBase64 || ""), "base64"));
+      return await opencodeEngine.chat(userData, { model, prompt, imagePath: framePath, timeoutMs });
+    } finally {
+      try { fs.unlinkSync(framePath); } catch { /* frame kabhi disk par nahi rukta */ }
+    }
+  },
 });
 
 function serverDir() {

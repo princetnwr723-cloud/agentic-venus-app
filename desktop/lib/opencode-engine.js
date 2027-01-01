@@ -153,6 +153,8 @@ function friendlyError(raw) {
   const s = String(raw || "");
   if (/free usage exceeded|today'?s free|rate limit|too many requests|429/i.test(s))
     return "Today's free OpenCode limit is used up. Add your own API key in Settings to keep going, or try again tomorrow.";
+  if (/image|vision|multimodal|attachment|file.*not supported|does not support/i.test(s))
+    return "This free model cannot see the screen. Pick a vision model in the chat, then dive again.";
   if (/model.*not found|unknown model|no such model/i.test(s))
     return "That free model is not available any more. Pick another free model, or add your own API key in Settings.";
   if (/network|fetch failed|ECONN|ENOTFOUND|timed? ?out/i.test(s))
@@ -165,19 +167,23 @@ function friendlyError(raw) {
  * transcript (the CLI run is one-shot); the working folder is an empty
  * app folder so the model answers as a chat, not as a coder in a repo.
  */
-function chat(userData, { model, prompt }) {
+function chat(userData, { model, prompt, imagePath, timeoutMs }) {
   return new Promise((resolve) => {
     const bin = findInstalled(userData);
     if (!bin) return resolve({ ok: false, error: "Free models are installing automatically. Please wait a moment and try again." });
     const id = /^[a-z0-9][a-z0-9._-]*$/i.test(String(model || "")) ? String(model) : FREE_MODELS[0];
     const work = path.join(engineDir(userData), "chat-workspace");
     fs.mkdirSync(work, { recursive: true });
-    const child = spawn(bin, ["run", "--format", "json", "--model", `opencode/${id}`], {
+    // Venus Dive (1 Jan): frame ek temp JPEG file bankar --file se jata hai,
+    // taaki free model screen dekh sake. File caller delete karta hai.
+    const args = ["run", "--format", "json", "--model", `opencode/${id}`];
+    if (imagePath && fs.existsSync(imagePath)) args.push("--file", imagePath);
+    const child = spawn(bin, args, {
       cwd: work, windowsHide: true,
       env: { ...process.env, OPENCODE_PERMISSION: JSON.stringify({ edit: "deny", bash: "deny", external_directory: "deny" }) },
     });
     let out = "", err = "";
-    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 240000);
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, Math.max(15000, Math.min(240000, Number(timeoutMs) || 240000)));
     child.stdout.on("data", (c) => { out += c; if (out.length > 4_000_000) child.kill(); });
     child.stderr.on("data", (c) => { err += c; });
     child.on("error", () => { clearTimeout(timer); resolve({ ok: false, error: friendlyError(err) }); });

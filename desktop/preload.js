@@ -50,6 +50,15 @@ if (ownPage) contextBridge.exposeInMainWorld("venusDesktop", {
     agentName: String(ctx.agentName || "").slice(0, 80),
     context: String(ctx.context || "").slice(0, 3000),
     command: String(ctx.command || "").slice(0, 2000),
+    // Chat ka exact model/provider (Prince 29 Dec + 1 Jan free models):
+    // ye gir jaye to server dusri chat ka model utha leta tha.
+    model: String(ctx.model || "").slice(0, 120),
+    provider: String(ctx.provider || "").toLowerCase().slice(0, 40),
+    ...(ctx.apiKey && ctx.customBaseUrl ? {
+      apiKey: String(ctx.apiKey).slice(0, 500),
+      customBaseUrl: String(ctx.customBaseUrl).slice(0, 500),
+      customName: String(ctx.customName || "").slice(0, 40),
+    } : {}),
   } : null),
   // Venus Dive auth push: current Firebase ID token + public Supabase
   // config. Main keeps it in memory only (never logged/persisted) and

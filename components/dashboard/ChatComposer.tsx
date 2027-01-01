@@ -9,6 +9,7 @@ import {
 import { MAX_ATTACH_FILES, badgeOf, humanSize, shortName, type Attachment, type AttachKind } from "@/lib/attachments";
 import CallButton from "@/components/dashboard/CallButton";
 import { VenusHarnessButton, submitHarnessTask, useHarnessActive } from "@/components/dashboard/VenusHarness";
+import InChatDive from "@/components/dashboard/InChatDive";
 import BotAvatar from "@/components/BotAvatar";
 import type { AvatarColor } from "@/lib/bots";
 import { useAuth } from "@/lib/auth-context";
@@ -155,7 +156,7 @@ function StopButton({ onStop }: { onStop: () => void }) {
 export default function ChatComposer({
   draft, setDraft, onSubmit, sending, agentName, attach, onPickFiles, onRemoveAttach,
   mentionables, onMention, replyTo, onClearReply, chatId, modelSlot, variant = "dock",
-  onHarnessMessage, harnessModel, harnessProvider, harnessHistory, working, onStop,
+  onHarnessMessage, harnessModel, harnessProvider, harnessHistory, working, onStop, diveMembers, onDiveSummary,
 }: {
   draft: string; setDraft: (v: string) => void; onSubmit: (e: React.FormEvent) => void; sending: boolean; agentName: string;
   attach: Attachment[]; onPickFiles: (f: File[]) => void; onRemoveAttach: (id: string) => void;
@@ -181,6 +182,10 @@ export default function ChatComposer({
       (typing a new message still brings the send arrow back, so a follow-up can be sent). */
   working?: boolean;
   onStop?: () => void;
+  /** Venus Dive group members (dive as one chosen member). */
+  diveMembers?: Array<{ id: string; name: string }>;
+  /** Venus Dive summary lands in this chat. */
+  onDiveSummary?: (text: string) => void;
   /** @deprecated The computer and template buttons no longer live beside the message box. Kept so older callers still compile. */
   hasComputerKey?: boolean;
   /** @deprecated see hasComputerKey */
@@ -204,6 +209,8 @@ export default function ChatComposer({
   const router = useRouter();
   const hero = variant === "hero";
   const harnessActive = useHarnessActive(chatId);
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const diveContextRef = useRef(harnessHistory ?? ""); diveContextRef.current = harnessHistory ?? "";
 
   // ---- dictation: the mic button types what you say into the box (only where the browser can do it)
   const recRef = useRef<{ stop: () => void } | null>(null);
@@ -552,6 +559,18 @@ export default function ChatComposer({
             <div className="min-w-0 shrink">{modelSlot}</div>
 
             <span className="min-w-2 flex-1" />
+
+            {chatId && onDiveSummary && (
+              <InChatDive
+                agentName={agentName} chatId={chatId}
+                context="" draft=""
+                getContext={() => diveContextRef.current}
+                getDraft={() => draftRef.current}
+                members={diveMembers}
+                onSummary={onDiveSummary}
+                model={harnessModel} provider={harnessProvider}
+              />
+            )}
 
             {chatId && (
               <VenusHarnessButton

@@ -1011,13 +1011,23 @@ export function cloudCreateAttempts(template, cpu, memoryMB, uid) {
     { ...base },
   ];
 }
+const cloudCreateWin = new Map(); // kaunsi body chali, yaad rakho (web badTemplates jaisa)
+export function cloudAttemptsOrdered(attempts, winIndex) {
+  const i = Number.isInteger(winIndex) && winIndex > 0 && winIndex < attempts.length ? winIndex : 0;
+  return attempts.map((body, idx) => ({ body, idx })).sort((a, b) => (a.idx === i ? -1 : b.idx === i ? 1 : a.idx - b.idx));
+}
 async function createCloudSandbox(env, allow, uid) {
   const wanted = str(env.E2B_TEMPLATE).trim() || "desktop";
   const templates = wanted === "desktop" ? [wanted] : [wanted, "desktop"];
   let lastErr = null;
   for (const template of templates) {
-    for (const body of cloudCreateAttempts(template, allow.cpu, allow.memoryMB, uid)) {
-      try { return await e2bApi(env, "POST", "/v2/sandboxes", body); }
+    const key = `${template}:${allow.cpu}:${allow.memoryMB}`;
+    for (const { body, idx } of cloudAttemptsOrdered(cloudCreateAttempts(template, allow.cpu, allow.memoryMB, uid), cloudCreateWin.get(key))) {
+      try {
+        const info = await e2bApi(env, "POST", "/v2/sandboxes", body);
+        cloudCreateWin.set(key, idx); // agli baar seedha yahi body, serial 400s nahi
+        return info;
+      }
       catch (e) {
         lastErr = e;
         // Only a refused request shape/size/template earns a weaker retry;
@@ -1031,7 +1041,7 @@ async function createCloudSandbox(env, allow, uid) {
 // Connect to the saved computer; a stale/paused-gone sandbox can answer
 // 400 as well as 404 — either way a fresh computer beats a dead panel.
 async function connectCloudSandbox(env, sandboxId) {
-  try { return await e2bApi(env, "POST", `/v2/sandboxes/${sandboxId}/connect`, { timeout: 1800 }); }
+  try { return await e2bApi(env, "POST", `/v2/sandboxes/${sandboxId}/connect`, { timeout: 600 }); }
   catch (e) {
     if ([400, 404, 410].includes(Number(e.status)) || /SANDBOX_GONE/.test(str(e.message))) return null;
     throw e;
@@ -1165,7 +1175,7 @@ const FS_MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: 
 const fsMime = (name) => FS_MIME[str(name).split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
 const fsPreviewKind = (name) => { const m = fsMime(name); return m.startsWith("image/") ? "image" : m === "application/pdf" ? "pdf" : null; };
 const intInCloud = (v, min, max, what) => { const n = Number(v); if (!Number.isInteger(n) || n < min || n > max) throw new Error(what); return n; };
-const CHROME_CMD = "google-chrome --no-first-run --disable-dev-shm-usage --remote-debugging-port=9222 --remote-debugging-address=127.0.0.1";
+const CHROME_CMD = "google-chrome --no-first-run --no-default-browser-check --disable-dev-shm-usage --user-data-dir=/home/user/.chrome-agent --window-position=0,0 --window-size=1280,800 --remote-debugging-port=9222 --remote-debugging-address=127.0.0.1";
 const ENSURE_CHROME = `
 if ! curl -fsS -m 3 http://127.0.0.1:9222/json/version >/dev/null 2>&1; then
   if ! pgrep -f "chrome.*--type=browser" >/dev/null && ! pgrep -x chrome >/dev/null; then
@@ -1242,11 +1252,15 @@ async function handleCloud(env, req) {
   const b = await req.json().catch(() => ({}));
   const action = str(b.action);
   if (!str(env.E2B_API_KEY).trim()) return json({ configured: false, error: "The cloud computer is not set up yet." }, 503);
-  const cur = await getDoc(env, `users/${uid}/billing/plan`);
+  // Web jaisa fast (Prince 1 Jan): plan/pc/owner teeno ek saath, serial nahi.
+  const [cur, pcDocRaw, owner] = await Promise.all([
+    getDoc(env, `users/${uid}/billing/plan`),
+    getDoc(env, `users/${uid}/cloud/pc`),
+    isOwnerAccess(env, email, emailAny),
+  ]);
   const plan = effectivePlan(cur, Date.now());
-  const owner = await isOwnerAccess(env, email, emailAny);
   const trialing = Boolean(cur?.trialing) && Number(cur?.trialEndsAt || 0) > Date.now();
-  const pcDoc = (await getDoc(env, `users/${uid}/cloud/pc`)) || {};
+  const pcDoc = pcDocRaw || {};
   const usedSec = Number(pcDoc.usedSec || 0) + (pcDoc.startedAt ? Math.floor((Date.now() - Number(pcDoc.startedAt)) / 1000) : 0);
   const allow = owner ? { ok: true, leftSec: 999 * 3600, cpu: 4, memoryMB: 4096, browsers: 2 } : cloudAllowance(plan, trialing, usedSec);
   if (action === "state") {
@@ -1277,9 +1291,10 @@ async function handleCloud(env, req) {
       // Screen first: Chrome is NOT waited on here (it starts on open/page/
       // warm). Waiting for it kept the panel on "Opening your computer…"
       // long after the desktop itself was ready (29 Dec photo).
+      const saving = savePc({ sandboxId, vncPassword: password, paused: false, startedAt: pcDoc.startedAt || Date.now(), usedSec: Number(pcDoc.usedSec || 0) });
       await envdExec(env, sandboxId, token, DESKTOP_INIT, 60_000);
       const url = await ensureStream(env, sandboxId, token, domain, password);
-      await savePc({ sandboxId, vncPassword: password, paused: false, startedAt: pcDoc.startedAt || Date.now(), usedSec: Number(pcDoc.usedSec || 0) });
+      await saving;
       return json({ ok: true, sandboxId, url, leftSec: allow.leftSec });
     }
     const sandboxId = str(b.sandboxId) || str(pcDoc.sandboxId);
@@ -1294,21 +1309,28 @@ async function handleCloud(env, req) {
       await savePc({ sandboxId: "", paused: false, usedSec, startedAt: 0, vncPassword: "" });
       return json({ ok: true });
     }
+    // Paused PC ko tabs poll jagaye nahi (web sandboxPaused jaisa): BrowserBar
+    // har 10s poll karta hai, connect karne se idle clock reset hota tha.
+    if (pcDoc.paused && action === "tabs" && ["list", "screen"].includes(str(b.op || "list")))
+      return json({ tabs: [], down: true, paused: true, w: 1280, h: 800 });
     // Everything below needs the sandbox control channel (envd). One connect
     // per call; the token stays inside this function.
-    const info = await e2bApi(env, "POST", `/v2/sandboxes/${sandboxId}/connect`, { timeout: 1800 });
+    const info = await e2bApi(env, "POST", `/v2/sandboxes/${sandboxId}/connect`, { timeout: 600 });
     const token = str(info.envdAccessToken);
     const exec = (cmd, ms = 30_000) => envdExec(env, sandboxId, token, cmd, ms);
     const shot = async () => {
-      await exec("scrot --pointer /tmp/venus-shot.png && echo shot", 30_000);
-      const fr = await fetch(`https://sandbox.e2b.app/files?path=/tmp/venus-shot.png&username=user`, {
+      // Web runner jaisa JPEG q72 (full PNG se kai guna halka, model bhi fast
+      // padhta hai); convert na mile to PNG fallback, kabhi fail nahi.
+      const r = await exec("scrot --pointer /tmp/venus-shot.png && (convert /tmp/venus-shot.png -resize 1280x -quality 72 /tmp/venus-shot.jpg 2>/dev/null && echo jpg || echo png)", 30_000);
+      const jpg = /jpg/.test(r.stdout);
+      const fr = await fetch(`https://sandbox.e2b.app/files?path=/tmp/venus-shot.${jpg ? "jpg" : "png"}&username=user`, {
         headers: { "E2b-Sandbox-Id": sandboxId, "E2b-Sandbox-Port": "49983", "X-Access-Token": token },
       });
       if (!fr.ok) throw new Error("Could not take a screenshot.");
       const bytes = new Uint8Array(await fr.arrayBuffer());
       let bin = "";
       for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.slice(i, i + 8192));
-      return { data: btoa(bin), bytes: bytes.length };
+      return { data: btoa(bin), bytes: bytes.length, mediaType: jpg ? "image/jpeg" : "image/png" };
     };
     const typeText = async (text, enter) => {
       const b64text = btoa(unescape(encodeURIComponent(str(text).slice(0, 2000))));
@@ -1370,20 +1392,29 @@ async function handleCloud(env, req) {
       if (op === "wake") { await exec(DESKTOP_INIT, 90_000); await exec("xdotool mousemove 640 400", 10_000).catch(() => {}); return json({ ok: true }); }
       if (op === "input") return json({ error: "Use the input action." }, 400);
       const s = await shot();
-      return json({ ok: true, image: `data:image/png;base64,${s.data}`, data: s.data, mediaType: "image/png", bytes: s.bytes });
+      return json({ ok: true, data: s.data, mediaType: s.mediaType, bytes: s.bytes });
     }
+    const readPage = async () => {
+      await exec(ENSURE_CHROME, 40_000).catch(() => null);
+      const { tabs, down } = await cloudTabs(env, sandboxId, token);
+      if (down || !tabs.length) return { ok: false, down: true, error: "The browser is not open yet." };
+      const tab = tabs[tabs.length - 1];
+      const out = await cloudCdp(env, sandboxId, token, tab.id, [["Runtime.evaluate", { expression: PAGE_EXPR, returnByValue: true }]]);
+      const val = out?.[0]?.result?.value;
+      if (!val) return { ok: false, tab, error: "Could not read this page yet." };
+      return { ok: true, tab, ...val };
+    };
     if (action === "page") {
       // What the agent reads: current tab URL/title/text + clickable elements
       // with screen coordinates (1280x800 desktop; Chrome window offsets are
       // added by the runner from the screenshot, elements are viewport-relative).
-      await exec(ENSURE_CHROME, 40_000).catch(() => null);
-      const { tabs, down } = await cloudTabs(env, sandboxId, token);
-      if (down || !tabs.length) return json({ ok: false, down: true, error: "The browser is not open yet." });
-      const tab = tabs[tabs.length - 1];
-      const out = await cloudCdp(env, sandboxId, token, tab.id, [["Runtime.evaluate", { expression: PAGE_EXPR, returnByValue: true }]]);
-      const val = out?.[0]?.result?.value;
-      if (!val) return json({ ok: false, tab, error: "Could not read this page yet." });
-      return json({ ok: true, tab, ...val });
+      return json(await readPage());
+    }
+    if (action === "observe") {
+      // Ek hi call me screenshot + page, dono parallel (Prince 1 Jan fast):
+      // pehle har agent step = 2 serial cloud calls + pura auth overhead.
+      const [s, page] = await Promise.all([shot().catch(() => null), readPage().catch(() => null)]);
+      return json({ ok: Boolean(s || page?.ok), data: s?.data ?? null, mediaType: s?.mediaType ?? null, bytes: s?.bytes ?? 0, page });
     }
     if (action === "clickLabel" || action === "typeLabel") {
       // Recipe replay: click/type by visible label inside the page (CDP), so

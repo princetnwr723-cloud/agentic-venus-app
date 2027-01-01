@@ -35,6 +35,9 @@ import SuggestionOptions from "@/components/dashboard/SuggestionOptions";
 import { FixItButton } from "@/components/autorepair/AutoRepair";
 import BotAvatar from "@/components/BotAvatar";
 import { avatarFor, useAvatarStore } from "@/lib/avatar-activity";
+import { parseBuddy } from "@/lib/buddies";
+import { parseAvatar } from "@/lib/bots";
+import { lum } from "@/lib/avatar-theme";
 import type { AvatarColor } from "@/lib/bots";
 
 // runs before the screen is painted (so a chat never flashes at its top), and falls back to useEffect where there is no screen
@@ -309,6 +312,15 @@ function ChatThread({
   agentColor?: AvatarColor;
 }) {
   useAvatarStore();
+  // Prince (1 Jan): jis color ka buddy, usi color ka hamare bheje message
+  // ke peeche ka color. Hex agentColor me bandha hai; avatar badle to
+  // avatarFor turant naya deta hai. Halke rang par dark text, gehre par white.
+  const buddyHex = parseBuddy(avatarFor(chatId, agentColor as AvatarColor))?.hex
+    ?? parseAvatar(avatarFor(chatId, agentColor as AvatarColor)).hex;
+  const meStyle = {
+    "--vw-me-bg": buddyHex,
+    color: lum(buddyHex) > 0.5 ? "#1d1b29" : "#ffffff",
+  } as React.CSSProperties;
   const [copied, setCopied] = useState<number | null>(null);
   const [menu, setMenu] = useState<MenuState>(null);
   const [selectable, setSelectable] = useState<number | null>(null); // message index whose text selection is turned back on (menu > Select)
@@ -560,7 +572,7 @@ function ChatThread({
                           {sent.files.map((f, k) => <AttachCard key={k} name={f.name} kind={f.kind as AttachKind} preview={f.id ? previewFor(f.id) : undefined} />)}
                         </div>
                       )}
-                      {(sent.text.trim() || sent.files.length === 0) && <div className="vw-me whitespace-pre-wrap break-words rounded-[22px] bg-accent px-4 py-2.5 text-[15px] leading-relaxed text-white shadow-[0_6px_18px_rgba(91,76,245,0.28)]">{sent.text}</div>}
+                      {(sent.text.trim() || sent.files.length === 0) && <div style={meStyle} className="vw-me whitespace-pre-wrap break-words rounded-[22px] px-4 py-2.5 text-[15px] leading-relaxed">{sent.text}</div>}
                     </>
                   );
                 })()}
@@ -710,8 +722,8 @@ function ChatThread({
                     </div>
                   )}
                   {/* the message itself, bright, in its own place */}
-                  <div style={{ left: layout.cloneLeft, top: layout.cloneTop, width: layout.cloneW, maxHeight: layout.cloneMaxH }}
-                    className={`fixed overflow-y-auto rounded-[22px] px-4 py-3 text-[15px] leading-relaxed shadow-panel ${m.role === "user" ? "vw-me text-white" : "vw-bot text-ink"}`}>
+                  <div style={{ left: layout.cloneLeft, top: layout.cloneTop, width: layout.cloneW, maxHeight: layout.cloneMaxH, ...(m.role === "user" ? meStyle : {}) }}
+                    className={`fixed overflow-y-auto rounded-[22px] px-4 py-3 text-[15px] leading-relaxed shadow-panel ${m.role === "user" ? "vw-me" : "vw-bot text-ink"}`}>
                     <Markdown text={plainText} />
                   </div>
                   {/* menu card directly below the message, same side; scrolls instead of clipping */}

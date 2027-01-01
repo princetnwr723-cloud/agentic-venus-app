@@ -2827,6 +2827,12 @@ export default function DashboardPage() {
   const stableHarnessMessage = useStableCallback((chatId: string, role: "user" | "assistant", text: string) => {
     appendMessages(chatId, [{ role, content: text, at: Date.now() }]);
   });
+  const activeChatIdRef = useRef<string | null>(null);
+  activeChatIdRef.current = activeChat?.id ?? null;
+  const stableDiveSummary = useStableCallback((text: string) => {
+    const id = activeChatIdRef.current;
+    if (id) appendMessages(id, [{ role: "assistant", content: text, at: Date.now() }]);
+  });
   const harnessRunning = useHarnessRunning(activeChat?.id);
   const harnessHistory = viewMessages.slice(-12)
     .map((m) => `${m.role === "user" ? "User" : "Agent"}: ${splitSuggestions(m.content).body.slice(0, 600)}`)
@@ -2949,6 +2955,7 @@ export default function DashboardPage() {
                       chatId={activeChat.id}
                       onHarnessMessage={stableHarnessMessage} harnessHistory={harnessHistory}
                       harnessModel={activeChat.model} harnessProvider={activeChat.provider}
+                      diveMembers={headerGroupMembers} onDiveSummary={stableDiveSummary}
                       modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={stableModelChange} power={power} onPowerChange={stablePowerChange} />}
                     />
                   </NewChatScreen>
@@ -3024,6 +3031,7 @@ export default function DashboardPage() {
                     chatId={activeChat.id}
                     onHarnessMessage={stableHarnessMessage} harnessHistory={harnessHistory}
                     harnessModel={activeChat.model} harnessProvider={activeChat.provider}
+                    diveMembers={headerGroupMembers} onDiveSummary={stableDiveSummary}
                     modelSlot={<ModelPicker variant="pill" provider={activeChat.provider} model={activeChat.model} apiKeys={apiKeys} onChange={stableModelChange} power={power} onPowerChange={stablePowerChange} />}
                   />
                 </>

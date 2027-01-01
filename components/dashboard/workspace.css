@@ -92,7 +92,7 @@ html[data-theme="light"] .vw-glow::before { opacity: 0.22; }
 /* ---------------- message box + bubbles ---------------- */
 .vw-box { border-radius: 30px !important; border-color: var(--vw-hair) !important; background: var(--vw-glass) !important; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: 0 30px 80px -40px rgb(91 76 245 / 0.7), inset 0 1px 0 rgb(255 255 255 / 0.06) !important; }
 .vw-box:focus-within { border-color: rgb(var(--c-gold) / 0.55) !important; }
-.vw-me { background: #0a84ff !important; box-shadow: none !important; border-bottom-right-radius: 22px !important; }
+.vw-me { background: var(--vw-me-bg, #0a84ff) !important; box-shadow: none !important; border-bottom-right-radius: 22px !important; }
 .vw-head { background: rgb(var(--c-bg) / 0.72) !important; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom-color: var(--vw-hair) !important; }
 
 @keyframes vw-pop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }

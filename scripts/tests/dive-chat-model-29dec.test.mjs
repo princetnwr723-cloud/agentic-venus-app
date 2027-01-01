@@ -35,9 +35,11 @@ test("vision na ho to saaf message, baaki error par null", () => {
 
 test("chat se dive tak model/provider ka rasta juda hai", () => {
   const page = read("app/dashboard/page.tsx");
-  assert.equal((page.match(/diveModel=\{powerModel\(power, activeChat\.provider, activeChat\.model\)\}/g) || []).length, 2);
+  // 1 Jan: Dive chatbox me logo-only wapas; exact chat model harnessModel se jaata hai
+  assert.equal((page.match(/harnessModel=\{activeChat\.model\} harnessProvider=\{activeChat\.provider\}/g) || []).length, 2);
   const composer = read("components/dashboard/ChatComposer.tsx");
-  assert.match(composer, /model=\{diveModel\} provider=\{diveProvider\}/);
+  assert.match(composer, /<InChatDive/);
+  assert.match(composer, /model=\{harnessModel\} provider=\{harnessProvider\}/);
   const inChat = read("components/dashboard/InChatDive.tsx");
   assert.match(inChat, /model: model \|\| "", provider: provider \|\| ""/);
   assert.match(inChat, /\.\.\.\(model \? \{ model \} : \{\}\), \.\.\.\(provider \? \{ provider \} : \{\}\)/);

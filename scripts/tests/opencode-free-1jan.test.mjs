@@ -106,9 +106,9 @@ test("first app open installs OpenCode automatically, bina click (Prince 1 Jan)"
   assert.doesNotMatch(engineSrc, /tap Install on OpenCode/);
 });
 
-test("version is 1.0.37 everywhere Prince looks", () => {
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.37"/);
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.37"/);
+test("version is 1.0.38 everywhere Prince looks", () => {
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.38"/);
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.38"/);
 });
 
 test("free model send never opens Secure credentials (Prince 1 Jan video: hlo, no reply)", () => {

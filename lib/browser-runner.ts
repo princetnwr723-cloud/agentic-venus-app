@@ -218,32 +218,41 @@ export async function runBrowserTask(task: string, deps: RunnerDeps): Promise<Ru
     // the model works from whatever we have — never a hard crash.
     let image: string | null = null;
     let page: RunnerPage | null = null;
-    try {
-      const s = await deps.cloud({ action: "screenshot" });
-      if (s?.data) {
-        image = String(s.data);
-        if (looksBlackScreen(Number(s.bytes) || image.length)) {
-          blackCount++;
-          await deps.cloud({ action: "view", op: "wake" }).catch(() => {});
-          if (blackCount >= 3)
-            return { status: "failed", summary: "The computer screen stayed black, so I stopped instead of clicking blindly. Wake the computer from the panel and say “continue”.", steps: step };
-          note = "The screen looked black; I woke the display. Look again before acting.";
-          await sleep(1500);
-          continue;
-        }
-        blackCount = 0;
-        const h = screenHash(image);
-        sameScreen = h === lastHash ? sameScreen + 1 : 0;
-        lastHash = h;
+    // Ek hi observe call (screenshot JPEG + page parallel, Prince 1 Jan fast);
+    // purana postman observe na jaane to purane 2-call raste par gir jao.
+    let observed: Record<string, any> | null = null;
+    try { observed = await deps.cloud({ action: "observe" }); } catch { observed = null; }
+    if (!observed || (!observed.data && !observed.page)) {
+      try {
+        const s = await deps.cloud({ action: "screenshot" });
+        if (s?.data) observed = { data: s.data, bytes: s.bytes, page: null };
+      } catch { /* page text may still work */ }
+      try {
+        const p = await deps.cloud({ action: "page" });
+        if (p?.ok) observed = { ...(observed ?? {}), page: p };
+      } catch { /* vision-only turn */ }
+    }
+    if (observed?.data) {
+      image = String(observed.data);
+      if (looksBlackScreen(Number(observed.bytes) || image.length)) {
+        blackCount++;
+        await deps.cloud({ action: "view", op: "wake" }).catch(() => {});
+        if (blackCount >= 3)
+          return { status: "failed", summary: "The computer screen stayed black, so I stopped instead of clicking blindly. Wake the computer from the panel and say “continue”.", steps: step };
+        note = "The screen looked black; I woke the display. Look again before acting.";
+        await sleep(800);
+        continue;
       }
-    } catch { /* screenshot failed: page text may still work */ }
-    try {
-      const p = await deps.cloud({ action: "page" });
-      if (p?.ok) {
-        page = { url: String(p.url ?? ""), title: String(p.title ?? ""), text: String(p.text ?? ""), elements: Array.isArray(p.elements) ? p.elements : [] };
-        if (page.url) currentUrl = page.url;
-      }
-    } catch { /* vision-only turn */ }
+      blackCount = 0;
+      const h = screenHash(image);
+      sameScreen = h === lastHash ? sameScreen + 1 : 0;
+      lastHash = h;
+    }
+    const p = observed?.page;
+    if (p?.ok) {
+      page = { url: String(p.url ?? ""), title: String(p.title ?? ""), text: String(p.text ?? ""), elements: Array.isArray(p.elements) ? p.elements : [] };
+      if (page.url) currentUrl = page.url;
+    }
     if (sameScreen >= 3)
       note = "The screen has not changed for 3 steps. Do something different: scroll, open another page, or finish with what you have. Do not repeat the same click.";
 
@@ -310,32 +319,32 @@ export async function runBrowserTask(task: string, deps: RunnerDeps): Promise<Ru
           const r = await deps.cloud({ action: "open", url: toRun.url });
           if (r?.error) throw new Error(String(r.error));
           currentUrl = toRun.url;
-          await sleep(2500);
+          await sleep(1200);
           note = `Opened ${toRun.url}.`;
           break;
         }
         case "click":
           await deps.cloud({ action: "click", x: toRun.x, y: toRun.y });
-          await sleep(1500);
+          await sleep(600);
           note = `Clicked ${toRun.label ? `“${toRun.label}”` : "on the page"}.`;
           break;
         case "type":
           await deps.cloud({ action: "type", text: toRun.text, enter: Boolean(toRun.enter) });
-          await sleep(toRun.enter ? 2000 : 700);
+          await sleep(toRun.enter ? 900 : 300);
           note = "Typed into the page.";
           break;
         case "key":
           await deps.cloud({ action: "key", keys: toRun.keys });
-          await sleep(1200);
+          await sleep(500);
           note = `Pressed ${toRun.keys}.`;
           break;
         case "scroll":
           await deps.cloud({ action: "scroll", direction: toRun.direction });
-          await sleep(900);
+          await sleep(400);
           note = "Scrolled.";
           break;
         case "wait":
-          await sleep(3000);
+          await sleep(1500);
           note = "Waited for the page.";
           break;
         default:

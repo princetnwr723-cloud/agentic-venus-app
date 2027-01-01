@@ -11,6 +11,7 @@
 // Frames are never stored: each frame is sent once and dropped.
 import { memo, useEffect, useRef, useState } from "react";
 import { Mic, Square, Waves, X } from "lucide-react";
+import VenusDiveLogo from "@/components/VenusDiveLogo";
 import { fetchAccess, useAccess } from "@/lib/billing-client";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -209,7 +210,7 @@ function InChatDive({ agentName, chatId, context, draft, getContext, getDraft, m
       try {
         const token = await user.getIdToken();
         const cfg = divePostmanConfig();
-        if (!cfg.configured) {
+        if (!cfg.configured && provider !== "opencodefree") {
           setPhase("idle");
           setNote("Venus Dive is not set up in this app build yet. Owner: finish the Supabase postman setup, then reopen the app.");
           return;
@@ -242,6 +243,13 @@ function InChatDive({ agentName, chatId, context, draft, getContext, getDraft, m
         setNote(friendlyErrorText(e, "Venus Dive could not start on this computer. Close and reopen AgenticVenus, then try again."));
         return;
       }
+    }
+    if (provider === "opencodefree") {
+      // Free engine sirf PC app me hai; web par saaf bolo, chup-chaap
+      // dusra model kabhi nahi (exact chat model rule).
+      setPhase("idle");
+      setNote("This chat runs on a free model, which lives in the AgenticVenus PC app. Open this chat in the PC app to dive, or pick a key model here.");
+      return;
     }
     await startWebDive(command);
   }
@@ -444,10 +452,10 @@ function InChatDive({ agentName, chatId, context, draft, getContext, getDraft, m
           disabled={diving || phase === "checking"}
           aria-label={`Venus Dive with ${diveAs}`}
           title="Venus Dive — this agent on your live screen"
-          className="press flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-r from-teal-400 to-cyan-500 px-3 text-sm font-semibold text-[#04241f] shadow-[0_6px_20px_-6px_rgba(45,212,191,.8)] transition hover:brightness-110 disabled:opacity-60 sm:h-9"
+          className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition hover:scale-105 disabled:opacity-60 sm:h-9 sm:w-9"
         >
-          <Waves size={17} />
-          <span className="hidden md:inline">Venus Dive</span>
+          {/* Prince (1 Jan): chatbox me naam nahi, sirf Venus Dive ka logo. */}
+          <VenusDiveLogo size={30} />
         </button>
       </div>
 

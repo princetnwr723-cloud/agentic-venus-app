@@ -32,10 +32,10 @@ function fixture() {
   return { dir, harness };
 }
 
-test("chatbox chooses Harness; Dive button is gone from app surfaces", () => {
+test("chatbox chooses Harness; Dive logo wapas chatbox me (Prince 1 Jan), sidebar/settings/tray me nahi", () => {
   const composer = read("components/dashboard/ChatComposer.tsx");
   assert.match(composer, /VenusHarness/);
-  assert.doesNotMatch(composer, /InChatDive/);
+  assert.match(composer, /InChatDive/); // 1 Jan: Prince ne Dive wapas manga, logo-only
   assert.doesNotMatch(read("components/dashboard/Sidebar.tsx"), /startVenusDive|aria-label="Venus Dive/);
   assert.doesNotMatch(read("components/dashboard/SettingsModal.tsx"), /label: "Venus Dive"/);
   assert.doesNotMatch(read("desktop/local-main.js"), /label: "Venus Dive"/);
@@ -187,7 +187,7 @@ test("no Plan/Auto/Manual choice, no box above chat box, plan shown then work at
   assert.equal(planWrite.ok, false);
 });
 
-test("version is 1.0.37 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.37"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.37"/);
+test("version is 1.0.38 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.38"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.38"/);
 });

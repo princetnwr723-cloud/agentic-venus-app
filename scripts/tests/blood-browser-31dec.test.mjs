@@ -149,7 +149,7 @@ test("one door in app + always-on: web.read urls, router prompt, cloud fallback"
   assert.match(read(".env.example"), /BLOOD_BROWSER_URL=/);
 });
 
-test("version is 1.0.37 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.37"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.37"/);
+test("version is 1.0.38 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.38"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.38"/);
 });
