@@ -177,7 +177,7 @@ function friendlyError(raw) {
  * transcript (the CLI run is one-shot); the working folder is an empty
  * app folder so the model answers as a chat, not as a coder in a repo.
  */
-function chat(userData, { model, prompt, imagePath, timeoutMs, variant }) {
+function chat(userData, { model, prompt, imagePath, timeoutMs, variant, signal }) {
   return new Promise((resolve) => {
     const bin = findInstalled(userData);
     if (!bin) return resolve({ ok: false, error: "Free models are installing automatically. Please wait a moment and try again." });
@@ -199,11 +199,19 @@ function chat(userData, { model, prompt, imagePath, timeoutMs, variant }) {
     });
     let out = "", err = "";
     const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, Math.max(15000, Math.min(240000, Number(timeoutMs) || 240000)));
+    // Voice redirect/stop: chal raha free-model process turant band,
+    // follow-up command purane step ke peeche nahi atkega (Prince 1 Jan).
+    const onAbort = () => { try { child.kill(); } catch { /* gone */ } };
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }
     child.stdout.on("data", (c) => { out += c; if (out.length > 4_000_000) child.kill(); });
     child.stderr.on("data", (c) => { err += c; });
     child.on("error", () => { clearTimeout(timer); resolve({ ok: false, error: friendlyError(err) }); });
     child.on("close", (code) => {
       clearTimeout(timer);
+      if (signal) { try { signal.removeEventListener("abort", onAbort); } catch { /* old runtime */ } }
       const text = parseRunOutput(out);
       if (text) return resolve({ ok: true, text, model: id });
       resolve({ ok: false, error: friendlyError(errorOfOutput(out) || err || out || `exit ${code}`) });

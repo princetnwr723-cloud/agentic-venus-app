@@ -26,8 +26,8 @@ const modelById = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
 // only the LATEST frame is ever sent — a stale frame is dropped, never queued. captureFps is
 // the target clock; the overlay telemetry reports the measured fps, which is lower on slow PCs.
 const SPEED_PROFILES = {
-  fast: { id: "fast", label: "Fast", frameWidth: 1280, jpegQuality: 58, intervalMs: 20, diffSampleWidth: 144, maxSteps: 80, stepTimeoutMs: 90000, captureFps: 10, diffThreshold: 0.0015, staleFrameMs: 1200 },
-  balanced: { id: "balanced", label: "Balanced", frameWidth: 1440, jpegQuality: 68, intervalMs: 180, diffSampleWidth: 176, maxSteps: 80, stepTimeoutMs: 90000, captureFps: 5, diffThreshold: 0.002, staleFrameMs: 3000 },
+  fast: { id: "fast", label: "Fast", frameWidth: 1280, jpegQuality: 58, intervalMs: 20, diffSampleWidth: 144, maxSteps: Infinity, stepTimeoutMs: 90000, captureFps: 10, diffThreshold: 0.0015, staleFrameMs: 1200 },
+  balanced: { id: "balanced", label: "Balanced", frameWidth: 1440, jpegQuality: 68, intervalMs: 180, diffSampleWidth: 176, maxSteps: Infinity, stepTimeoutMs: 90000, captureFps: 5, diffThreshold: 0.002, staleFrameMs: 3000 },
 };
 const speedProfile = (id) => SPEED_PROFILES[id] || SPEED_PROFILES.fast;
 
@@ -448,7 +448,7 @@ function cleanPrepQuery(raw) {
   q = q.replace(/\s+(?:on|in)\s+(?:google|chrome|youtube|the web|web)$/, "");
   return q.trim();
 }
-function prepSearchCandidate(t) {
+function prepSearchCandidate(t, minExplicitWords = 2) {
   let query = null, explicit = false, index = -1;
   let m = /\b(search for|search about|look up|lookup|google|search|find)\s+(.+)$/.exec(t);
   if (m && !/^(karo|kar do|karna)\b/.test(m[2])) {
@@ -464,7 +464,7 @@ function prepSearchCandidate(t) {
   const words = query ? query.split(" ") : [];
   // Still mid-phrase ("flights to…") or too short to be stable: wait for more words.
   if (!words.length || PREP_UNSTABLE_END.has(words[words.length - 1])) return null;
-  if (words.length < 3 && !(explicit && words.length >= 2)) return null;
+  if (words.length < 3 && !(explicit && words.length >= minExplicitWords)) return null;
   if (PREP_APPS.some((a) => a.aliases.includes(query)) || PREP_SITES.some((s) => s.aliases.includes(query))) return null;
   const onYouTube = /\byoutube\b/.test(t);
   const url = onYouTube
@@ -555,6 +555,73 @@ function streamingPrep(text, doneKeys) {
   if (!fresh.length) return null;
   const { index, ...prep } = fresh[0];
   return prep;
+}
+
+
+// ---- instant command plan (pure): bolte hi kaam, model ka wait nahi ----
+// "open Chrome", "YouTube kholo", "open Chrome and then open YouTube",
+// "search cats" jaise poore command deterministic hain — inhe screen/model
+// round-trip (free model par 30-40s) se guzarna hi jad thi (Prince, 1 Jan).
+// Sirf tab complete maano jab HAR clause ek safe open/search ho; ek bhi
+// clause aur kaam maange ("open Chrome and check email") to null — model
+// wala loop chalega, prep pehle wala hissa khol chuka hoga.
+const FAST_FILLER = "(?:please|bhai|zara|now|quickly|jaldi|na)?";
+function fastClause(clause) {
+  const t = String(clause || "").trim().toLowerCase().replace(/[,!?;:"'()]/g, " ").replace(/\s+/g, " ").trim().replace(/\.+$/, "");
+  if (!t || isStopCommand(t)) return null;
+  if (/\b(password|passwd|otp|cvv|pin code|card number|secret key|one time code)\b/.test(t)) return null;
+  if (/\b(don't|dont|do not|never)\s+(open|launch|start|search|go)\b/.test(t)) return null;
+  if (/\bmat\s+(kholo|kholna|chalao|search)\b/.test(t) || /\b(kholo|open)\s+mat\b/.test(t)) return null;
+  if (/^(how|kaise|kya|why|kyun)\b/.test(t)) return null;
+  const targets = [
+    ...PREP_SITES.map((x) => ({ ...x, kind: "site", name: x.url })),
+    ...PREP_APPS.map((x) => ({ ...x, kind: "app", name: x.name })),
+  ].sort((a, b) => Math.max(...b.aliases.map((a) => a.length)) - Math.max(...a.aliases.map((a) => a.length)));
+  for (const target of targets) {
+    if (target.name === "whatsapp" && /\bwhatsapp web\b/.test(t)) continue;
+    for (const alias of [...target.aliases].sort((a, b) => b.length - a.length)) {
+      const a = escapeRegExp(alias);
+      const before = new RegExp(`^${FAST_FILLER}\\s*(?:${PREP_OPEN_BEFORE})\\s+(?:the\\s+|my\\s+)?${a}(?:\\s+(?:please|now|quickly|jaldi|karo|kar do|na))?$`);
+      const after = new RegExp(`^${FAST_FILLER}\\s*${a}(?:\\s+(?:ko|pe|par|me|mein))?\\s+(?:${PREP_OPEN_AFTER})(?:\\s+(?:please|now|quickly|jaldi|na))?$`);
+      if (before.test(t) || after.test(t)) {
+        return {
+          key: `${target.kind}:${String(target.label).toLowerCase()}`, kind: target.kind,
+          label: target.label, status: `Opening ${target.label}…`,
+          action: { type: "open_app", name: target.name, label: target.label },
+        };
+      }
+    }
+  }
+  // Explicit address only: "open youtube.com" / "github.com kholo".
+  const urlClause = new RegExp(`^${FAST_FILLER}\\s*(?:(?:${PREP_OPEN_BEFORE})\\s+)?(https:\\/\\/[^\\s]+|www\\.[^\\s]+|[a-z0-9][a-z0-9-]*\\.(?:com|in|org|net|io|co|ai|dev|xyz|app|me|tv)(?:\\.[a-z]{2})?(?:\\/[^\\s]*)?)(?:\\s+(?:${PREP_OPEN_AFTER}))?(?:\\s+(?:please|now|quickly|jaldi|na))?$`).exec(t);
+  if (urlClause && new RegExp(`\\b${PREP_OPEN_BEFORE}\\b|\\b${PREP_OPEN_AFTER}\\b|^(?:https:\\/\\/|www\\.)`).test(t)) {
+    const prep = streamingPrep(t, new Set());
+    if (prep && (prep.kind === "url" || prep.kind === "site")) return { key: prep.key, kind: prep.kind, label: prep.label, status: `Opening ${prep.label}…`, action: prep.action };
+  }
+  const search = prepSearchCandidate(t, 1);
+  if (search) return { key: search.key, kind: "search", label: search.label, status: search.status.replace(/^Started while you speak: /, ""), action: search.action };
+  return null;
+}
+function fastDivePlan(text) {
+  const raw = String(text || "").trim().slice(0, 500);
+  if (!raw || isStopCommand(raw)) return null;
+  const clauses = raw.split(/\s*(?:,|;|\band then\b|\bthen\b|\band\b|\baur\b|\bphir\b)\s*/i).map((c) => c.trim()).filter(Boolean);
+  if (!clauses.length || clauses.length > 6) return null;
+  const items = [];
+  const seen = new Set();
+  for (const clause of clauses) {
+    const item = fastClause(clause);
+    if (!item) return null; // ek clause bhi model wala kaam = poora command model ko
+    if (!seen.has(item.key)) { seen.add(item.key); items.push(item); }
+  }
+  if (!items.length) return null;
+  return {
+    items,
+    actions: items.map((i) => i.action),
+    labels: items.map((i) => i.label),
+    status: items.map((i) => i.status).join(" "),
+    summary: items.every((i) => i.kind === "search") ? `Searched for ${items.map((i) => i.label.replace(/^Search: /, "")).join(", ")}.` : `Opened ${items.map((i) => i.label).join(", ")}.`,
+  };
 }
 
 // The JSON body for POST postman /venus-dive/step (website /api/venus-dive/step takes the same shape).
@@ -691,5 +758,5 @@ module.exports = {
   frameDiff, batchActions, buildStepRequest, buildLocalDivePrompt,
   createFramePipeline, createTelemetry, MIC_STATES, micTransition,
   INTERRUPT_WORDS, isInterruptCommand, voiceIntent, isStopCommand,
-  streamingPrep, PREP_APPS, PREP_SITES,
+  streamingPrep, fastDivePlan, PREP_APPS, PREP_SITES,
 };

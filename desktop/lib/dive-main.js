@@ -59,7 +59,7 @@ function createDive(deps = {}) {
     abortCtrl: null, redirectText: null, generation: 0,
     prepHistory: [], prepKeys: new Set(), prepExecutor: null, prepChain: null, prepGeneration: 0,
     inChat: null, inChatCustom: null, lastInChat: null, sessionId: null, startedAt: 0, lastError: null,
-    workedActions: 0, summarySentFor: null,
+    workedActions: 0, summarySentFor: null, pendingFast: null, lastRun: null,
   };
 
   // ---- Venus Dive: overlay pill at the top-centre that sees the screen and works on it ----
@@ -90,7 +90,7 @@ function createDive(deps = {}) {
     if (!command) return;
     // Chat model hi chalega (Prince, 29 Dec): recommended model sirf salah
     // hai, rok nahi. Chat ne model nahi bheja to hi purana default.
-    void runDive({ command, model: dive.inChat.model || diveCore.MODELS[0].id, provider: dive.inChat.provider || "", speed: "fast", prepHistory: takePrepHistory(), custom: dive.inChatCustom });
+    void runDive({ command, model: dive.inChat.model || diveCore.MODELS[0].id, provider: dive.inChat.provider || "", speed: "fast", prepHistory: takePrepHistory(), custom: dive.inChatCustom, fromChat: true });
   }
 
   function openDive(ctx) {
@@ -171,7 +171,7 @@ function createDive(deps = {}) {
     if (dive.prepExecutor) { dive.prepExecutor.stop(); dive.prepExecutor = null; }
   }
   // In-chat dive ended: post the short summary back into the chat and restore it.
-  function diveSummaryToChat(outcome, detail) {
+  function diveSummaryToChat(outcome, detail, opts = {}) {
     if (!dive.inChat) return;
     // Ek dive = chat me ek hi summary (30 Dec: bade fail message ki bheed).
     const summaryKey = dive.sessionId || dive.inChat.chatId;
@@ -190,8 +190,12 @@ function createDive(deps = {}) {
         : `Venus Dive stopped${mins ? ` (${mins} dive minute${mins === 1 ? "" : "s"} used)` : ""}. ${clean || "Nothing else was changed."} Tell me here if you want me to continue.`;
     if (mainWin() && !mainWin().isDestroyed()) {
       mainWin().webContents.send("venus:diveSummary", { chatId: dive.inChat.chatId, text });
-      if (mainWin().isMinimized && mainWin().isMinimized()) mainWin().restore();
-      mainWin().show(); mainWin().focus();
+      // Instant open (Chrome/YouTube) ke baad chat ko saamne mat lao —
+      // khula app hi dikhna chahie, pill Listening par rahega (Prince 1 Jan).
+      if (opts.restore !== false) {
+        if (mainWin().isMinimized && mainWin().isMinimized()) mainWin().restore();
+        mainWin().show(); mainWin().focus();
+      }
     }
     dive.inChat = null;
     dive.inChatCustom = null;
@@ -222,6 +226,8 @@ function createDive(deps = {}) {
 
   function stopDive() {
     dive.stopFlag = true;
+    dive.pendingFast = null;
+    dive.redirectText = null;
     dive.generation += 1;
     clearPrep();
     if (dive.abortCtrl) { try { dive.abortCtrl.abort(); } catch { /* already done */ } dive.abortCtrl = null; }
@@ -235,13 +241,17 @@ function createDive(deps = {}) {
   function redirectDive(text) {
     const clean = String(text || "").trim().slice(0, 500);
     if (!clean || !dive.running) return { ok: false };
-    dive.redirectText = clean;
+    // Follow-up bhi bolte hi: "open YouTube" model step ka wait nahi karega.
+    // Chal raha model call abort hoga, loop pendingFast turant chalayega.
+    const fast = diveCore.fastDivePlan(clean);
+    dive.pendingFast = fast ? { plan: fast, text: clean } : null;
+    dive.redirectText = fast ? null : clean;
     dive.generation += 1;
     if (dive.abortCtrl) { try { dive.abortCtrl.abort(); } catch { /* already done */ } }
     if (dive.executor) dive.executor.interrupt();
     if (dive.confirmResolve) { dive.confirmResolve(false); dive.confirmResolve = null; }
-    sendDive({ type: "status", text: "Got it — " + clean, state: "listening" });
-    return { ok: true };
+    sendDive({ type: "status", text: fast ? fast.status : "Got it — " + clean, state: "working" });
+    return { ok: true, fast: Boolean(fast) };
   }
   // Streaming prep from interim speech (overlay only — enforced at the IPC handler). Only the
   // deterministic safe opens from diveCore.streamingPrep run here: a known app, a known site, an
@@ -305,9 +315,14 @@ function createDive(deps = {}) {
       "$rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar));",
       "$rec.SetInputToDefaultAudioDevice();",
       "$rec.InitialSilenceTimeout = [TimeSpan]::FromSeconds(30);",
-      "$rec.BabbleTimeout = [TimeSpan]::FromSeconds(2);",
-      "$rec.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(900);",
-      "while ($true) { try { $r = $rec.Recognize(); if ($r -and $r.Text) { [Console]::Out.WriteLine('FINAL\t' + $r.Text); [Console]::Out.Flush() } } catch { Start-Sleep -Milliseconds 400 } }",
+      "$rec.BabbleTimeout = [TimeSpan]::FromSeconds(1);",
+      "$rec.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(450);",
+      "$rec.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(700);",
+      // Interim hypothesis bhi bhejo: bolte-bolte prep khul jayega, final ka wait nahi.
+      "Register-ObjectEvent -InputObject $rec -EventName SpeechHypothesized -Action { if ($EventArgs.Result.Text) { [Console]::Out.WriteLine('INTERIM\t' + $EventArgs.Result.Text); [Console]::Out.Flush() } } | Out-Null;",
+      "Register-ObjectEvent -InputObject $rec -EventName SpeechRecognized -Action { if ($EventArgs.Result.Text) { [Console]::Out.WriteLine('FINAL\t' + $EventArgs.Result.Text); [Console]::Out.Flush() } } | Out-Null;",
+      "$rec.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple);",
+      "while ($true) { Start-Sleep -Milliseconds 200 }",
     ].join(" ");
     try {
       voiceProc = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps], { windowsHide: true });
@@ -319,6 +334,7 @@ function createDive(deps = {}) {
       while ((i = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         if (line.startsWith("FINAL\t")) sendDive({ type: "voice", final: line.slice(6).trim() });
+        else if (line.startsWith("INTERIM\t")) sendDive({ type: "voice", interim: line.slice(8).trim() });
       }
     });
     voiceProc.on("exit", () => { voiceProc = null; });
@@ -449,10 +465,100 @@ function createDive(deps = {}) {
     : a.type === "wait" ? "Waiting for the screen…"
     : "Working…";
 
-  async function runDive({ command, model, provider, speed, prepHistory, custom }) {
+
+  function makeExecutor() {
+    const display = screen.getPrimaryDisplay();
+    const sf = process.platform === "win32" ? display.scaleFactor || 1 : 1;
+    const bounds = { x: Math.round(display.bounds.x * sf), y: Math.round(display.bounds.y * sf), width: Math.round(display.bounds.width * sf), height: Math.round(display.bounds.height * sf) };
+    return createExecutor({ platform: process.platform, bounds, shell });
+  }
+  // Instant plan chalao: koi capture nahi, koi model nahi, koi server nahi.
+  async function executeFastPlan(plan, executor, alreadyKeys) {
+    const done = new Set(alreadyKeys || []);
+    const items = plan.items.filter((i) => !done.has(i.key));
+    if (!items.length) return { ok: true, already: true };
+    if (diveCore.safetyGate(items.map((i) => i.action), "").needsConfirm)
+      return { ok: false, error: "That step needs your OK first." };
+    sendDive({ type: "status", text: items.map((i) => i.status).join(" "), state: "working" });
+    const r = await executor.executeBatch(items.map((i) => i.action), {
+      gapMs: 0,
+      onAction: (a) => sendDive({ type: "status", text: describeAction(a), state: "working" }),
+    });
+    if (r.ok) dive.workedActions += items.length;
+    return r;
+  }
+  // Run khatm hote-hote naya command aa gaya ho to use kho mat do:
+  // agla run turant shuru karo (unlimited follow-up, Prince 1 Jan).
+  function schedulePendingAfterRun() {
+    // Pending hai matlab command stop ke BAAD aaya hai — use chalao.
+    const pending = dive.pendingFast;
+    const redirect = dive.redirectText;
+    if (!pending && !redirect) return;
+    dive.pendingFast = null; dive.redirectText = null;
+    const last = dive.lastRun || {};
+    setImmediate(() => {
+      if (!dive.running)
+        void runDive({ command: pending ? pending.text : redirect, model: last.model, provider: last.provider, speed: last.speed || "fast", custom: last.custom || null });
+    });
+  }
+
+  async function runDive({ command, model, provider, speed, prepHistory, custom, fromChat = false }) {
     if (dive.running) return { ok: false, error: "Venus Dive is already working. Press STOP first." };
     let text = String(command || "").trim().slice(0, 2000);
     if (!text) return { ok: false, error: "Type or speak a command first." };
+    dive.lastRun = { model, provider, speed, custom };
+    // Bolte hi kaam: poora command safe open/search hai to model/screen/
+    // server ka wait hi nahi — seedha kholo, phir Listening par wapas.
+    const instant = diveCore.fastDivePlan(text);
+    if (instant) {
+      dive.running = true;
+      dive.stopFlag = false;
+      dive.lastError = null;
+      dive.workedActions = 0;
+      dive.sessionId = "dive-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+      dive.startedAt = Date.now();
+      dive.executor = makeExecutor();
+      let plan = instant;
+      let announce = fromChat;
+      let prepKeys = (Array.isArray(prepHistory) ? prepHistory : []).map((e) => e && e.key).filter(Boolean);
+      let fallThrough = false;
+      try {
+        while (plan) {
+          const r = await executeFastPlan(plan, dive.executor, prepKeys);
+          prepKeys = [];
+          if (!r.ok) {
+            if (r.stopped || dive.stopFlag) sendDive({ type: "stopped" });
+            else {
+              sendDive({ type: "error", text: r.error || "That step failed.", permission: r.permission || null });
+              if (announce) diveSummaryToChat("error", r.error || "That step failed.", { restore: false });
+            }
+            return { ok: true };
+          }
+          if (dive.stopFlag) { sendDive({ type: "stopped" }); return { ok: true }; }
+          // Ek step ke baad dusra command: queue se turant, bina ruke.
+          plan = dive.pendingFast ? dive.pendingFast.plan : null;
+          dive.pendingFast = null;
+          announce = false;
+        }
+        if (dive.redirectText) {
+          // Fast ke beech model wala command aaya: wahi text lekar neeche
+          // model loop me jao, run band karke dobara shuru mat karo.
+          text = dive.redirectText;
+          dive.redirectText = null;
+          fallThrough = true;
+        } else {
+          sendDive({ type: "done", text: instant.summary });
+          if (announce) diveSummaryToChat("done", instant.summary, { restore: false });
+          return { ok: true };
+        }
+      } finally {
+        if (!fallThrough) {
+          dive.running = false;
+          dive.executor = null;
+          schedulePendingAfterRun();
+        }
+      }
+    }
     if (!auth || !auth.token) { failDive("Sign in to AgenticVenus first, then dive again."); return { ok: false, error: "Sign in first." }; }
     const freeModel = String(provider || "").toLowerCase() === "opencodefree";
     if (!freeModel && (!auth.supabaseUrl || !auth.anonKey)) { failDive("Venus Dive is not set up in this app build yet. Owner: finish the Supabase postman setup, then reopen the app."); return { ok: false, error: "Venus Dive is not set up yet." }; }
@@ -566,8 +672,26 @@ function createDive(deps = {}) {
 
     try {
       sendDive({ type: "status", text: "Live — watching your screen…", state: "watching" });
-      for (let step = 0; step < profile.maxSteps; step++) {
+      // Unlimited steps (Prince 1 Jan): step cap nahi — kaam done/stop/
+      // approval/blocked par hi rukega, ginati par nahi.
+      for (let step = 0; ; step++) {
         if (dive.stopFlag) { sendDive({ type: "stopped" }); return { ok: true }; }
+        if (dive.pendingFast) {
+          const pending = dive.pendingFast;
+          dive.pendingFast = null;
+          if (dive.executor) dive.executor.clearInterrupt();
+          const r = await executeFastPlan(pending.plan, dive.executor, []);
+          if (!r.ok) {
+            if (r.stopped || dive.stopFlag) sendDive({ type: "stopped" });
+            else sendDive({ type: "error", text: r.error || "That step failed.", permission: r.permission || null });
+            return { ok: true };
+          }
+          // Fast follow-up ke baad bhi naya command queue me ho sakta hai.
+          if (dive.pendingFast || dive.redirectText) { step -= 1; continue; }
+          sendDive({ type: "done", text: pending.plan.summary });
+          return { ok: true };
+        }
+        if (history.length > 60) history.splice(0, history.length - 60);
         const redirect = dive.redirectText;
         if (redirect) {
           dive.redirectText = null;
@@ -576,6 +700,9 @@ function createDive(deps = {}) {
           if (dive.executor) dive.executor.clearInterrupt();
         }
         const generation = dive.generation;
+        // Elements frame ke saath parallel: model call se pehle serial
+        // 900ms ka wait nahi (speed, Prince 1 Jan).
+        const elementsPromise = collectElementMap(display).catch(() => []);
         let got = await waitForFrame(step === 0 || Boolean(redirect)); // retry par naya frame
         if (!got || dive.stopFlag) { if (dive.stopFlag) sendDive({ type: "stopped" }); else failDive("Venus Dive could not capture the screen. Check the Screen Recording permission (Mac) and try again.", divePermissionNote() ? "screen" : null); return { ok: true }; }
         if (generation !== dive.generation) { step -= 1; continue; } // redirected while waiting: never act on the old plan
@@ -599,11 +726,18 @@ function createDive(deps = {}) {
                 command: text, history, step, redirect, crop: got.frame.crop || null,
                 context: (dive.inChat || dive.lastInChat) ? (dive.inChat || dive.lastInChat).context : null,
                 agentName: (dive.inChat || dive.lastInChat) ? (dive.inChat || dive.lastInChat).agentName : null,
-                elements: await collectElementMap(display).catch(() => []),
+                elements: noImageMode ? await elementsPromise : await Promise.race([elementsPromise, diveSleep(350).then(() => [])]),
                 screen: { width: display.size.width, height: display.size.height },
                 noImage: noImageMode, repair: repairNote,
               });
-              const fr = await deps.freeDiveStep({ model, prompt, imageBase64: noImageMode ? null : got.frame.jpegBase64, timeoutMs: Math.min(profile.stepTimeoutMs, 50000) });
+              // Redirect/stop par free model call bhi turant abort: pehle
+              // ye 50s tak atka rehta tha aur follow-up sunai hi nahi deta tha.
+              const freeCtrl = new AbortController();
+              dive.abortCtrl = freeCtrl;
+              const fr = await Promise.race([
+                deps.freeDiveStep({ model, prompt, imageBase64: noImageMode ? null : got.frame.jpegBase64, timeoutMs: Math.min(profile.stepTimeoutMs, 50000), signal: freeCtrl.signal }),
+                new Promise((_, reject) => freeCtrl.signal.addEventListener("abort", () => reject(Object.assign(new Error("redirected"), { name: "AbortError" })), { once: true })),
+              ]).finally(() => { if (dive.abortCtrl === freeCtrl) dive.abortCtrl = null; });
               telemetry.noteLatency(Date.now() - sentAtFree);
               if (!fr || !fr.ok) {
                 const msg = (fr && fr.error) || "The free model could not answer right now. Try again.";
@@ -639,7 +773,7 @@ function createDive(deps = {}) {
                 chatId: (dive.inChat || dive.lastInChat) ? (dive.inChat || dive.lastInChat).chatId : null,
                 context: (dive.inChat || dive.lastInChat) ? (dive.inChat || dive.lastInChat).context : null,
                 agentName: (dive.inChat || dive.lastInChat) ? (dive.inChat || dive.lastInChat).agentName : null,
-                elements: await collectElementMap(display).catch(() => []),
+                elements: await Promise.race([elementsPromise, diveSleep(350).then(() => [])]),
                 crop: got.frame.crop || null,
                 ...(custom || {}),
               })),
@@ -744,8 +878,6 @@ function createDive(deps = {}) {
         if (parsed.done && generation === dive.generation) { sendDive({ type: "done", text: parsed.summary || "Done." }); return { ok: true }; }
         if (profile.intervalMs) await diveSleep(profile.intervalMs);
       }
-      failDive("Venus Dive reached its step limit for one command. Give it the next command to continue.");
-      return { ok: true };
     } catch (err) {
       failDive((err && err.message) || "Venus Dive hit a problem. Try again.");
       return { ok: true };
@@ -757,6 +889,7 @@ function createDive(deps = {}) {
       dive.executor = null;
       dive.abortCtrl = null;
       void captureLoop.catch(() => {});
+      schedulePendingAfterRun();
     }
     // (one run at a time is enforced by dive.running + the IPC guard below)
   }

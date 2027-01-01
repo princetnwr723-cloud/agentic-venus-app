@@ -86,7 +86,7 @@ const dive = createDive({
   getMainWindow: () => win, log,
   // Venus Dive on a free model (Prince 1 Jan): exact chat model, local
   // OpenCode engine, frame as a temp JPEG that is deleted right after.
-  freeDiveStep: async ({ model, prompt, imageBase64, timeoutMs }) => {
+  freeDiveStep: async ({ model, prompt, imageBase64, timeoutMs, signal }) => {
     const userData = app.getPath("userData");
     if (!opencodeEngine.status(userData).installed) {
       const ready = await ensureOpencodeInstalled("dive");
@@ -94,9 +94,9 @@ const dive = createDive({
     }
     const framePath = path.join(userData, "venus-dive-frame.jpg");
     try {
-      if (!imageBase64) return await opencodeEngine.chat(userData, { model, prompt, timeoutMs, variant: "low" });
+      if (!imageBase64) return await opencodeEngine.chat(userData, { model, prompt, timeoutMs, variant: "low", signal });
       fs.writeFileSync(framePath, Buffer.from(String(imageBase64 || ""), "base64"));
-      return await opencodeEngine.chat(userData, { model, prompt, imagePath: framePath, timeoutMs, variant: "low" });
+      return await opencodeEngine.chat(userData, { model, prompt, imagePath: framePath, timeoutMs, variant: "low", signal });
     } finally {
       try { fs.unlinkSync(framePath); } catch { /* frame kabhi disk par nahi rukta */ }
     }

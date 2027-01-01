@@ -137,7 +137,7 @@ function onInterim(text) {
     if (running || clean === lastPrepSent) return;
     lastPrepSent = clean;
     void D.prep(clean).then((r) => { if (r && r.prep) prepStarted = true; }).catch(() => {});
-  }, 300);
+  }, 80);
 }
 function voiceIntent(text) {
   const clean = text.trim();
@@ -220,7 +220,7 @@ const helpHtml = isMac
 D.onEvent((ev) => {
   if (!ev) return;
   if (ev.type === "telemetry") { /* model naam pill par nahi, aur telemetry se chatModel nahi badlega */ }
-  else if (ev.type === "voice") { if (ev.final) void onFinalUtterance(ev.final); }
+  else if (ev.type === "voice") { if (ev.final) void onFinalUtterance(ev.final); else if (ev.interim) onInterim(ev.interim); }
   else if (ev.type === "voiceError") { nativeVoice = false; micProblem(ev.text || "Voice could not start. Type instead."); }
   else if (ev.type === "prep") {
     // Prep is not a dive: do not setRunning(true) or the final command could not start.
@@ -240,7 +240,7 @@ D.onEvent((ev) => {
   }
   else if (ev.type === "done") {
     prepStarted = false; setRunning(false); hideCard(); setLabel("Done");
-    doneTimer = setTimeout(() => { if (!running) setState("listening"); }, 2500);
+    doneTimer = setTimeout(() => { if (!running) setState("listening"); }, 900);
   }
   else if (ev.type === "error") {
     prepStarted = false; setRunning(false); setState("listening");
