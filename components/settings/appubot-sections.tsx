@@ -10,6 +10,11 @@ import { opencodeBridge, OPENCODE_FREE_MODELS, type OpencodeStatus } from "@/lib
 import { setModelPref } from "@/lib/model-pref";
 import { toast } from "@/lib/toast";
 import { BUILD_LABEL, BUILD_VERSION } from "@/lib/build-version";
+import {
+  BEAST_TOOL_CATALOG, FULL_PC_ACCESS_CONFIRM_TEXT, FULL_PC_ACCESS_CONFIRM_TITLE,
+  FULL_PC_ACCESS_OFF_TEXT, FULL_PC_ACCESS_ON_TEXT, FULL_PC_ACCESS_TEXT,
+  readBeastAudit, setFullPcAccess,
+} from "@/lib/beast-mode";
 
 const STORE = "venus-settings-v2";
 export function useSettingsStore() {
@@ -84,8 +89,29 @@ export const GeneralExtras = memo(function GeneralExtras() {
   );
 });
 
+const BEAST_ENGINES: Array<[string, string]> = [
+  ["Goal loop", "No fixed format — inspect, act, verify, self-repair until the goal is proven done."],
+  ["Parallel subagents", "Up to 5 read-only lanes explore at the same time on big goals."],
+  ["Tool search", "Searches the right engine/tool before guessing — 2,500 connected tools included."],
+  ["Memory & learned skills", "Remembers preferences and turns finished work into reusable skills."],
+  ["Self-building", "No tool for a step? It builds a small tool, tests it, then uses it."],
+  ["Event triggers", "Schedules and events (new email, GitHub, webhook) run even with the app closed."],
+  ["Computer use", "Opens apps, files and folders and works on screen like a person."],
+  ["Model router", "Effort routes by task scale; the model is always exactly your chat model, never swapped."],
+  ["Verification", "Tests/build/diff proof before “done” — never an unverified claim."],
+  ["Audit · checkpoint · Stop", "Every step audit-logged, checkpoint before risky changes, Stop works any time."],
+];
+
 export const ComputerUseSection = memo(function ComputerUseSection() {
   const { bool, set } = useSettingsStore();
+  const fullPcAccess = bool("fullPcAccess", false); // default OFF, always
+  const audit = readBeastAudit().slice(-5).reverse();
+  const toggleFullPcAccess = (v: boolean) => {
+    if (v && !window.confirm(`${FULL_PC_ACCESS_CONFIRM_TITLE}\n\n${FULL_PC_ACCESS_CONFIRM_TEXT}`)) return;
+    set("fullPcAccess", v);
+    setFullPcAccess(v);
+    toast(v ? "Full PC Access ON — tasks run across your whole PC. Stop and audit always on." : "Full PC Access OFF — back to asking folder vs whole PC.");
+  };
   const rows: Array<[string, string, string, boolean]> = [
     ["allowComputerUse", "Allow computer use", "Coworkers with computer use turned on can click, type and take screenshots.", true],
     ["liveView", "Live view", "Watch what a coworker sees, here and on your phone.", true],
@@ -95,6 +121,56 @@ export const ComputerUseSection = memo(function ComputerUseSection() {
   ];
   return (
     <div className="space-y-5">
+      <Card title="Full PC Access">
+        <div className="px-4 py-3">
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-[15.5px] font-semibold text-ink">Full PC Access</p>
+              <p className={`mt-0.5 text-[12.5px] font-medium ${fullPcAccess ? "text-[#2aa88c]" : "text-muted"}`}>
+                {fullPcAccess ? FULL_PC_ACCESS_ON_TEXT : FULL_PC_ACCESS_OFF_TEXT}
+              </p>
+            </div>
+            <button type="button" role="switch" aria-checked={fullPcAccess} aria-label="Full PC Access"
+              onClick={() => toggleFullPcAccess(!fullPcAccess)}
+              className={`relative h-[32px] w-[56px] shrink-0 rounded-full transition-colors ${fullPcAccess ? "bg-[#2aa88c]" : "bg-line"}`}>
+              <span className={`absolute top-[3px] h-[26px] w-[26px] rounded-full bg-white shadow transition-all ${fullPcAccess ? "left-[27px]" : "left-[3px]"}`} />
+            </button>
+          </div>
+          <p className="mt-2.5 text-[12.5px] leading-relaxed text-muted">{FULL_PC_ACCESS_TEXT}</p>
+        </div>
+      </Card>
+      <Card title="Beast power — engines armed">
+        <div className="px-4 py-2">
+          {BEAST_ENGINES.map(([name, sub]) => (
+            <div key={name} className="flex items-start gap-2.5 py-1.5">
+              <Check size={15} className="mt-0.5 shrink-0 text-[#2aa88c]" />
+              <p className="min-w-0 text-[13px] leading-snug text-ink">
+                <span className="font-semibold">{name}</span>
+                <span className="text-muted"> — {sub}</span>
+              </p>
+            </div>
+          ))}
+          <p className="pb-1.5 pt-2 text-[12px] leading-snug text-muted">
+            {BEAST_TOOL_CATALOG.length} engines in the catalog. Small asks stay instant;
+            big goals fan out to parallel lanes with verification, audit and checkpoint on.
+            {fullPcAccess ? " Full PC Access is ON, so lanes can reach the whole PC." : " Turn Full PC Access ON above to let lanes reach the whole PC."}
+          </p>
+        </div>
+        {audit.length > 0 && (
+          <>
+            <Divider />
+            <div className="px-4 py-3">
+              <p className="text-[12px] font-semibold uppercase tracking-wide text-muted">Recent audit log</p>
+              {audit.map((a) => (
+                <p key={a.id} className="mt-1.5 truncate text-[12.5px] text-muted">
+                  {new Date(a.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · {a.kind}
+                  {a.detail ? ` — ${a.detail}` : ""}{a.ok === false ? " (failed, repaired)" : ""}
+                </p>
+              ))}
+            </div>
+          </>
+        )}
+      </Card>
       <Card title="Control">
         {rows.map(([k, label, sub, d], i) => (
           <div key={k}>{i > 0 && <Divider />}<ToggleRow label={label} sub={sub} on={bool(k, d)} onChange={(v) => set(k, v)} /></div>

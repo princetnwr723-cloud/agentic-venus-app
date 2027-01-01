@@ -9,9 +9,9 @@ const require = createRequire(import.meta.url);
 const diveCore = require("../../desktop/lib/venus-dive.js");
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 
-test("version is 1.0.43 everywhere Prince looks", () => {
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.43"/);
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.43"/);
+test("version is 1.0.44 everywhere Prince looks", () => {
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.44"/);
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.44"/);
 });
 
 test("chatbox me Venus Dive logo-only hai, naam nahi (Prince 1 Jan)", () => {

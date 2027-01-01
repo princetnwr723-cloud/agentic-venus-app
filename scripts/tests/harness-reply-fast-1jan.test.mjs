@@ -16,9 +16,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 const { VenusHarness } = require(path.join(root, "desktop/lib/venus-harness.js"));
 
-test("version is 1.0.43 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.43"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.43"/);
+test("version is 1.0.44 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.44"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.44"/);
 });
 
 test("system_info: ek call me poori system report, koi secret nahi", async () => {
@@ -41,9 +41,9 @@ test("chhota read-only command planning pass skip, seedha reply", () => {
   assert.match(client, /Checking your system/);
   assert.match(client, /timeoutMs: 75_000/);
   assert.doesNotMatch(client, /timeoutMs: 180_000/);
-  // bade coding task par plan pehle waisa hi
-  assert.match(client, /Planning the work/);
-  assert.match(client, /readOnly: true, maxSteps: 12/);
+  // Prince 1 Jan beast: fixed planning pass hata, ek goal loop hai
+  assert.match(client, /planBeastGoal/);
+  assert.doesNotMatch(client, /Planning the work/);
 });
 
 test("reply guarantee: JSON na aaye to seedha jawab final reply", () => {

@@ -23,6 +23,7 @@ import {
   harnessBridge, runVenusHarness,
   type HarnessApproval, type HarnessStep, type HarnessWorkspace,
 } from "@/lib/venus-harness-client";
+import { isFullPcAccessEnabled } from "@/lib/beast-mode";
 
 export const HARNESS_SCOPE_QUESTION =
   "Should I work in a local folder you choose, or across your whole PC?";
@@ -151,7 +152,10 @@ export function toggleHarness(chatId: string) {
   // question is only for a chat that never chose. Say "whole PC" or
   // "local folder" in chat any time to switch.
   patch(chatId, {
-    active: true, stage: "idle", note: "", result: "", diff: "",
+    active: true, stage: "idle", result: "", diff: "",
+    note: isFullPcAccessEnabled()
+      ? "Full PC Access ON — tasks run across your whole PC, no folder question. Audit + checkpoint on, Stop any time."
+      : "",
     scopeChosen: Boolean(s.workspace?.trusted),
   });
   void refreshWorkspace(chatId);
@@ -207,6 +211,16 @@ export function submitHarnessTask(chatId: string, rawTask: string): boolean {
     return true;
   }
   runtimeOf(chatId).pendingHistory = configs.get(chatId)?.history ?? "";
+  // Full PC Access ON (Settings, default OFF): no folder/scope question —
+  // the whole PC is the workspace automatically (Prince, 1 Jan).
+  if (isFullPcAccessEnabled() && !(s.workspace?.trusted && s.workspace.scope === "pc")) {
+    patch(chatId, {
+      pendingTask: task, result: "", diff: "",
+      note: "Full PC Access ON — working across your whole PC. Audit + checkpoint on, Stop any time.",
+    });
+    void chooseWholePc(chatId);
+    return true;
+  }
   if (s.scopeChosen && s.workspace?.trusted) {
     void runTask(chatId, task);
   } else {
@@ -297,7 +311,9 @@ export async function chooseWholePc(chatId: string) {
       return;
     }
     patch(chatId, { workspace: info, scopeChosen: true });
-    say(chatId, "assistant", "Working across your **whole PC**, starting from your home folder. Secret files stay blocked, and risky steps still ask first. On it.");
+    say(chatId, "assistant", isFullPcAccessEnabled()
+      ? "**Full PC Access ON** — working across your whole PC, no folder question. Beast goal loop armed: parallel subagents, tool search, verification, audit log and checkpoint on. Secret files and catastrophic commands stay blocked, no step-by-step approval cards, and Stop works any time. On it."
+      : "Working across your **whole PC**, starting from your home folder. Secret files stay blocked, and risky steps still ask first. On it.");
     await startPending(chatId);
   } catch (e) {
     patch(chatId, { note: friendlyErrorText(e, "Whole-PC work could not start.") });
@@ -359,6 +375,11 @@ async function runTask(chatId: string, task: string) {
     return;
   }
   if (!s.workspace?.trusted) {
+    if (isFullPcAccessEnabled()) {
+      patch(chatId, { pendingTask: task, note: "Full PC Access ON — working across your whole PC." });
+      void chooseWholePc(chatId);
+      return;
+    }
     patch(chatId, { pendingTask: task, stage: "asking", scopeChosen: false });
     say(chatId, "assistant", HARNESS_SCOPE_QUESTION);
     return;
@@ -371,7 +392,10 @@ async function runTask(chatId: string, task: string) {
   patch(chatId, {
     stage: "running",
     steps: [{ id: "h-start", label: "Checking the work", status: "working", at: Date.now() }],
-    result: "", changed: [], diff: "", note: "", approval: null,
+    result: "", changed: [], diff: "", approval: null,
+    note: isFullPcAccessEnabled()
+      ? "Full PC Access ON · Beast goal loop · audit + checkpoint on"
+      : "",
   });
   try {
     const out = await runVenusHarness({
@@ -392,7 +416,7 @@ async function runTask(chatId: string, task: string) {
         });
       },
       askApproval: (a) => askApproval(chatId, a),
-      onPlan: (plan) => say(chatId, "assistant", `Here's my plan:\n\n${plan}\n\nOn it — I'll only ask before important steps.`),
+      onPlan: (plan) => say(chatId, "assistant", `${plan}\n\nOn it — I'll only ask before important steps.`),
     });
     patch(chatId, { stage: "done", result: out.text, changed: out.changed, approval: null });
     say(chatId, "assistant",
@@ -566,7 +590,7 @@ export const VenusHarnessCard = memo(function VenusHarnessCard(props: HarnessPro
           ]} />
           <p className="mt-2.5 text-xs leading-relaxed text-faint">
             A local folder keeps me inside it. Whole-PC work starts in your home folder.
-            Either way, secret files stay blocked. I plan first, work at once, and only ask before very important steps like pushing or publishing.
+            Either way, secret files stay blocked. I work in a goal loop — parallel subagents, tool search, verification, audit log and checkpoint on — and only ask before very important steps like pushing or publishing. Turn Full PC Access ON in Settings → Computer use to skip this question.
           </p>
         </>
       )}
@@ -593,7 +617,16 @@ export const VenusHarnessCard = memo(function VenusHarnessCard(props: HarnessPro
       {s.stage === "running" && (
         <div className="space-y-2.5 pt-4" aria-live="polite">
           {doneSteps.length > 0 && <TickSteps steps={doneSteps.slice(-4)} />}
-          {!s.approval && <StatusLine label={currentStep?.label ?? "Planning"} />}
+          {!s.approval && <StatusLine label={currentStep?.label ?? "Goal loop working"} />}
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => void stopHarness(chatId)}
+              className="press rounded-full border border-line px-3.5 py-2 text-xs font-semibold text-ink">
+              Stop
+            </button>
+            <span className="text-[11px] text-faint">
+              {isFullPcAccessEnabled() ? "Full PC Access ON · " : ""}Audit log + checkpoint on · {isFullPcAccessEnabled() ? "no step-by-step approval" : "approval only for very important steps"}
+            </span>
+          </div>
         </div>
       )}
 
@@ -608,6 +641,12 @@ export const VenusHarnessCard = memo(function VenusHarnessCard(props: HarnessPro
         />
       )}
 
+      {s.stage === "done" && (
+        <p className="mt-3 text-[11px] leading-relaxed text-faint">
+          {isFullPcAccessEnabled() ? "Full PC Access ON · " : ""}Every step is in the audit log (Settings → Computer use)
+          {s.changed.length > 0 ? " · checkpoint taken before changes — restore below if needed" : " · checkpoint armed for changes"}.
+        </p>
+      )}
       {s.stage === "done" && (s.changed.length > 0 || s.diff) && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void showHarnessDiff(chatId)}

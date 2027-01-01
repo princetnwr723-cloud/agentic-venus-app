@@ -38,7 +38,7 @@ if (ownPage) contextBridge.exposeInMainWorld("venusDesktop", {
     tool: String(tool || "").slice(0, 80),
     args: args && typeof args === "object" ? args : {},
     approved: Boolean(opts && opts.approved),
-    mode: ["smart", "manual", "accept-edits", "plan", "auto"].includes(opts && opts.mode) ? opts.mode : "manual",
+    mode: ["smart", "manual", "accept-edits", "plan", "auto", "beast"].includes(opts && opts.mode) ? opts.mode : "manual",
   }),
   harnessStop: (chatId) => ipcRenderer.invoke("venus:harnessStop", String(chatId || "").slice(0, 160)),
   // Venus Dive: minimises this window and drops the pill at the top-centre.

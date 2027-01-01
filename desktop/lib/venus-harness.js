@@ -27,13 +27,60 @@ const SECRET_BASENAMES = new Set([
 const READ_TOOLS = new Set([
   "list_files", "search_text", "read_file", "git_status", "git_diff",
   "memory_list", "memory_read", "skill_list", "skill_read", "agent_list",
-  "agent_read", "workspace_info", "system_info",
+  "agent_read", "workspace_info", "system_info", "audit_log", "tool_search",
 ]);
 const WRITE_TOOLS = new Set([
   "write_file", "edit_file", "apply_patch", "delete_file", "memory_write",
-  "checkpoint_restore",
+  "checkpoint_restore", "checkpoint_create", "skill_write", "self_build",
+  "event_trigger",
 ]);
-const COMMAND_TOOLS = new Set(["run_command", "git_commit", "git_push", "git_worktree"]);
+const COMMAND_TOOLS = new Set([
+  "run_command", "git_commit", "git_push", "git_worktree",
+  "run_built_tool", "open_target",
+]);
+const HARNESS_MODES = new Set(["smart", "manual", "accept-edits", "plan", "auto", "beast"]);
+// Capability catalog for tool_search: harness tools run here; the rest are
+// reached through the app (renderer / cloud PC / Composio / routines), so
+// the model searches one list instead of guessing which door to use.
+const CAPABILITY_CATALOG = [
+  { name: "run_command", category: "harness", description: "Run a terminal/shell command on this PC (install, test, build, scripts).", keywords: "shell terminal bash powershell install npm test build script execute" },
+  { name: "read_file", category: "harness", description: "Read a file in the workspace (secret files stay blocked).", keywords: "open view cat file code" },
+  { name: "write_file", category: "harness", description: "Create or overwrite a file; checkpointed first.", keywords: "create edit save file code" },
+  { name: "edit_file", category: "harness", description: "Replace exact text in a file; checkpointed first.", keywords: "patch modify fix code" },
+  { name: "apply_patch", category: "harness", description: "Create/update/edit/delete several files in one step; checkpointed.", keywords: "patch multi file edit" },
+  { name: "delete_file", category: "harness", description: "Delete one file; checkpointed so it can be restored.", keywords: "remove file" },
+  { name: "list_files", category: "harness", description: "List workspace files by glob pattern.", keywords: "find files glob tree" },
+  { name: "search_text", category: "harness", description: "Search text across workspace files.", keywords: "grep find code search" },
+  { name: "git_status", category: "harness", description: "Git branch and changed files.", keywords: "git status branch changes" },
+  { name: "git_diff", category: "harness", description: "Git diff stat and patch.", keywords: "git diff changes review" },
+  { name: "git_commit", category: "harness", description: "Stage everything and commit with a message.", keywords: "git commit save" },
+  { name: "git_push", category: "harness", description: "Push the current branch to origin.", keywords: "git push publish upload github" },
+  { name: "git_worktree", category: "harness", description: "Create an isolated git worktree branch and switch into it.", keywords: "git worktree branch isolate parallel" },
+  { name: "workspace_info", category: "harness", description: "Workspace root, rules, scripts, git, skills, agents, memory.", keywords: "project info overview rules" },
+  { name: "system_info", category: "desktop", description: "This PC: OS, CPU, memory, disk, uptime in one read-only call.", keywords: "computer pc system cpu ram disk check health" },
+  { name: "open_target", category: "desktop", description: "Open an https URL or a known app (notepad, calculator, explorer, chrome, vscode, terminal) on this PC.", keywords: "open app launch browser url website program" },
+  { name: "checkpoint_create", category: "harness", description: "Snapshot git status/diff stat and start a restore checkpoint before big work.", keywords: "checkpoint snapshot backup restore point undo" },
+  { name: "checkpoint_restore", category: "harness", description: "Restore files captured by a checkpoint.", keywords: "restore undo rollback checkpoint" },
+  { name: "audit_log", category: "harness", description: "Recent audit entries: every tool call, time, mode, ok, summary.", keywords: "audit log history what happened trace" },
+  { name: "tool_search", category: "harness", description: "Search all capabilities (harness, desktop, cloud, Composio, dive, routines, memory, self-built) by need.", keywords: "search tools capabilities find help" },
+  { name: "skill_list", category: "skills", description: "List project skills the agent can follow.", keywords: "skills list playbook" },
+  { name: "skill_read", category: "skills", description: "Read a project skill's SKILL.md.", keywords: "skill read playbook instructions" },
+  { name: "skill_write", category: "skills", description: "Learn: write a new skill to .agenticvenus/skills/<name>/SKILL.md for future chats.", keywords: "learn skill write remember playbook teach" },
+  { name: "self_build", category: "self-build", description: "Build a new tool: write .agenticvenus/tools/<name>.mjs the agent can run again later.", keywords: "build tool create script automate self extend" },
+  { name: "run_built_tool", category: "self-build", description: "Run a self-built tool from .agenticvenus/tools with node.", keywords: "run built tool script execute custom" },
+  { name: "memory_list", category: "memory", description: "List project memory files.", keywords: "memory list notes" },
+  { name: "memory_read", category: "memory", description: "Read a project memory file.", keywords: "memory read recall notes" },
+  { name: "memory_write", category: "memory", description: "Save project memory for future chats.", keywords: "memory write remember save notes" },
+  { name: "agent_list", category: "harness", description: "List project agent definitions.", keywords: "agents subagents list" },
+  { name: "agent_read", category: "harness", description: "Read a project agent definition.", keywords: "agent read definition" },
+  { name: "event_trigger", category: "routine", description: "Record a trigger draft (time, email, github, webhook) for the routines engine to wake.", keywords: "trigger schedule routine event webhook email github time remind" },
+  { name: "routines", category: "routine", description: "Always-on routines in the app: scheduled/background work that runs while the app or PC is closed, result in chat.", keywords: "routine schedule always on background daily reminder automation" },
+  { name: "cloud_pc", category: "cloud", description: "Cloud computer in the app for browser clicking, login sites, downloads and hands-on web tasks.", keywords: "cloud pc browser click website login download computer" },
+  { name: "blood_browser", category: "cloud", description: "Fast public web research/reading through the app's web door; login or payment pages go to the cloud PC.", keywords: "web research search browse read pages internet" },
+  { name: "composio", category: "composio", description: "2,500+ connected-app tools via Composio in the app: Gmail, Calendar, Slack, Notion, Sheets, GitHub and more.", keywords: "composio gmail email calendar slack notion sheets docs connect apps" },
+  { name: "venus_dive", category: "dive", description: "Computer use on the live screen in the app (see screen, click, type) when the user starts it from chat.", keywords: "dive screen computer use click see desktop control" },
+  { name: "whole_pc_scope", category: "desktop", description: "Whole-PC scope: absolute paths across this PC after the user chooses it; secret files stay blocked.", keywords: "whole pc full access outside folder desktop documents" },
+];
 
 function cleanText(value, max = 4000) {
   return String(value ?? "").replace(/\0/g, "").slice(0, max);
@@ -54,6 +101,33 @@ function scrubSecrets(text) {
     .replace(/\b(sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{12,}|xai-[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{12,}|pplx-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|AKIA[0-9A-Z]{16})\b/g, "•••")
     .replace(/((?:api[_-]?key|access[_-]?token|secret|password|authorization)\s*[:=]\s*)[^\s"']+/gi, "$1•••");
 }
+function slugify(value) {
+  return cleanText(value, 120).trim().toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/g, "");
+}
+// Known apps open_target may launch, per platform, as [command, args] —
+// spawned without a shell, so a target can never inject a command.
+const KNOWN_APPS = {
+  notepad: { win32: ["notepad.exe", []], darwin: ["open", ["-a", "TextEdit"]], linux: ["gedit", []] },
+  "text editor": { win32: ["notepad.exe", []], darwin: ["open", ["-a", "TextEdit"]], linux: ["gedit", []] },
+  calculator: { win32: ["calc.exe", []], darwin: ["open", ["-a", "Calculator"]], linux: ["gnome-calculator", []] },
+  calc: { win32: ["calc.exe", []], darwin: ["open", ["-a", "Calculator"]], linux: ["gnome-calculator", []] },
+  explorer: { win32: ["explorer.exe", []], darwin: ["open", ["-a", "Finder"]], linux: ["xdg-open", ["."]] },
+  "file explorer": { win32: ["explorer.exe", []], darwin: ["open", ["-a", "Finder"]], linux: ["xdg-open", ["."]] },
+  finder: { win32: ["explorer.exe", []], darwin: ["open", ["-a", "Finder"]], linux: ["xdg-open", ["."]] },
+  files: { win32: ["explorer.exe", []], darwin: ["open", ["-a", "Finder"]], linux: ["xdg-open", ["."]] },
+  chrome: { win32: ["cmd.exe", ["/c", "start", "", "chrome"]], darwin: ["open", ["-a", "Google Chrome"]], linux: ["google-chrome", []] },
+  "google chrome": { win32: ["cmd.exe", ["/c", "start", "", "chrome"]], darwin: ["open", ["-a", "Google Chrome"]], linux: ["google-chrome", []] },
+  edge: { win32: ["cmd.exe", ["/c", "start", "", "msedge"]], darwin: ["open", ["-a", "Microsoft Edge"]], linux: ["microsoft-edge", []] },
+  firefox: { win32: ["cmd.exe", ["/c", "start", "", "firefox"]], darwin: ["open", ["-a", "Firefox"]], linux: ["firefox", []] },
+  browser: { win32: ["cmd.exe", ["/c", "start", "", "https://www.google.com"]], darwin: ["open", ["https://www.google.com"]], linux: ["xdg-open", ["https://www.google.com"]] },
+  vscode: { win32: ["cmd.exe", ["/c", "code"]], darwin: ["open", ["-a", "Visual Studio Code"]], linux: ["code", []] },
+  "vs code": { win32: ["cmd.exe", ["/c", "code"]], darwin: ["open", ["-a", "Visual Studio Code"]], linux: ["code", []] },
+  terminal: { win32: ["cmd.exe", ["/c", "start", "", "wt.exe"]], darwin: ["open", ["-a", "Terminal"]], linux: ["x-terminal-emulator", []] },
+  paint: { win32: ["mspaint.exe", []], darwin: ["open", ["-a", "Preview"]], linux: ["gimp", []] },
+  settings: { win32: ["cmd.exe", ["/c", "start", "", "ms-settings:"]], darwin: ["open", ["-a", "System Settings"]], linux: ["gnome-control-center", []] },
+  spotify: { win32: ["cmd.exe", ["/c", "start", "", "spotify:"]], darwin: ["open", ["-a", "Spotify"]], linux: ["spotify", []] },
+};
 function isSecretPath(rel) {
   const parts = toPosix(rel).split("/").filter(Boolean);
   const base = (parts[parts.length - 1] || "").toLowerCase();
@@ -174,11 +248,12 @@ function readSmall(file, max = 32_000) {
 }
 
 class VenusHarness {
-  constructor({ stateFile, log = () => {}, platform = process.platform, homeDir = os.homedir() } = {}) {
+  constructor({ stateFile, log = () => {}, platform = process.platform, homeDir = os.homedir(), opener = null } = {}) {
     this.stateFile = stateFile;
     this.log = log;
     this.platform = platform;
     this.homeDir = homeDir;
+    this.opener = opener; // tests inject a fake so nothing really opens
     this.sessions = new Map(); // chatId -> { root, trustedAt, checkpointId }
     this.running = new Map(); // chatId -> child process
     this.state = stateFile ? readJsonSafe(stateFile, { trusted: {}, chats: {} }) : { trusted: {}, chats: {} };
@@ -321,7 +396,7 @@ class VenusHarness {
           if (!includeIgnored && IGNORED_DIRS.has(entry.name)) continue;
           if (rel === ".agenticvenus/checkpoints" || rel === ".agenticvenus/worktrees") continue;
           stack.push(full);
-        } else if (entry.isFile() && !isSecretPath(rel)) out.push({ full, rel });
+        } else if (entry.isFile() && rel !== ".agenticvenus/audit.jsonl" && !isSecretPath(rel)) out.push({ full, rel });
       }
     }
     return out.sort((a, b) => a.rel.localeCompare(b.rel));
@@ -441,6 +516,31 @@ class VenusHarness {
     }
     writeJsonAtomic(manifestFile, manifest);
   }
+  // Audit: one scrubbed JSON line per tool call in
+  // .agenticvenus/audit.jsonl. Never throws — a full disk or a locked
+  // file must not break the tool the user asked for.
+  audit(root, chatId, tool, mode, input, result) {
+    try {
+      const fields = ["path", "command", "name", "target", "query", "kind", "label", "checkpointId"]
+        .map((k) => (input?.[k] ? `${k}=${cleanText(input[k], 200)}` : ""))
+        .filter(Boolean).join(" ");
+      const summary = scrubSecrets(
+        `${tool}${fields ? ` ${fields}` : ""}${result?.error ? ` — ${cleanText(result.error, 200)}` : ""}`,
+      ).slice(0, 400);
+      const file = path.join(root, ".agenticvenus", "audit.jsonl");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      try {
+        if (fs.statSync(file).size > 1_000_000) {
+          const lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+          fs.writeFileSync(file, lines.slice(-500).join("\n") + "\n", "utf8");
+        }
+      } catch { /* first entry: no file yet */ }
+      fs.appendFileSync(file, JSON.stringify({
+        time: new Date().toISOString(), chatId, tool, mode,
+        ok: Boolean(result?.ok), summary,
+      }) + "\n", "utf8");
+    } catch { /* audit failure never breaks the tool */ }
+  }
   async runHooks(root, event, tool, args) {
     const settings = this.settings(root);
     const hooks = Array.isArray(settings.hooks?.[event]) ? settings.hooks[event] : [];
@@ -469,25 +569,42 @@ class VenusHarness {
     const input = args && typeof args === "object" ? args : {};
     const settings = this.settings(root);
     const decision = permissionDecision(settings, name, input);
-    if (decision === "deny") return { ok: false, denied: true, error: "This action is denied by the project permission rules." };
-    if (mode === "plan" && !READ_TOOLS.has(name)) {
-      return { ok: false, denied: true, error: "The planning pass is read-only. Finish with a plan; changes start after the user approves it." };
+    const effectiveMode = HARNESS_MODES.has(mode) ? mode : "manual";
+    const finish = (result) => {
+      this.audit(root, s.id, name, effectiveMode, input, result);
+      return result;
+    };
+    // Project deny rules deny in every mode, beast included.
+    if (decision === "deny") return finish({ ok: false, denied: true, error: "This action is denied by the project permission rules." });
+    if (effectiveMode === "plan" && !READ_TOOLS.has(name)) {
+      return finish({ ok: false, denied: true, error: "The planning pass is read-only. Finish with a plan; changes start after the user approves it." });
     }
     const needsApproval = (() => {
       if (approved || decision === "allow") return false;
+      // Beast (Full PC Access ON in Settings): the user already consented
+      // there, so no approval cards — edits, commands, install, commit,
+      // push, tree delete all run. Catastrophic commands, secret files
+      // and project deny rules above/below still block.
+      if (effectiveMode === "beast") return false;
       if (decision === "ask") return true;
       if (READ_TOOLS.has(name)) return false;
       // Prince (1 Jan): permission ONLY for very, very important work.
       // Edits and single-file deletes run at once — every touched file is
       // checkpointed first, so they are undoable. Restoring a checkpoint
       // overwrites many files at once, so that one still asks.
-      if (WRITE_TOOLS.has(name)) return mode === "manual" || (mode === "smart" && name === "checkpoint_restore");
+      // skill_write / self_build / event_trigger / checkpoint_create are
+      // writes: they run in smart, ask in manual, never ask in beast.
+      if (WRITE_TOOLS.has(name)) return effectiveMode === "manual" || (effectiveMode === "smart" && name === "checkpoint_restore");
       if (name === "run_command") {
         const risk = commandRisk(input.command);
         if (risk === "deny") return false;
-        if (mode === "smart" || mode === "auto") return risk === "ask";
+        if (effectiveMode === "smart" || effectiveMode === "auto") return risk === "ask";
         return true;
       }
+      // A self-built tool is arbitrary code: smart/manual ask, auto runs.
+      if (name === "run_built_tool") return effectiveMode !== "auto";
+      // Opening an https page or known app runs in smart/auto; manual asks.
+      if (name === "open_target") return effectiveMode === "manual" || effectiveMode === "accept-edits";
       // Commit/push leave a permanent mark (push leaves the PC) — ask.
       // A worktree is just a local copy; it runs without asking.
       if (name === "git_commit" || name === "git_push") return true;
@@ -496,14 +613,15 @@ class VenusHarness {
       // permission nahi).
       return false;
     })();
+    // Catastrophic commands stay blocked even in beast mode.
     if (name === "run_command" && commandRisk(input.command) === "deny") {
-      return { ok: false, denied: true, error: "That command is blocked because it could damage the computer." };
+      return finish({ ok: false, denied: true, error: "That command is blocked because it could damage the computer." });
     }
-    if (needsApproval) return { ok: false, needsApproval: true, tool: name, args: input };
+    if (needsApproval) return finish({ ok: false, needsApproval: true, tool: name, args: input });
 
     const preHooks = await this.runHooks(root, "PreToolUse", name, input);
     const blockedHook = preHooks.find((h) => !h.ok);
-    if (blockedHook) return { ok: false, denied: true, error: `A project hook stopped this step: ${blockedHook.stderr || blockedHook.stdout || blockedHook.command}`, hooks: preHooks };
+    if (blockedHook) return finish({ ok: false, denied: true, error: `A project hook stopped this step: ${blockedHook.stderr || blockedHook.stdout || blockedHook.command}`, hooks: preHooks });
 
     let result;
     try {
@@ -513,7 +631,7 @@ class VenusHarness {
     }
     const postHooks = await this.runHooks(root, "PostToolUse", name, input);
     if (postHooks.length) result = { ...result, hooks: [...preHooks, ...postHooks] };
-    return result;
+    return finish(result);
   }
   async execute(chatId, root, name, input) {
     const scope = this.sessions.get(chatId)?.scope === "pc" ? "pc" : "folder";
@@ -744,6 +862,206 @@ class VenusHarness {
         if (!item) return { ok: false, error: "Not found in this project." };
         return this.execute(chatId, root, "read_file", { path: item.path, startLine: 1, endLine: 500 });
       }
+      case "audit_log": {
+        const limit = Math.min(500, Math.max(1, Number(input.limit) || 50));
+        let lines = [];
+        try {
+          lines = fs.readFileSync(path.join(root, ".agenticvenus", "audit.jsonl"), "utf8")
+            .split("\n").filter(Boolean);
+        } catch { /* no audit file yet */ }
+        const entries = lines.slice(-limit).map((line) => {
+          try { return JSON.parse(line); } catch { return null; }
+        }).filter(Boolean);
+        return { ok: true, entries, count: entries.length };
+      }
+      case "tool_search": {
+        const query = cleanText(input.query, 300).trim().toLowerCase();
+        const limit = Math.min(30, Math.max(1, Number(input.limit) || 12));
+        const catalog = [...CAPABILITY_CATALOG];
+        // Self-built tools and learned skills are searchable too.
+        for (const item of listNames(path.join(root, ".agenticvenus", "tools"))) {
+          if (item.directory || !item.name.endsWith(".mjs")) continue;
+          const slug = item.name.replace(/\.mjs$/, "");
+          const meta = readJsonSafe(path.join(root, ".agenticvenus", "tools", `${slug}.meta.json`), null);
+          catalog.push({
+            name: slug, category: "self-build",
+            description: scrubSecrets(cleanText(meta?.description, 300)) || `Self-built tool; run it with run_built_tool {name:"${slug}"}.`,
+            keywords: `built tool run ${slug.replace(/-/g, " ")}`,
+          });
+        }
+        for (const base of [".agenticvenus/skills", ".agents/skills", ".claude/skills"]) {
+          for (const item of listNames(path.join(root, base))) {
+            if (item.directory && fs.existsSync(path.join(root, base, item.name, "SKILL.md"))) {
+              catalog.push({
+                name: item.name, category: "skills",
+                description: `Project skill; read it with skill_read {name:"${item.name}"}.`,
+                keywords: `skill playbook ${item.name.replace(/-/g, " ")}`,
+              });
+            }
+          }
+        }
+        const tokens = query.split(/[^a-z0-9]+/).filter(Boolean);
+        const scored = catalog.map((entry) => {
+          let score = 0;
+          const hayName = entry.name.toLowerCase();
+          const hay = `${hayName} ${entry.category} ${entry.description.toLowerCase()} ${entry.keywords}`;
+          if (query && hayName === query) score += 100;
+          if (query && hayName.includes(query)) score += 40;
+          for (const token of tokens) {
+            if (hayName.includes(token)) score += 12;
+            if (entry.keywords.split(/\s+/).includes(token)) score += 8;
+            else if (hay.includes(token)) score += 3;
+          }
+          return { name: entry.name, category: entry.category, description: entry.description, score };
+        }).filter((entry) => entry.score > 0)
+          .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+        const results = (scored.length ? scored : catalog.slice(0, limit)
+          .map((entry) => ({ name: entry.name, category: entry.category, description: entry.description, score: 0 })))
+          .slice(0, limit);
+        return { ok: true, query, results, count: results.length };
+      }
+      case "checkpoint_create": {
+        const session = this.sessions.get(chatId);
+        const id = nowId();
+        const previousCheckpointId = session?.checkpointId || null;
+        let gitInfo = null;
+        const probe = await this.git(root, ["rev-parse", "--is-inside-work-tree"], 8000);
+        if (probe.ok && /true/.test(probe.stdout)) {
+          const [branch, status, stat] = await Promise.all([
+            this.git(root, ["branch", "--show-current"], 8000),
+            this.git(root, ["status", "--short"], 8000),
+            this.git(root, ["diff", "--stat"], 8000),
+          ]);
+          gitInfo = {
+            branch: branch.stdout.trim(),
+            status: status.stdout.trim().slice(0, 6000),
+            diffStat: stat.stdout.trim().slice(0, 6000),
+            changed: status.stdout.split("\n").map((l) => l.replace(/^\s*\S+\s+/, "").trim()).filter(Boolean).slice(0, 200),
+          };
+        }
+        const dir = path.join(root, ".agenticvenus", "checkpoints", id);
+        fs.mkdirSync(dir, { recursive: true });
+        writeJsonAtomic(path.join(dir, "manifest.json"), {
+          id, createdAt: Date.now(),
+          label: scrubSecrets(cleanText(input.label, 200)).trim() || null,
+          previousCheckpointId, git: gitInfo, files: {},
+        });
+        // Later edits checkpoint into this restore point.
+        if (session) session.checkpointId = id;
+        return {
+          ok: true, checkpointId: id,
+          label: scrubSecrets(cleanText(input.label, 200)).trim() || null,
+          git: gitInfo, previousCheckpointId,
+          restoreWith: `checkpoint_restore {checkpointId:"${id}"}`,
+        };
+      }
+      case "skill_write": {
+        const slug = slugify(input.name);
+        if (!slug) return { ok: false, error: "skill_write needs a skill name." };
+        const content = String(input.content ?? "");
+        if (!content.trim()) return { ok: false, error: "skill_write needs the skill content." };
+        if (Buffer.byteLength(content) > 100_000) return { ok: false, error: "That skill content is too large." };
+        const rel = `.agenticvenus/skills/${slug}/SKILL.md`;
+        const r = await this.execute(chatId, root, "write_file", { path: rel, content });
+        if (!r.ok) return r;
+        return { ok: true, name: slug, path: rel, changed: true };
+      }
+      case "self_build": {
+        const slug = slugify(input.name);
+        if (!slug) return { ok: false, error: "self_build needs a tool name." };
+        const code = String(input.code ?? "");
+        if (!code.trim()) return { ok: false, error: "self_build needs the tool code." };
+        if (Buffer.byteLength(code) > 200_000) return { ok: false, error: "That tool code is too large." };
+        const rel = `.agenticvenus/tools/${slug}.mjs`;
+        const r = await this.execute(chatId, root, "write_file", { path: rel, content: code });
+        if (!r.ok) return r;
+        const description = scrubSecrets(cleanText(input.description, 500)).trim();
+        await this.execute(chatId, root, "write_file", {
+          path: `.agenticvenus/tools/${slug}.meta.json`,
+          content: JSON.stringify({ name: slug, description, createdAt: Date.now() }, null, 2) + "\n",
+        });
+        return {
+          ok: true, name: slug, path: rel, description, changed: true,
+          runWith: `run_built_tool {name:"${slug}"}`,
+        };
+      }
+      case "run_built_tool": {
+        const slug = slugify(input.name);
+        if (!slug) return { ok: false, error: "run_built_tool needs the tool name." };
+        const rel = `.agenticvenus/tools/${slug}.mjs`;
+        const { target } = rp(rel);
+        const rawArgs = Array.isArray(input.args) ? input.args
+          : (input.args === undefined || input.args === null || input.args === "" ? [] : [input.args]);
+        const toolArgs = rawArgs.slice(0, 20).map((a) => cleanText(a, 2000));
+        const r = await this.exec(root, process.execPath, [target, ...toolArgs], {
+          shell: false, chatId,
+          timeoutMs: Math.max(1000, Math.min(Number(input.timeoutMs) || 120_000, 600_000)),
+          envExtra: { ELECTRON_RUN_AS_NODE: "1" },
+        });
+        return { ...r, name: slug, path: rel };
+      }
+      case "open_target": {
+        const target = cleanText(input.target, 2000).trim();
+        if (!target) return { ok: false, error: "open_target needs an https URL or a known app name." };
+        let command, commandArgs, kind;
+        if (/^https:\/\//i.test(target)) {
+          let url;
+          try { url = new URL(target); } catch { return { ok: false, error: "That is not a valid https URL." }; }
+          if (url.protocol !== "https:" || !url.hostname) return { ok: false, error: "Only https URLs can be opened." };
+          if (url.username || url.password) return { ok: false, error: "URLs with embedded credentials cannot be opened." };
+          kind = "url";
+          if (this.platform === "win32") { command = "rundll32.exe"; commandArgs = ["url.dll,FileProtocolHandler", url.href]; }
+          else if (this.platform === "darwin") { command = "open"; commandArgs = [url.href]; }
+          else { command = "xdg-open"; commandArgs = [url.href]; }
+        } else {
+          const app = KNOWN_APPS[target.toLowerCase()];
+          if (!app) {
+            return {
+              ok: false,
+              error: `Unknown target. Open an https URL or one of: ${[...new Set(Object.keys(KNOWN_APPS))].join(", ")}.`,
+            };
+          }
+          kind = "app";
+          [command, commandArgs] = app[this.platform] || app.linux;
+        }
+        if (this.opener) {
+          this.opener(command, commandArgs, { target, kind });
+          return { ok: true, opened: true, kind, target };
+        }
+        try {
+          const child = spawn(command, commandArgs, { detached: true, stdio: "ignore", windowsHide: false });
+          child.on("error", (e) => this.log(`open_target ${target}: ${e.message}`));
+          child.unref();
+        } catch (e) {
+          return { ok: false, error: scrubSecrets(e?.message || "That target could not be opened.") };
+        }
+        return { ok: true, opened: true, kind, target };
+      }
+      case "event_trigger": {
+        const kindRaw = cleanText(input.kind, 40).trim().toLowerCase();
+        const kind = kindRaw === "schedule" ? "time" : kindRaw;
+        if (!["time", "email", "github", "webhook"].includes(kind)) {
+          return { ok: false, error: "event_trigger kind must be one of: time, email, github, webhook." };
+        }
+        const detail = scrubSecrets(cleanText(
+          typeof input.detail === "string" ? input.detail : JSON.stringify(input.detail ?? ""),
+          1000,
+        )).trim();
+        if (!detail) return { ok: false, error: "event_trigger needs a detail (when/what should wake it)." };
+        const rel = ".agenticvenus/triggers.json";
+        const file = path.join(root, ".agenticvenus", "triggers.json");
+        const existing = readJsonSafe(file, null);
+        const triggers = Array.isArray(existing) ? existing
+          : (Array.isArray(existing?.triggers) ? existing.triggers : []);
+        const trigger = { id: nowId(), kind, detail, status: "draft", createdAt: Date.now() };
+        triggers.push(trigger);
+        this.checkpoint(chatId, root, rel);
+        writeJsonAtomic(file, { triggers: triggers.slice(-100) });
+        return {
+          ok: true, trigger, path: rel,
+          note: "Trigger draft recorded. The routines engine wakes it; it is not live until routines picks it up.",
+        };
+      }
       case "checkpoint_restore": {
         const session = this.sessions.get(chatId);
         const id = cleanText(input.checkpointId || session?.checkpointId, 120);
@@ -775,8 +1093,11 @@ module.exports = {
   READ_TOOLS,
   WRITE_TOOLS,
   COMMAND_TOOLS,
+  HARNESS_MODES,
+  CAPABILITY_CATALOG,
   commandRisk,
   isSecretPath,
   permissionDecision,
   scrubSecrets,
+  slugify,
 };

@@ -22,7 +22,7 @@ const { VenusHarness, commandRisk } = require(path.join(root, "desktop/lib/venus
 
 test("bridge passes smart mode through (the har-step permission jad)", () => {
   for (const f of ["desktop/preload.js", "desktop/local-main.js"]) {
-    assert.match(read(f), /\["smart", "manual", "accept-edits", "plan", "auto"\]/, f);
+    assert.match(read(f), /\["smart", "manual", "accept-edits", "plan", "auto", "beast"\]/, f);
   }
   assert.match(read("lib/venus-harness-client.ts"), /"smart"/);
 });
@@ -88,7 +88,7 @@ test("compact professional sizes: chat, sidebar, settings", () => {
   assert.match(read("components/dashboard/ChatComposer.tsx"), /cc-ta[^"]*text-\[16px\][^"]*sm:text-\[14\.5px\]/);
 });
 
-test("version is 1.0.43 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.43"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.43"/);
+test("version is 1.0.44 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.44"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.44"/);
 });

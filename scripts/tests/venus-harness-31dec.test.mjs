@@ -151,7 +151,7 @@ test("permission rules and command risk: deny > ask > allow, catastrophic blocke
   assert.match(ran.stdout, /harness-ok/);
 });
 
-test("no Plan/Auto/Manual choice, no box above chat box, plan shown then work at once", async () => {
+test("no Plan/Auto/Manual choice, no box above chat box, goal loop work at once (beast 1 Jan)", async () => {
   const harness = read("components/dashboard/VenusHarness.tsx");
   assert.doesNotMatch(harness, /MODES|harness-mode|Accept edits|>Manual<|>Plan<|>Auto</);
   assert.match(harness, /StatusLine/);
@@ -165,9 +165,12 @@ test("no Plan/Auto/Manual choice, no box above chat box, plan shown then work at
   assert.doesNotMatch(page, /onToggleAuto/);
   const client = read("lib/venus-harness-client.ts");
   assert.doesNotMatch(client, /plan_approval/); // Prince 31 Dec night: no approval wait on every task
-  assert.match(client, /onPlan/);
-  assert.match(client, /Planning the work/);
-  assert.match(client, /readOnly: true, maxSteps: 12/);
+  // Prince 1 Jan beast: fixed planning pass hata — ek goal loop, agent
+  // khud scale decide karta hai, Full PC Access par beast mode.
+  assert.match(client, /planBeastGoal/);
+  assert.match(client, /beastPrompt/);
+  assert.match(client, /"beast"/);
+  assert.doesNotMatch(client, /Planning the work/);
   assert.doesNotMatch(client, /input\.mode\b/);
 
   // smart approval (Prince, 31 Dec night): ordinary edits and normal
@@ -188,7 +191,7 @@ test("no Plan/Auto/Manual choice, no box above chat box, plan shown then work at
   assert.equal(planWrite.ok, false);
 });
 
-test("version is 1.0.43 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.43"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.43"/);
+test("version is 1.0.44 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.44"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.44"/);
 });

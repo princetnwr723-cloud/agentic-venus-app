@@ -5,13 +5,26 @@
 // desktop bridge; the main process enforces folder, secret and permission
 // rules. Normal chat never enters this loop.
 import { directChat, type DirectCustom, type DirectMsg } from "@/lib/direct-chat";
+import {
+  appendBeastAudit, beastPrompt, deriveLearnedSkill, isFullPcAccessEnabled,
+  planBeastGoal, saveLearnedSkill, searchBeastTools,
+} from "@/lib/beast-mode";
 import type { ProviderId } from "@/lib/providers";
 
-// Internal only (Prince, 31 Dec): the person never chooses a mode. The
-// agent plans first, asks to approve the plan, then works in "smart" —
-// ordinary edits and safe commands run, important steps ask first.
-// "plan" is the read-only planning pass; the rest stay for bridge compat.
-export type HarnessMode = "smart" | "manual" | "accept-edits" | "plan" | "auto";
+// Internal only (Prince, 31 Dec): the person never chooses a mode.
+// Prince, 1 Jan (beast): no fixed plan-then-work format — one goal loop,
+// the agent decides the scale itself. "smart" = ordinary edits and safe
+// commands run, important steps ask first. "beast" = Full PC Access is ON
+// in Settings, so tools may work across the whole PC. "plan" stays the
+// read-only mode for subagents; the rest stay for bridge compat.
+export type HarnessMode = "smart" | "manual" | "accept-edits" | "plan" | "auto" | "beast";
+
+// Beast core (lib/beast-mode.ts): goal-loop planning, tool search, audit
+// log and learned skills. Full PC Access defaults OFF in Settings.
+export function readFullPcAccess(): boolean {
+  return isFullPcAccessEnabled();
+}
+
 export type HarnessStep = {
   id: string;
   label: string;
@@ -81,10 +94,17 @@ Available tools:
 - git_push {branch?}         // only when the user asked to push; approval is required
 - git_worktree {name}        // parallel isolated copy + branch; approval is required
 - memory_list {}, memory_read {name}, memory_write {name, content}
-- skill_list {}, skill_read {name}
+- skill_list {}, skill_read {name}, skill_write {name, content}  // save a learned skill
 - agent_list {}, agent_read {name}
 - delegate {task, role?}     // one read-only subagent; returns a summary
-- delegate_many {tasks:[{task, role?}]} // up to 3 read-only subagents in parallel
+- delegate_many {tasks:[{task, role?}]} // up to 5 read-only subagents in parallel
+- tool_search {query}        // find the right tool/capability before guessing
+- self_build {name, description, code}  // build a small tool no existing tool covers
+- run_built_tool {name, args?: string[]} // run a tool you built with self_build
+- open_target {target}       // computer use: open an https URL or a known app (notepad, calculator, explorer, chrome, vscode, terminal)
+- event_trigger {kind:"time"|"email"|"github"|"webhook", detail} // draft trigger: run later / repeat / react to a change
+- audit_log {limit?}         // recent audit entries for this run
+- checkpoint_create {label?} // snapshot before risky changes
 - checkpoint_restore {}      // undo files changed by this harness run
 
 Rules:
@@ -96,8 +116,9 @@ Rules:
 - Never read or print secrets. Protected files are blocked by the harness.
 - Never commit or push unless the user explicitly asked.
 - Do not claim success before a tool result proves it.
-- In the planning pass, only inspect and finish with a concrete plan.
-- Then carry the plan out at once — do not wait for plan approval (Prince, 31 Dec night). Permission is asked ONLY for very important steps (push, publish/deploy, wiping a folder tree, admin rights, payment-like actions). Installing packages, edits, single-file deletes and normal commands run without asking — never wait for permission on ordinary steps.
+- One goal loop, no fixed format: keep a short internal plan and carry it out at once — there is no planning pass and no plan approval. Permission is asked ONLY for very important steps (push, publish/deploy, wiping a folder tree, admin rights, payment-like actions). Installing packages, edits, single-file deletes and normal commands run without asking — never wait for permission on ordinary steps.
+- A tool error means repair and continue, never stop. Same tool failing 3 times in a row = change strategy completely.
+- Before finishing after changes, verify: run the relevant test/build/lint or git_diff, and put that evidence in the final reply.
 `;
 
 function parseModelJson(raw: string): Record<string, any> | null {
@@ -139,10 +160,18 @@ function stepLabel(tool: string, args: Record<string, unknown>): string {
     case "git_push": return "Pushing branch";
     case "git_worktree": return "Creating worktree";
     case "delegate": return "Subagent exploring";
-    case "delegate_many": return "Subagents exploring in parallel";
+    case "delegate_many": return "Up to 5 subagents exploring in parallel";
     case "memory_write": return "Saving project memory";
     case "skill_read": return `Reading skill ${String(args.name ?? "")}`;
+    case "skill_write": return "Saving a learned skill";
     case "agent_read": return `Reading agent ${String(args.name ?? "")}`;
+    case "tool_search": return `Searching tools for “${String(args.query ?? "")}”`;
+    case "self_build": return `Building its own tool: ${String(args.name ?? "")}`;
+    case "run_built_tool": return `Running built tool ${String(args.name ?? "")}`;
+    case "open_target": return `Opening ${String(args.target ?? "")}`;
+    case "event_trigger": return "Setting an event trigger";
+    case "audit_log": return "Reading the audit log";
+    case "checkpoint_create": return "Creating a checkpoint";
     case "checkpoint_restore": return "Restoring checkpoint";
     default: return tool.replace(/_/g, " ");
   }
@@ -176,7 +205,7 @@ export type RunHarnessInput = {
   signal?: AbortSignal;
   onStep: (step: HarnessStep) => void;
   askApproval: (approval: HarnessApproval) => Promise<boolean>;
-  /** The plan is shown in chat, then work starts — no approval wait. */
+  /** Kept for caller compat; the goal loop plans internally now. */
   onPlan?: (plan: string) => void;
 };
 
@@ -201,6 +230,10 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
     `Progress saved in the folder. Done so far: ${completedSteps.slice(-12).join("; ") || "planning"}.` +
     (changed.size ? ` Changed: ${[...changed].join(", ")}.` : "");
 
+  const fullPcAccess = readFullPcAccess();
+  const beastPlan = planBeastGoal(input.task, { fullPcAccess });
+  let verificationSeen = false;
+
   const runLoop = async (
     task: string,
     opts: { readOnly: boolean; maxSteps: number; role?: string },
@@ -222,7 +255,17 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
         ? "You are Venus Harness, AgenticVenus's local agent. The user chose whole-PC work in chat: you start in their home folder and may use absolute paths elsewhere on this PC when the task needs it, like Claude Code and Codex, with AgenticVenus chat, approvals, memory, skills, subagents, hooks and checkpoints around you. Stay out of system folders unless the task clearly needs them, and never touch secret files."
         : "You are Venus Harness, AgenticVenus's local coding agent. You work inside the user's chosen folder on their PC, like Claude Code and Codex, with AgenticVenus chat, approvals, memory, skills, subagents, hooks, checkpoints and worktrees around you.",
       `Workspace: ${input.workspace.scope === "pc" ? "Whole PC (starting in the home folder)" : input.workspace.name ?? "folder"} (${input.workspace.fileCount ?? 0} visible files). Git: ${input.workspace.git?.repository ? `branch ${input.workspace.git.branch || "detached"}` : "not a Git repository"}.`,
-      `${opts.readOnly ? "Read-only pass: inspect only, change nothing." : "Carry out the plan now; only important steps ask first."} Model: exactly the chat model (${input.model}).`,
+      `${opts.readOnly ? "Read-only subagent: inspect only, change nothing, finish with a summary." : "One goal loop: internal plan, act now, only important steps ask first."} Model: exactly the chat model (${input.model}).`,
+      opts.readOnly ? "" : beastPrompt(input.task, { fullPcAccess, chatModel: input.model }),
+      opts.readOnly ? "" : [
+        `Power: ${beastPlan.powerSummary}.`,
+        beastPlan.lanes.length ? `Lanes (run independent ones in parallel, delegate_many up to 5): ${beastPlan.lanes.map((l) => `${l.title} — ${l.goal}`).join(" | ")}` : "",
+        searchBeastTools(input.task).length
+          ? `Tool search results for this goal: ${searchBeastTools(input.task).map((h) => `${h.name} (${h.door})`).join(" · ")}. Use the harness tool_search tool any time you are unsure which tool fits.`
+          : "Use the harness tool_search tool any time you are unsure which tool fits.",
+        beastPlan.verification.length ? `Verification checklist:\n${beastPlan.verification.map((v) => `- ${v}`).join("\n")}` : "",
+        fullPcAccess ? "FULL PC ACCESS IS ON: the whole PC is your workspace — absolute paths and open_target anywhere the goal needs." : "",
+      ].filter(Boolean).join("\n"),
       input.workspace.skills?.length ? `Project skills: ${input.workspace.skills.map((s) => s.name).join(", ")}` : "",
       input.workspace.agents?.length ? `Project agents: ${input.workspace.agents.map((a) => a.name).join(", ")}` : "",
       input.workspace.scripts && Object.keys(input.workspace.scripts).length
@@ -242,6 +285,8 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
     ];
 
     let jsonRepairs = 0;
+    let verificationInjected = false;
+    const consecutiveFailures = new Map<string, number>();
     for (let i = 0; i < opts.maxSteps; i++) {
       if (input.signal?.aborted) throw new Error("Venus Harness stopped.");
       // Long task, exact chat model (Prince, 31 Dec night): a busy spell
@@ -303,7 +348,20 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
         messages.push({ role: "user", content: "Reply again with exactly one JSON object: a tool call or a final answer. No markdown." });
         continue;
       }
-      if (parsed.type === "final") return String(parsed.text ?? "Done.").trim() || "Done.";
+      if (parsed.type === "final") {
+        const finalText = String(parsed.text ?? "Done.").trim() || "Done.";
+        // Verification gate (Prince, 1 Jan): changed files but no
+        // test/build/diff evidence yet = one verification turn, once.
+        if (!opts.readOnly && (beastPlan.scale === "standard" || beastPlan.scale === "beast") && changed.size > 0
+            && !verificationSeen && !verificationInjected && i < opts.maxSteps - 1) {
+          verificationInjected = true;
+          emit("Verifying before finishing", "working", "Changes need test/build/diff evidence");
+          messages.push({ role: "assistant", content: compact(parsed, 4000) });
+          messages.push({ role: "user", content: `Not done yet: you changed ${[...changed].join(", ")} but no verification step ran. Run the relevant test/build/lint command now (or git_diff if there is no test), fix anything it finds, then finish with that evidence in the final reply.` });
+          continue;
+        }
+        return finalText;
+      }
       if (parsed.type !== "tool" || typeof parsed.tool !== "string") {
         messages.push({ role: "assistant", content: compact(parsed, 4000) });
         messages.push({ role: "user", content: "That was not a valid tool call. Reply with exactly one JSON tool object or a final object." });
@@ -324,22 +382,25 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
           } else {
             const tasks = tool === "delegate"
               ? [{ task: String(args.task ?? ""), role: String(args.role ?? "explorer") }]
-              : (Array.isArray(args.tasks) ? args.tasks.slice(0, 3) : []).map((t: any) => ({
+              : (Array.isArray(args.tasks) ? args.tasks.slice(0, 5) : []).map((t: any) => ({
                   task: String(t?.task ?? ""), role: String(t?.role ?? "explorer"),
                 }));
-            // Stagger subagent starts: three model calls in the same
-            // instant is exactly how a lite model answers 503 to all.
+            // Up to 5 parallel read-only subagents (Prince, 1 Jan).
+            // Stagger starts: five model calls in the same instant is
+            // exactly how a lite model answers 503 to all.
             const summaries = await Promise.all(tasks.map(async (t, idx) => {
-              if (idx) await new Promise((r) => setTimeout(r, idx * 900));
+              if (idx) await new Promise((r) => setTimeout(r, idx * 700));
               return {
                 role: t.role,
-                summary: await runLoop(t.task, { readOnly: true, maxSteps: 14, role: t.role }),
+                summary: await runLoop(t.task, { readOnly: true, maxSteps: 20, role: t.role }),
               };
             }));
             result = { ok: true, summaries };
           }
         } else {
-          const mode: HarnessMode = opts.readOnly ? "plan" : "smart";
+          // Full PC Access ON = beast mode for tools (whole PC). OFF =
+          // smart as before. Subagents stay read-only either way.
+          const mode: HarnessMode = opts.readOnly ? "plan" : fullPcAccess ? "beast" : "smart";
           result = await bridge.harnessTool(input.chatId, tool, args, { mode });
           if (result?.needsApproval) {
             input.onStep({ id: stepId, label, detail: "Needs your OK", status: "waiting", at: Date.now() });
@@ -358,11 +419,28 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
       if (result?.changed && typeof result.path === "string") changed.add(result.path);
       if (Array.isArray(result?.changed)) for (const p of result.changed) if (typeof p === "string") changed.add(p);
       finishStep(stepId, label, Boolean(result?.ok), result?.ok ? undefined : String(result?.error ?? result?.stderr ?? "Step failed").slice(0, 300));
+      // Audit every step, best effort — never fails the task.
+      try { appendBeastAudit({ kind: tool, task: input.task, detail: label, ok: Boolean(result?.ok) }); } catch { /* best effort */ }
+      if (!opts.readOnly && result?.ok && (tool === "git_diff" || tool === "git_status"
+          || (tool === "run_command" && /\b(test|build|lint|typecheck|tsc|check|verify)\b/i.test(String(args.command ?? "")))))
+        verificationSeen = true;
+
+      // Self-repair: an error is a repair instruction, not a stop.
+      let repairNote = "";
+      if (result?.ok) consecutiveFailures.delete(tool);
+      else {
+        const n = (consecutiveFailures.get(tool) ?? 0) + 1;
+        consecutiveFailures.set(tool, n);
+        repairNote = n >= 3
+          ? `\n\nSTRATEGY CHANGE: ${tool} has failed ${n} times in a row. Stop repeating it. Use a different tool, a smaller step, tool_search for another capability, or self_build a helper — then continue the goal.`
+          : `\n\nThat step failed — repair it: read the error, fix the cause, and continue the goal. Do not stop or finish because of one error.`;
+        if (n >= 3) consecutiveFailures.delete(tool);
+      }
 
       messages.push({ role: "assistant", content: compact(parsed, 4000) });
       messages.push({
         role: "user",
-        content: `Tool result for ${tool}:\n${compact(result, 8000)}\n\nContinue. Reply with exactly one JSON tool object or a final object.`,
+        content: `Tool result for ${tool}:\n${compact(result, 8000)}${repairNote}\n\nContinue the goal loop. Reply with exactly one JSON tool object or a final object.`,
       });
       // Context compaction: keep system + task + the newest tool exchanges.
       if (messages.length > 30) {
@@ -376,68 +454,67 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
     return "Venus Harness reached its step limit for this run. The work so far is in the folder; give the next instruction to continue.";
   };
 
-  // Prince (1 Jan): chhota read-only command ("check my complete
-  // system") planning pass skip karke seedha kaam karega — reply turant.
-  // Bade coding task par plan pehle waisa hi rahega (neeche).
-  if (isSimpleHarnessTask(input.task)) {
-    const checkStep = emit("Checking the work", "working");
+  // Beast goal loop (Prince, 1 Jan): NO fixed planning-pass-then-work
+  // format. The agent decides the scale itself (planBeastGoal): instant /
+  // simple tasks go direct, standard/beast run one goal loop with the
+  // internal plan in the system prompt — no separate plan pass, no plan
+  // approval. Power shows as a step so the user sees the engines armed.
+  const maxSteps = beastPlan.scale === "beast" ? 240
+    : beastPlan.scale === "standard" ? 120
+    : beastPlan.scale === "simple" ? 60 : 24;
+  const powerStep = emit(
+    fullPcAccess ? "Full PC Access ON · Beast goal loop" : `Goal loop · ${beastPlan.scale}`,
+    "working",
+    `${beastPlan.powerSummary} · up to ${maxSteps} steps · audit + checkpoint on · Stop anytime`,
+  );
+  try { appendBeastAudit({ kind: "goal-start", task: input.task, detail: beastPlan.powerSummary, ok: true }); } catch { /* best effort */ }
+
+  // Checkpoint before standard/beast work, best effort: on an older PC
+  // app without checkpoint_create this quietly does nothing.
+  if (beastPlan.scale === "standard" || beastPlan.scale === "beast") {
     try {
-      const text = await runLoop(
-        `${input.task}\n\nDo this directly and finish with a clear, complete reply. For a system/PC report call system_info once and report from it — do not list or search the whole home folder. Ordinary steps run without asking; only very important steps ask first.`,
-        { readOnly: false, maxSteps: 24 },
-      );
-      finishStep(checkStep, "Checked the work", true);
-      return { text, changed: [...changed] };
-    } catch (e) {
-      finishStep(checkStep, "Checking the work", false);
-      const status = (e as { status?: number })?.status;
-      const busy = status === 429 || (typeof status === "number" && status >= 500)
-        || /having trouble|limiting requests|No internet connection/.test(e instanceof Error ? e.message : "");
-      if (busy && !input.signal?.aborted)
-        throw new Error("The model stayed busy even after repeated retries, so I paused here. Say continue and I will run the same check again.");
-      throw e;
-    }
+      const cp = await bridge.harnessTool(input.chatId, "checkpoint_create",
+        { label: input.task.slice(0, 80) }, { mode: fullPcAccess ? "beast" : "smart" });
+      if (cp?.ok) emit("Checkpoint created — changes can be undone", "done");
+    } catch { /* best effort */ }
   }
 
-  // Prince, 31 Dec: no Plan/Auto/Manual choice for the person. The agent
-  // first plans (read-only) and shows the plan in chat. Prince, 31 Dec
-  // night: no approval wait on every task — work starts at once and only
-  // important steps (delete/install/network/commit/push/payment) ask.
-  const planStep = emit("Planning the work", "working");
-  let plan: string;
+  const direct = isSimpleHarnessTask(input.task) || beastPlan.scale === "instant";
+  let text: string;
   try {
-    plan = await runLoop(
-      `Plan this task before doing anything. Inspect the workspace with read-only tools only (at most 6 inspection calls) — change nothing, run no commands that change anything. Then finish with a short, concrete plan in plain English: numbered steps, the files you will touch, how you will test, and anything very important you will ask about before doing it (push, publish/deploy, wiping a folder tree). Keep it under 12 lines.\n\nTask: ${input.task}`,
-      { readOnly: true, maxSteps: 12 },
+    text = await runLoop(
+      direct
+        ? `${input.task}\n\nDo this directly and finish with a clear, complete reply. For a system/PC report call system_info once and report from it — do not list or search the whole home folder. Ordinary steps run without asking; only very important steps ask first.`
+        : `${input.task}\n\nWork this as one goal loop: keep a short internal plan, inspect before editing, split exploring across delegate_many (up to 5 parallel read-only subagents) when it splits cleanly, tool_search before guessing a tool, self_build a missing tool if needed, repair errors instead of stopping, and verify with test/build/diff evidence before finishing. Ordinary edits, installs and normal commands run without asking; only very important steps ask first.`,
+      { readOnly: false, maxSteps },
     );
   } catch (e) {
-    finishStep(planStep, "Planning the work", false);
+    finishStep(powerStep, "Goal loop paused", false);
     const status = (e as { status?: number })?.status;
     const busy = status === 429 || (typeof status === "number" && status >= 500)
       || /having trouble|limiting requests|No internet connection/.test(e instanceof Error ? e.message : "");
     if (busy && !input.signal?.aborted)
-      throw new Error("The model stayed busy even after repeated retries, so I paused before changing anything. Say continue and I will start the same task again.");
+      throw new Error(
+        `The model stayed busy even after repeated retries, so I paused here instead of losing the work. ${progressNote()} Say "continue" and I'll pick up exactly as it is.`,
+      );
     throw e;
   }
-  finishStep(planStep, "Planned the work", true);
-  if (input.signal?.aborted) throw new Error("Venus Harness stopped.");
-  input.onPlan?.(plan);
-  let text: string;
+  finishStep(powerStep, fullPcAccess ? "Full PC Access ON · Beast goal loop" : `Goal loop · ${beastPlan.scale}`, true);
+
+  // Learn from success (best effort, never fails the task): save the
+  // learned skill locally and, when files changed, into the workspace
+  // skills via skill_write so the next task starts smarter.
   try {
-    text = await runLoop(
-    `Your plan:\n${plan}\n\nNow carry it out for this task: ${input.task}\nFollow the plan, inspect before editing, test after editing, and finish with what changed and what you verified. Ordinary edits, installs and normal commands run without asking; only very important steps ask first.`,
-      { readOnly: false, maxSteps: 60 },
-    );
-  } catch (e) {
-    const status = (e as { status?: number })?.status;
-    const busy = status === 429 || (typeof status === "number" && status >= 500)
-      || /having trouble|limiting requests|No internet connection/.test(e instanceof Error ? e.message : "");
-    if (!busy || input.signal?.aborted) throw e;
-    // Even after minutes of retries: pause with progress, never a dead
-    // error twice. The folder keeps the work; "continue" picks it up.
-    throw new Error(
-      `The model stayed busy even after repeated retries, so I paused here instead of losing the work. ${progressNote()} Say "continue" and I'll pick up from the folder exactly as it is.`,
-    );
-  }
+    const skill = deriveLearnedSkill(input.task, text, [...changed]);
+    saveLearnedSkill(skill);
+    appendBeastAudit({ kind: "goal-done", task: input.task, detail: changed.size ? `Changed: ${[...changed].join(", ")}` : "No files changed", ok: true });
+    if (changed.size) {
+      const content = `# ${skill.title}\n\nTrigger: ${skill.trigger}\n\nSteps:\n${skill.steps.map((x) => `- ${x}`).join("\n")}\n\nVerification:\n${skill.verification.map((x) => `- ${x}`).join("\n")}\n`;
+      const r = await bridge.harnessTool(input.chatId, "skill_write",
+        { name: skill.id, content }, { mode: fullPcAccess ? "beast" : "smart" }).catch(() => null);
+      if (r?.ok) emit("Learned a skill from this task", "done", skill.title);
+    }
+  } catch { /* learning is best effort */ }
+
   return { text, changed: [...changed] };
 }
