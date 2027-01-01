@@ -70,7 +70,13 @@ const ArtifactFrame = forwardRef<FrameHandle, {
             const uid = uidRef.current;
             if (!pref || !uid) throw new Error("Pick a model in the chat first.");
             const key = keysRef.current[pref.provider];
-            if (!key) throw new Error("No API key for the chosen model yet.");
+            if (!key && pref.provider !== "opencodefree") throw new Error("No API key for the chosen model yet.");
+            if (pref.provider === "opencodefree") {
+              const { directChat } = await import("@/lib/direct-chat");
+              const reply = await directChat({ provider: pref.provider, apiKey: "", model: pref.model, messages: [{ role: "system", content: "You are the AI inside a small app. Answer only what is asked, briefly." }, { role: "user", content: String(d.prompt ?? "").slice(0, 12000) }] });
+              post({ t: "ai-res", id: d.id, value: reply });
+              break;
+            }
             const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, provider: pref.provider, apiKey: key, model: pref.model, messages: [{ role: "user", content: String(d.prompt ?? "").slice(0, 12000) }], systemPrompt: "You are the AI inside a small app. Answer only what is asked, briefly." }) });
             const j = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(j?.error || `AI error (HTTP ${res.status})`);

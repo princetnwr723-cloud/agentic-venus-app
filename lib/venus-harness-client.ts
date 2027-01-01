@@ -165,7 +165,7 @@ export type RunHarnessInput = {
 export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: string; changed: string[] }> {
   const bridge = harnessBridge();
   if (!bridge) throw new Error("Venus Harness runs in the AgenticVenus PC app. Open this chat on your computer to use a local folder.");
-  if (!input.apiKey) throw new Error("No API key is saved for this chat's model. Add your key in Settings, then run Venus Harness again.");
+  if (!input.apiKey && input.provider !== "opencodefree") throw new Error("No API key is saved for this chat's model. Add your key in Settings, then run Venus Harness again.");
 
   const changed = new Set<string>();
   const completedSteps: string[] = [];

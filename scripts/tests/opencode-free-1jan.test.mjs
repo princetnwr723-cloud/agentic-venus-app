@@ -106,9 +106,9 @@ test("first app open installs OpenCode automatically, bina click (Prince 1 Jan)"
   assert.doesNotMatch(engineSrc, /tap Install on OpenCode/);
 });
 
-test("version is 1.0.36 everywhere Prince looks", () => {
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.36"/);
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.36"/);
+test("version is 1.0.37 everywhere Prince looks", () => {
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.37"/);
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.37"/);
 });
 
 test("free model send never opens Secure credentials (Prince 1 Jan video: hlo, no reply)", () => {
@@ -120,4 +120,31 @@ test("free model send never opens Secure credentials (Prince 1 Jan video: hlo, n
   // Native browser task + due-routine catch-up also run keyless on free models.
   assert.match(page, /!key && chat\.provider !== "opencodefree"\) \{ openSettings\("keys"\); return "No API key for this chat's model\. Add your key/);
   assert.match(page, /!apiKeys\[activeChat\.provider\] && activeChat\.provider !== "opencodefree"\) \{\s*\n\s*toast\("A routine is due/);
+});
+
+test("free models run Harness + everything, switchable like normal models (Prince 1 Jan)", () => {
+  // Harness gates exempt the free provider (no key ever exists for it)
+  assert.match(read("lib/venus-harness-client.ts"), /!input\.apiKey && input\.provider !== "opencodefree"/);
+  assert.match(read("components/dashboard/VenusHarness.tsx"), /!config\.apiKey && config\.provider !== "opencodefree"/);
+  // Model picker lists the free provider without a key, live list from engine
+  const picker = read("components/dashboard/ModelPicker.tsx");
+  assert.match(picker, /apiKeys\[p\.id\] \|\| p\.id === "opencodefree"/);
+  assert.match(picker, /freeModels/);
+  // Browser task + artifact AI also run on free models
+  assert.match(read("app/dashboard/page.tsx"), /chat\.provider === "opencodefree"\) return runNativePcTask/);
+  assert.match(read("components/artifacts/ArtifactFrame.tsx"), /pref\.provider === "opencodefree"/);
+  // directChat passes tool-json + exact-model + retry through to the engine
+  assert.match(read("lib/direct-chat.ts"), /toolJson: Boolean\(input\.jsonMode\), exactModel: input\.exactModel/);
+});
+
+test("harness tool-json prompt: JSON only, never told not to edit/run", () => {
+  const p = freeChatPrompt([
+    { role: "system", content: 'TOOLS — reply with exactly ONE JSON object {"type":"tool","tool":"read_file"}' },
+    { role: "user", content: "fix login" },
+    { role: "user", content: "Tool result: {ok:true}" },
+  ], { toolJson: true });
+  assert.match(p, /exactly ONE JSON object/);
+  assert.doesNotMatch(p, /Do not edit files or run commands/);
+  const chat = freeChatPrompt([{ role: "user", content: "hi" }]);
+  assert.match(chat, /Do not edit files or run commands/);
 });

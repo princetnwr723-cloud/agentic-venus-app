@@ -1681,7 +1681,7 @@ export default function DashboardPage() {
   ): Promise<string> {
     const chatId = chat.id;
     if (!user) return "";
-    if (isAppShell() || isCustomProviderId(chat.provider)) return runNativePcTask(chat, task, logTask, opts);
+    if (isAppShell() || isCustomProviderId(chat.provider) || chat.provider === "opencodefree") return runNativePcTask(chat, task, logTask, opts);
     if (!e2bKey) return "";
     if (runningRef.current[chatId]) { const m = "This chat's computer is already running a task — one at a time."; setPcMessage(m, chatId); return m; }
     const key = apiKeys[chat.provider];

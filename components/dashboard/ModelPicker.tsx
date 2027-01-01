@@ -9,6 +9,7 @@ import { POWER_LEVELS, powerInfo, type PowerLevel } from "@/lib/power";
 import { isRealProviderKey, listModelsDirect, parseServerModelIds } from "@/lib/model-catalog-client";
 import { useKeys } from "@/lib/keys-context";
 import { isCustomProviderId } from "@/lib/custom-provider-core.mjs";
+import { hasOpencodeEngine, opencodeBridge } from "@/lib/opencode-free";
 
 // Session-lifetime cache so switching between chats on the same
 // provider/key doesn't re-fetch every time.
@@ -44,7 +45,10 @@ function ModelPicker({
   onPowerChange?: (level: PowerLevel) => void;
 }) {
   const { customProviders } = useKeys();
-  const available = useMemo(() => PROVIDERS.filter((p) => apiKeys[p.id]), [apiKeys]);
+  // Free models need no key, so the provider is always switchable here like
+  // a normal model (Prince, 1 Jan) — in the PC app the engine installs
+  // itself; elsewhere picking one gives the honest PC-app message.
+  const available = useMemo(() => PROVIDERS.filter((p) => apiKeys[p.id] || p.id === "opencodefree"), [apiKeys]);
   const customOf = (id: ProviderId) => customProviders.find((c) => c.providerId === id);
   const [models, setModels] = useState<string[]>(providerMeta(provider).models);
   const [loading, setLoading] = useState(false);
@@ -73,6 +77,18 @@ function ModelPicker({
     if (isCustomProviderId(activeProvider)) {
       setModels([]);
       setKeyError("This custom provider is no longer saved. Add it again in Settings → API providers, or pick another model.");
+      return;
+    }
+    if (activeProvider === "opencodefree") {
+      // Live free list from the engine when it is installed; bundled list
+      // until then. No key, no model-list call.
+      setModels(providerMeta(activeProvider).models);
+      if (hasOpencodeEngine()) {
+        void opencodeBridge()?.opencodeStatus?.().then((st) => {
+          const live = st?.freeModels?.length ? st.freeModels : st?.models;
+          if (live?.length) setModels(live);
+        }).catch(() => {});
+      }
       return;
     }
     if (!key) {

@@ -349,7 +349,7 @@ async function runTask(chatId: string, task: string) {
     say(chatId, "assistant", "Pick a model for this chat first — Venus Harness uses the chat's own model.");
     return;
   }
-  if (!config.apiKey) {
+  if (!config.apiKey && config.provider !== "opencodefree") {
     patch(chatId, { stage: "idle" });
     say(chatId, "assistant", "No API key is saved for this chat's model. Add your key in Settings, then tell me the task again.");
     return;

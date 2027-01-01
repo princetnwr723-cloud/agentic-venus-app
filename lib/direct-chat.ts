@@ -381,7 +381,11 @@ async function directChatOnce(input: DirectChatInput, model: string): Promise<st
  */
 export async function directChat(input: DirectChatInput): Promise<string> {
   // OpenCode free: no key at all, the engine on this PC answers.
-  if (input.provider === "opencodefree") return opencodeFreeChat(input.model, input.messages);
+  if (input.provider === "opencodefree") return opencodeFreeChat(input.model, input.messages, {
+    toolJson: Boolean(input.jsonMode), exactModel: input.exactModel,
+    attempts: input.attempts, retryDelayMs: input.retryDelayMs,
+    messagesForAttempt: input.messagesForAttempt, onRetry: input.onRetry, signal: input.signal,
+  });
   const models = input.exactModel ? [input.model] : fallbackModels(input.provider, input.model);
   const maxAttempts = Math.max(2, input.attempts ?? 2);
   let lastErr: unknown;
