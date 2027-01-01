@@ -61,6 +61,11 @@ if (ownPage) contextBridge.exposeInMainWorld("venusDesktop", {
   } : null),
   // In-chat dive finished/stopped: { chatId, text } summary for the chat.
   // Settings Update button: check now, live status, restart & install.
+  // OpenCode free engine: status / first-use install / free chat, no key.
+  opencodeStatus: () => ipcRenderer.invoke("venus:opencodeStatus"),
+  opencodeInstall: () => ipcRenderer.invoke("venus:opencodeInstall"),
+  opencodeChat: (model, prompt) => ipcRenderer.invoke("venus:opencodeChat", { model: String(model || "").slice(0, 120), prompt: String(prompt || "").slice(0, 120000) }),
+  onOpencodeProgress: (cb) => ipcRenderer.on("venus:opencodeProgress", (_e, p) => cb(p)),
   updateState: () => ipcRenderer.invoke("venus:updateState"),
   checkUpdate: () => ipcRenderer.invoke("venus:checkUpdate"),
   installUpdate: () => ipcRenderer.invoke("venus:installUpdate"),

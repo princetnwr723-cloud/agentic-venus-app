@@ -7,6 +7,7 @@
 // Endpoints mirror lib/ai-providers-server.ts (the server chat code).
 import type { ProviderId } from "./providers.ts";
 import { providerMeta } from "./providers.ts";
+import { opencodeFreeChat } from "./opencode-free.ts";
 import {
   customChatUrl, customHttpError, customUnreachableError, isCustomProviderId,
 } from "./custom-provider-core.mjs";
@@ -379,6 +380,8 @@ async function directChatOnce(input: DirectChatInput, model: string): Promise<st
  * message still gets a reply. Returns the reply text.
  */
 export async function directChat(input: DirectChatInput): Promise<string> {
+  // OpenCode free: no key at all, the engine on this PC answers.
+  if (input.provider === "opencodefree") return opencodeFreeChat(input.model, input.messages);
   const models = input.exactModel ? [input.model] : fallbackModels(input.provider, input.model);
   const maxAttempts = Math.max(2, input.attempts ?? 2);
   let lastErr: unknown;
@@ -422,6 +425,11 @@ export async function directChat(input: DirectChatInput): Promise<string> {
  * provider/app gives no readable stream. onText receives the full text so far.
  */
 export async function directChatStream(input: DirectChatInput & { onText: (full: string) => void }): Promise<string> {
+  if (input.provider === "opencodefree") {
+    const text = await opencodeFreeChat(input.model, input.messages);
+    if (text) input.onText(text);
+    return text;
+  }
   // Same promise as directChat: a busy/missing model falls back to the same
   // key's backup models instead of erroring the chat. Once text has started
   // streaming we never restart on another model (the reply would duplicate).

@@ -18,7 +18,8 @@ export type BuiltinProviderId =
   | "groq"
   | "deepseek"
   | "apinex"
-  | "opencode";
+  | "opencode"
+  | "opencodefree";
 
 /**
  * A provider the person added themselves ("Add custom" in Settings): any
@@ -143,6 +144,16 @@ export const PROVIDERS: ProviderMeta[] = [
     placeholder: "sk-...",
     keysUrl: "https://apinex.bond",
     models: ["gpt-4o", "gpt-4o-mini"],
+  },
+  {
+    // OpenCode free models on this PC (Prince 1 Jan, AppuBot pattern):
+    // the desktop app installs the official OpenCode engine by itself,
+    // then these run with no account and no API key. Daily free limit.
+    id: "opencodefree",
+    label: "OpenCode Free — no API key",
+    placeholder: "",
+    keysUrl: "https://opencode.ai",
+    models: ["big-pickle", "deepseek-v4.1-flash-free", "hy4-flash-free", "mimo-v2.6-flash-free", "nemotron-3.5-lightning-free"],
   },
   {
     // OpenCode Zen gateway. Only its chat/completions models are offered (see model-catalog-server.ts).

@@ -496,3 +496,9 @@ body.grp-dragging { cursor: grabbing !important; user-select: none; -webkit-user
 body.grp-dragging .grp-grip { cursor: grabbing; }
 .grp-drag-clone { animation: none; }
 @media (prefers-reduced-motion: reduce) { .grp-drop-on { transform: none; } }
+
+/* NEW divider (Prince 1 Jan photo): wavy lines + NEW above the agent's
+   newest message, suggestion chips below it. */
+.vw-new-divider { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; margin: 2px 0 10px; color: #d97a3f; }
+.vw-new-divider svg { width: 60px; height: 8px; flex: none; }
+.vw-new-divider span { font-size: 12.5px; font-weight: 800; letter-spacing: .14em; }

@@ -529,6 +529,13 @@ function ChatThread({
         const segs = isAssistant ? segsOf(d, shownText) : null;
         return (
           <div key={i} data-msg={i} style={cvStyle(isLast, rel === 0 && startIndex === 0)} className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"} ${selectable === i ? "vw-selectable" : ""}`}>
+            {isAssistant && isLast && fresh && i > 0 && messages[i - 1].role === "user" && (
+              <div className="vw-new-divider" role="separator" aria-label="New message from your agent">
+                <svg viewBox="0 0 60 8" aria-hidden="true"><path d="M1 4 Q 6 0, 11 4 T 21 4 T 31 4 T 41 4 T 51 4 T 59 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+                <span>NEW</span>
+                <svg viewBox="0 0 60 8" aria-hidden="true"><path d="M1 4 Q 6 0, 11 4 T 21 4 T 31 4 T 41 4 T 51 4 T 59 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+              </div>
+            )}
             <MessageShell
               label={m.role === "user" ? "Your message. Swipe to reply, hold for options." : "Agent reply. Swipe to reply, hold for options."}
               onReplySwipe={onReply ? () => onReply(replyPreview(plainText), m.at) : undefined}

@@ -106,6 +106,7 @@ import { ensureReply, fallbackReply, isBlankReply } from "@/lib/reply-guard-core
 import { embedConnectCards } from "@/lib/connect-card-core";
 import { isAppShell, signInPath } from "@/lib/app-home";
 import { directChat, directChatStream, type DirectCustom } from "@/lib/direct-chat";
+import { hasOpencodeEngine } from "@/lib/opencode-free";
 import { isCustomProviderId } from "@/lib/custom-provider-core.mjs";
 import { composioFetch, cloudFetch, postmanFetch } from "@/lib/postman-client";
 import CloudJobDock from "@/components/dashboard/CloudJobDock";
@@ -1374,8 +1375,8 @@ export default function DashboardPage() {
 
   async function callLLM(chat: Chat, system: string, prompt: string, history: Array<{ role: "user" | "assistant"; content: string }> = [], role: Role = "act"): Promise<string> {
     const run = async (pick: ReturnType<typeof pickModel>) => {
-      if (!pick.apiKey) throw new Error("No API key saved for this chat's model.");
-      if (isAppShell() || isCustomProviderId(pick.provider)) {
+      if (!pick.apiKey && pick.provider !== "opencodefree") throw new Error("No API key saved for this chat's model.");
+      if (isAppShell() || isCustomProviderId(pick.provider) || pick.provider === "opencodefree") {
         // Phone app: direct to the provider on the user's own key. Backup
         // model = the user's other saved keys, only when the first is
         // limited/down/out of credit (never for a wrong key).
@@ -1423,9 +1424,9 @@ export default function DashboardPage() {
   }
 
   async function streamLLM(chat: Chat, system: string, prompt: string, history: Array<{ role: "user" | "assistant"; content: string }>, onText: (t: string) => void, image?: { mediaType: string; data: string }): Promise<string> {
-    const key = apiKeys[chat.provider];
-    if (!key) throw new Error("No API key saved for this chat's model.");
-    if (isAppShell() || isCustomProviderId(chat.provider)) {
+    const key = apiKeys[chat.provider] ?? "";
+    if (!key && chat.provider !== "opencodefree") throw new Error("No API key saved for this chat's model.");
+    if (isAppShell() || isCustomProviderId(chat.provider) || chat.provider === "opencodefree") {
       const full = await directChatStream({
         provider: chat.provider, apiKey: key, model: powerModel(power, chat.provider, chat.model),
         custom: customFor(chat.provider),
@@ -2722,7 +2723,7 @@ export default function DashboardPage() {
   function handleDeleteRoutine(id: string) { if (!user) return; setRoutines((prev) => prev.filter((r) => r.id !== id)); deleteRoutine(user.uid, id); }
   async function handleRunRoutineNow(routine: Routine) {
     if (!user || !activeChat) return;
-    if (!apiKeys[activeChat.provider]) { openSettings("keys"); return; }
+    if (!apiKeys[activeChat.provider] && activeChat.provider !== "opencodefree") { openSettings("keys"); return; }
     setRunningRoutineId(routine.id);
     try {
       const replyText = await callLLM(activeChat, "", routine.instructions);
@@ -2911,7 +2912,7 @@ export default function DashboardPage() {
               <p className="max-w-md text-sm leading-relaxed text-ink">{loadError}</p>
               <button onClick={() => setReloadTick((n) => n + 1)} className="rounded-full bg-white px-5 py-2.5 text-sm font-medium text-bg hover:opacity-90">Try again</button>
             </div>
-          ) : !hasAnyKey && !keysLoading && !bridgeConfigured() ? (
+          ) : !hasAnyKey && !keysLoading && !bridgeConfigured() && !hasOpencodeEngine() ? (
             <FirstKeyGate />
           ) : !activeChat ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">

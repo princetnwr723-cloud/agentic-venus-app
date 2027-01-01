@@ -4,76 +4,31 @@
 // Every row opens a real existing section or page. Detail pages keep the old sections.
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
-  Activity, Archive, Bell, ChevronLeft, ChevronRight, CreditCard, Hand, HelpCircle, Keyboard,
-  KeyRound, Layers, LayoutGrid, LogOut, MessageCircle, Paintbrush, Plug, Search,
-  Download, Mail, RefreshCw, SlidersHorizontal, Smartphone, Trash2, User, Video, Wallet, X,
+  Activity, Archive, Bell, Bot, ChevronRight, CreditCard, Database, HelpCircle, Info, Keyboard,
+  KeyRound, Layers, LayoutGrid, LogOut, Mic, Monitor, Paintbrush, Plug, Search,
+  Download, Mail, RefreshCw, SlidersHorizontal, Smartphone, User, Wallet, X,
 } from "lucide-react";
 import AboutModal from "@/components/dashboard/AboutModal";
 import KeysSection from "@/components/settings/KeysSection";
 import CoworkerEmailCard from "@/components/dashboard/CoworkerEmailCard";
 import { AccountSection, AppearanceSection, DownloadsSection, GeneralSection, PlansSection, ToolsSection, UsageSection } from "@/components/settings/sections";
 import { ArchivedSection, NotificationsSection, ShortcutsSection, WalletSection, WorkspacesSection } from "@/components/settings/sections2";
+import { AboutSection, BotsSection, ComputerUseSection, DataSection, GeneralExtras, NotificationsExtras, VoiceSection } from "@/components/settings/appubot-sections";
 import { useAccess } from "@/lib/billing-client";
 import { machineCostForSize, machineCostPerHourUsd, machineLabel, planById } from "@/lib/plans";
 import type { Chat } from "@/lib/chats";
-import { isNativeShell } from "@/lib/app-home";
-import { toast } from "@/lib/toast";
 import { BUILD_LABEL, BUILD_VERSION } from "@/lib/build-version";
 
-export type SettingsSection = "general" | "notifications" | "account" | "appearance" | "usage" | "plans" | "wallet" | "keys" | "workspaces" | "tools" | "shortcuts" | "downloads" | "archived" | "email";
+export type SettingsSection = "general" | "notifications" | "account" | "appearance" | "usage" | "plans" | "wallet" | "keys" | "workspaces" | "tools" | "shortcuts" | "downloads" | "archived" | "email" | "bots" | "voice" | "computer" | "connections" | "data" | "about";
 
 const TITLES: Record<SettingsSection, string> = {
   general: "General", notifications: "Notifications", account: "Account", appearance: "Appearance",
   usage: "Usage", plans: "Plans", wallet: "Wallet", keys: "Secure credentials store",
   workspaces: "Workspaces", tools: "Skills & apps", shortcuts: "Keyboard shortcuts",
   downloads: "Devices", archived: "Archived", email: "Coworker email",
+  bots: "Bots", voice: "Voice", computer: "Computer use", connections: "Connections", data: "Data", about: "About",
 };
-
-type RowDef = {
-  label: string;
-  icon: React.ReactNode;
-  words: string;
-  section?: SettingsSection;
-  href?: string;
-  action?: "meetings" | "sign-out";
-  danger?: boolean;
-};
-
-const icon = (I: typeof Plug) => <I size={25} strokeWidth={1.7} />;
-
-const GROUPS: RowDef[][] = [
-  [
-    { label: "Connectors", icon: icon(Plug), words: "gmail slack notion tools apps connect composio", href: "/connectors" },
-    { label: "Devices", icon: icon(Smartphone), words: "phone pc desktop mac windows downloads apps local agents", section: "downloads" },
-    { label: "Wallet", icon: icon(Wallet), words: "cards link pay payment purchase billing", section: "wallet" },
-    { label: "Secure credentials store", icon: icon(KeyRound), words: "api keys vault passwords logins claude chatgpt e2b computer providers", section: "keys" },
-    { label: "Permissions", icon: icon(Hand), words: "approval rules safety autopilot proposals ask yes no", href: "/control#rules" },
-    { label: "Messaging channels", icon: icon(MessageCircle), words: "whatsapp telegram slack discord channels message", href: "/control#channels" },
-    { label: "Coworker email", icon: icon(Mail), words: "email address inbox resend forward coworker mail", section: "email" },
-  ],
-  [
-    { label: "Notifications", icon: icon(Bell), words: "alerts sound push phone browser reply buddy", section: "notifications" },
-    { label: "Appearance", icon: icon(Paintbrush), words: "theme dark light accent buddy size colour color", section: "appearance" },
-    { label: "Meetings", icon: icon(Video), words: "meet zoom teams join notes transcript calendar", action: "meetings" },
-  ],
-  [
-    { label: "General", icon: icon(SlidersHorizontal), words: "language header buttons toolbar learning", section: "general" },
-    { label: "Usage", icon: icon(Activity), words: "activity streak messages stats cloud hours", section: "usage" },
-    { label: "Plans", icon: icon(CreditCard), words: "billing upgrade subscription price pro plus max", section: "plans" },
-    { label: "Workspaces", icon: icon(LayoutGrid), words: "project rename move group coworkers spaces", section: "workspaces" },
-    { label: "Skills & apps", icon: icon(Layers), words: "memory skills marketplace missions runs vmaps vpassword", section: "tools" },
-    { label: "Keyboard shortcuts", icon: icon(Keyboard), words: "keys hotkeys keyboard", section: "shortcuts" },
-    { label: "Archived", icon: icon(Archive), words: "archive restore auto-archive delete hidden", section: "archived" },
-  ],
-  [
-    { label: "Account", icon: icon(User), words: "profile name email sign in data export privacy", section: "account" },
-    { label: "Help", icon: icon(HelpCircle), words: "docs support status how it works", href: "/docs" },
-    { label: "Sign out", icon: icon(LogOut), words: "logout sign out", action: "sign-out" },
-    { label: "Delete account", icon: icon(Trash2), words: "delete account data remove", href: "/account", danger: true },
-  ],
-];
 
 function fmtDate(ms?: number | null) {
   if (!ms) return null;
@@ -214,7 +169,6 @@ function SettingsModalInner({
 }: {
   open: boolean;
   onClose: () => void;
-  /** which entry to open first; "general" (the plain Settings button) opens the settings home */
   section?: SettingsSection;
   chats?: Chat[];
   onSignOut?: () => void;
@@ -223,138 +177,121 @@ function SettingsModalInner({
   onRestoreChat?: (chatId: string) => void;
   onDeleteChat?: (chatId: string) => void;
 }) {
-  const router = useRouter();
-  const [view, setView] = useState<"home" | SettingsSection>("home");
+  const [view, setView] = useState<SettingsSection>("general");
   const [q, setQ] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const goPlans = useCallback(() => setView("plans"), []);
-
-  useEffect(() => {
-    if (open) { setView(!section || section === "general" ? "home" : section); setQ(""); }
-  }, [open, section]);
+  useEffect(() => { if (open) { setView(section ?? "general"); setQ(""); } }, [open, section]);
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [view]);
   useEffect(() => {
     if (!open) return;
-    const k = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || aboutOpen) return;
-      if (view !== "home") setView("home"); else onClose();
-    };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !aboutOpen) onClose(); };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [open, onClose, aboutOpen, view]);
-
-  // typing stays instant; filtering follows the deferred value
+  }, [open, onClose, aboutOpen]);
   const needle = useDeferredValue(q).trim().toLowerCase();
-  const groups = useMemo(
-    () => GROUPS.map((g) => g.filter((r) => {
-      if (!needle) return true;
-      const hay = `${r.label.toLowerCase()} ${r.words}`;
-      return needle.split(/\s+/).every((w) => hay.includes(w));
-    })).filter((g) => g.length),
-    [needle],
-  );
   if (!open) return null;
 
-  const runRow = (r: RowDef) => {
-    if (r.section) { setView(r.section); setQ(""); return; }
-    if (r.action === "sign-out") { onClose(); onSignOut?.(); return; }
-    if (r.action === "meetings") {
-      if (isNativeShell()) { toast("Meetings do not run inside the phone app yet. Open AgenticVenus on a computer to send the meeting bot."); return; }
-      onClose();
-      window.setTimeout(() => window.dispatchEvent(new CustomEvent("venus:open-autopilot", { detail: "meetings" })), 120);
-      return;
-    }
-  };
-
-  const rowEl = (r: RowDef, i: number) => {
-    const inner = (
-      <>
-        <span className={`flex w-9 shrink-0 items-center justify-center ${r.danger ? "text-red-400" : "text-ink"}`}>{r.icon}</span>
-        <span className={`min-w-0 flex-1 truncate text-[17px] ${r.danger ? "text-red-400" : "text-ink"}`}>{r.label}</span>
-        <ChevronRight size={21} strokeWidth={1.8} className="shrink-0 text-muted" />
-      </>
-    );
-    const cls = `press relative flex min-h-[68px] w-full items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-line/30 ${i > 0 ? "before:absolute before:left-[68px] before:right-5 before:top-0 before:h-px before:bg-line/70" : ""}`;
-    return r.href ? (
-      <Link key={r.label} href={r.href} onClick={onClose} className={cls}>{inner}</Link>
-    ) : (
-      <button key={r.label} type="button" onClick={() => runRow(r)} className={cls}>{inner}</button>
-    );
-  };
-
-  const xBtn = (
-    <button type="button" onClick={onClose} aria-label="Close settings" className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel2 text-ink hover:bg-line/60">
-      <X size={22} strokeWidth={2} />
-    </button>
-  );
+  const NAV: Array<{ id: SettingsSection; label: string; icon: React.ReactNode; words: string }> = [
+    { id: "account", label: "Account", icon: <User size={18} />, words: "profile name email sign in" },
+    { id: "plans", label: "Billing", icon: <CreditCard size={18} />, words: "plans upgrade subscription price pro plus max wallet" },
+    { id: "general", label: "General", icon: <SlidersHorizontal size={18} />, words: "language login awake lid push to talk dock" },
+    { id: "appearance", label: "Appearance", icon: <Paintbrush size={18} />, words: "theme dark light accent buddy colour" },
+    { id: "notifications", label: "Notifications", icon: <Bell size={18} />, words: "alerts push phone digest approvals questions" },
+    { id: "bots", label: "Bots", icon: <Bot size={18} />, words: "opencode free models no api key claude code codex cursor grok copilot agents about you instructions backup permissions" },
+    { id: "voice", label: "Voice", icon: <Mic size={18} />, words: "voice calls dictation speak" },
+    { id: "computer", label: "Computer use", icon: <Monitor size={18} />, words: "click type screenshot cursor background permissions" },
+    { id: "connections", label: "Connections", icon: <Plug size={18} />, words: "gmail slack notion connectors tools apps composio channels whatsapp telegram" },
+    { id: "keys", label: "API keys", icon: <KeyRound size={18} />, words: "api keys vault providers custom opencode zen" },
+    { id: "data", label: "Data", icon: <Database size={18} />, words: "storage space cleanup logs files downloaded agents" },
+    { id: "usage", label: "Usage", icon: <Activity size={18} />, words: "activity streak cloud hours limits" },
+    { id: "workspaces", label: "Workspaces", icon: <LayoutGrid size={18} />, words: "project group coworkers spaces" },
+    { id: "tools", label: "Skills & apps", icon: <Layers size={18} />, words: "memory skills marketplace missions" },
+    { id: "downloads", label: "Devices", icon: <Smartphone size={18} />, words: "phone pc desktop mac windows downloads" },
+    { id: "shortcuts", label: "Keyboard shortcuts", icon: <Keyboard size={18} />, words: "keys hotkeys" },
+    { id: "archived", label: "Archived", icon: <Archive size={18} />, words: "archive restore delete hidden" },
+    { id: "email", label: "Coworker email", icon: <Mail size={18} />, words: "email address inbox resend" },
+    { id: "about", label: "About", icon: <Info size={18} />, words: "version update about" },
+  ];
+  const nav = NAV.filter((n) => !needle || `${n.label.toLowerCase()} ${n.words}`.includes(needle));
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 pt-[calc(var(--sat)+10px)] md:p-6" role="dialog" aria-modal="true" aria-label="Settings">
-      <div className="mx-auto flex h-full w-full max-w-[1040px] flex-col overflow-hidden rounded-t-[28px] bg-panel shadow-2xl md:rounded-[28px]">
-        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          {view === "home" ? (
-            <div className="mx-auto w-full max-w-[640px] px-4 pb-16 pt-4 md:max-w-[960px] md:px-8 md:pt-6">
-              <div className="flex items-start justify-between gap-4">
-                <h1 className="pt-8 text-[34px] font-semibold leading-none tracking-tight text-ink md:pt-2 md:text-[40px]">Settings</h1>
-                {xBtn}
-              </div>
+      <div className="mx-auto flex h-full w-full max-w-[1080px] flex-col overflow-hidden rounded-t-[28px] bg-panel shadow-2xl md:flex-row md:rounded-[28px]">
+        {/* Left nav, AppuBot style (Prince 1 Jan screenshots) */}
+        <aside className="shrink-0 border-b border-line/60 px-3 pb-2 pt-3 md:w-[248px] md:border-b-0 md:border-r md:pb-4 md:pt-4">
+          <label className="flex items-center gap-2 rounded-full bg-panel2 px-3.5 py-2.5 text-muted focus-within:ring-2 focus-within:ring-[#0a84ff]/60">
+            <Search size={15} className="shrink-0" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search settings"
+              className="w-full bg-transparent text-[14px] text-ink placeholder:text-muted focus:outline-none" />
+            <kbd className="hidden shrink-0 rounded-md bg-panel px-1.5 py-0.5 text-[11px] text-muted ring-1 ring-line md:block">Ctrl+F</kbd>
+          </label>
+          <nav aria-label="Settings sections" className="mt-2 flex gap-1 overflow-x-auto pb-1 md:mt-3 md:flex-col md:overflow-visible md:pb-0">
+            {nav.map((n) => (
+              <button key={n.id} type="button" onClick={() => setView(n.id)} aria-current={view === n.id ? "page" : undefined}
+                className={`press flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[14.5px] font-medium transition-colors ${view === n.id ? "bg-panel2 text-ink" : "text-muted hover:bg-panel2/60 hover:text-ink"}`}>
+                <span className="shrink-0">{n.icon}</span>{n.label}
+              </button>
+            ))}
+            {nav.length === 0 && <p className="px-3 py-4 text-[13px] text-muted">Nothing matches “{q}”.</p>}
+          </nav>
+          <div className="mt-2 hidden gap-1 md:flex md:flex-col">
+            <Link href="/docs" onClick={onClose} className="press flex items-center gap-2.5 rounded-xl px-3 py-2 text-[14.5px] font-medium text-muted hover:bg-panel2/60 hover:text-ink">
+              <HelpCircle size={18} /> Help
+            </Link>
+            <button type="button" onClick={() => { onClose(); onSignOut?.(); }} className="press flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[14.5px] font-medium text-muted hover:bg-panel2/60 hover:text-ink">
+              <LogOut size={18} /> Sign out
+            </button>
+          </div>
+        </aside>
 
-              <label className="mt-6 flex items-center gap-2.5 rounded-full bg-panel2 px-4 py-3 text-muted focus-within:ring-2 focus-within:ring-[#0a84ff]/60">
-                <Search size={17} className="shrink-0" />
-                <input
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder="Search settings"
-                  aria-label="Search settings"
-                  className="w-full bg-transparent text-[15px] text-ink placeholder:text-muted focus:outline-none"
-                />
-                {q && (
-                  <button type="button" onClick={() => setQ("")} aria-label="Clear search" className="shrink-0 text-muted hover:text-ink"><X size={16} /></button>
-                )}
-              </label>
-
-              <div className="mt-5">
-                <PlanCard onUpgrade={goPlans} />
-              </div>
-              <div className="mt-5">
-                <UpdateCard />
-              </div>
-
-              {groups.length === 0 && <p className="px-2 py-10 text-center text-[15px] text-muted">Nothing matches “{q}”.</p>}
-              <div className="mt-5 grid items-start gap-5 md:grid-cols-2">
-                {groups.map((g, gi) => (
-                  <nav key={gi} aria-label={`Settings group ${gi + 1}`} className="overflow-hidden rounded-[26px] bg-panel2">
-                    {g.map(rowEl)}
-                  </nav>
+        <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto w-full max-w-[680px] px-4 pb-16 pt-4 md:px-8 md:pt-6">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <h1 className="text-[28px] font-semibold leading-tight tracking-tight text-ink">{TITLES[view]}</h1>
+              <button type="button" onClick={onClose} aria-label="Close settings" className="press flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-panel2 text-ink hover:bg-line/60">
+                <X size={20} strokeWidth={2} />
+              </button>
+            </div>
+            {view === "general" && <div className="space-y-5"><GeneralExtras /><GeneralSection /></div>}
+            {view === "bots" && <BotsSection />}
+            {view === "computer" && <ComputerUseSection />}
+            {view === "voice" && <VoiceSection />}
+            {view === "data" && <DataSection />}
+            {view === "about" && <div className="space-y-5"><AboutSection /><UpdateCard /></div>}
+            {view === "connections" && (
+              <div className="space-y-3">
+                {[
+                  ["Connectors", "Gmail, Calendar, Slack, Notion and 2,500 tools", "/connectors"],
+                  ["Permissions", "Approval rules and safety", "/control#rules"],
+                  ["Messaging channels", "WhatsApp, Telegram, Slack, Discord", "/control#channels"],
+                ].map(([label, sub, href]) => (
+                  <Link key={href} href={href} onClick={onClose} className="press flex items-center gap-4 rounded-[22px] bg-panel2 px-5 py-4 hover:bg-line/30">
+                    <Plug size={20} className="shrink-0 text-muted" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[15px] font-medium text-ink">{label}</span>
+                      <span className="block text-[13px] text-muted">{sub}</span>
+                    </span>
+                    <ChevronRight size={18} className="shrink-0 text-muted" />
+                  </Link>
                 ))}
               </div>
-            </div>
-          ) : (
-            <div className="mx-auto w-full max-w-[760px] px-4 pb-16 pt-4 md:px-8 md:pt-6">
-              <div className="mb-6 flex items-center gap-3">
-                <button type="button" onClick={() => setView("home")} aria-label="Back to settings" className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel2 text-ink hover:bg-line/60">
-                  <ChevronLeft size={22} />
-                </button>
-                <h1 className="min-w-0 flex-1 truncate text-[28px] font-semibold leading-tight tracking-tight text-ink md:text-[34px]">{TITLES[view]}</h1>
-                {xBtn}
-              </div>
-              {view === "general" && <GeneralSection />}
-              {view === "account" && <AccountSection onEditProfile={() => setAboutOpen(true)} onSignOut={() => { onClose(); onSignOut?.(); }} onClose={onClose} />}
-              {view === "appearance" && <AppearanceSection />}
-              {view === "usage" && <UsageSection chats={chats} />}
-              {view === "plans" && <PlansSection onClose={onClose} />}
-              {view === "keys" && <KeysSection />}
-              {view === "notifications" && <NotificationsSection />}
-              {view === "wallet" && <WalletSection onClose={onClose} />}
-              {view === "workspaces" && <WorkspacesSection chats={chats} onMoveChat={(id, w) => onMoveChat?.(id, w)} onRenameWorkspace={(f, t) => onRenameWorkspace?.(f, t)} />}
-              {view === "shortcuts" && <ShortcutsSection />}
-              {view === "archived" && <ArchivedSection chats={chats} onRestore={(id) => onRestoreChat?.(id)} onDelete={(id) => onDeleteChat?.(id)} />}
-              {view === "tools" && <ToolsSection onClose={onClose} />}
-              {view === "downloads" && <DownloadsSection onClose={onClose} />}
-              {view === "email" && <CoworkerEmailCard />}
-            </div>
-          )}
+            )}
+            {view === "account" && <AccountSection onEditProfile={() => setAboutOpen(true)} onSignOut={() => { onClose(); onSignOut?.(); }} onClose={onClose} />}
+            {view === "appearance" && <AppearanceSection />}
+            {view === "usage" && <UsageSection chats={chats} />}
+            {view === "plans" && <div className="space-y-5"><PlanCard onUpgrade={goPlans} /><PlansSection onClose={onClose} /></div>}
+            {view === "keys" && <KeysSection />}
+            {view === "notifications" && <div className="space-y-5"><NotificationsExtras /><NotificationsSection /></div>}
+            {view === "wallet" && <WalletSection onClose={onClose} />}
+            {view === "workspaces" && <WorkspacesSection chats={chats} onMoveChat={(id, w) => onMoveChat?.(id, w)} onRenameWorkspace={(f, t) => onRenameWorkspace?.(f, t)} />}
+            {view === "shortcuts" && <ShortcutsSection />}
+            {view === "archived" && <ArchivedSection chats={chats} onRestore={(id) => onRestoreChat?.(id)} onDelete={(id) => onDeleteChat?.(id)} />}
+            {view === "tools" && <ToolsSection onClose={onClose} />}
+            {view === "downloads" && <DownloadsSection onClose={onClose} />}
+            {view === "email" && <CoworkerEmailCard />}
+          </div>
         </div>
       </div>
       <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />

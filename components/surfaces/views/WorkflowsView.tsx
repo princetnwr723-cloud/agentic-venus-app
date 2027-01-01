@@ -17,6 +17,7 @@ import type { Routine } from "@/lib/routines";
 import { friendlyErrorText } from "@/lib/friendly-error";
 import { pcPost } from "@/components/dashboard/pc/api";
 import { isNativeShell } from "@/lib/app-home";
+import WorkflowBuilder from "@/components/surfaces/views/WorkflowBuilder";
 
 export default function WorkflowsView() {
   const router = useRouter();
@@ -80,17 +81,12 @@ export default function WorkflowsView() {
   return (
     <SurfaceShell title="Workflows" sub="Saved work you can run again.">
       {msg && <p className="mb-4 rounded-2xl border border-line bg-panel px-4 py-3 text-sm text-ink">{msg}</p>}
+      <WorkflowBuilder uid={user?.uid} chatId={runChat?.id} chatName={runChat?.agentName} onSaved={() => routines.reload()} />
       {error ? <ErrorState message={error} onRetry={() => { recipes.reload(); routines.reload(); }} />
       : loading ? <Loading />
       : empty ? (
-        <EmptyState title="No workflows yet"
-          body="Create a routine, or add a ready-made one."
-          action={(
-            <div className="flex flex-wrap justify-center gap-2">
-              <button onClick={() => setWorkspaceView("planning")} className="rounded-full bg-white px-5 py-2 text-sm font-medium text-bg hover:opacity-90">Create a routine</button>
-              <button onClick={() => setWorkspaceView("marketplace")} className="rounded-full border border-line px-5 py-2 text-sm text-ink hover:bg-panel2">Browse ready-made routines</button>
-            </div>
-          )} />
+        <EmptyState title="No saved recipes or routines yet"
+          body="Pick a starting point above, or create a routine in Planning." />
       ) : (
         <>
           <section>

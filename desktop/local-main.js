@@ -20,6 +20,7 @@ const { setupAutoUpdate } = require("./lib/auto-update");
 const { ensureWindowsShortcuts } = require("./lib/shortcuts");
 const { createDive } = require("./lib/dive-main");
 const { VenusHarness } = require("./lib/venus-harness");
+const opencodeEngine = require("./lib/opencode-engine");
 
 let win = null, tray = null, server = null, quitting = false, updater = null;
 // Old Windows GPU drivers black-screen Electron when a second window (the
@@ -317,6 +318,24 @@ function registerBridge() {
   ipcMain.handle("venus:harnessStop", (e, chatId) => {
     if (!own(e)) return { ok: false };
     return getHarness().stop(String(chatId || "main"));
+  });
+  // OpenCode free engine (Prince 1 Jan, AppuBot pattern): first use
+  // downloads the official OpenCode CLI into the app folder, then free
+  // models run on this PC with no account and no API key.
+  ipcMain.handle("venus:opencodeStatus", (e) => (own(e) ? { ...opencodeEngine.status(app.getPath("userData")), models: opencodeEngine.liveModels(app.getPath("userData")) } : { installed: false }));
+  ipcMain.handle("venus:opencodeInstall", async (e) => {
+    if (!own(e)) return { ok: false, error: "Free models install from the AgenticVenus app window." };
+    try {
+      const st = await opencodeEngine.install(app.getPath("userData"), (p) => {
+        if (win && !win.isDestroyed()) win.webContents.send("venus:opencodeProgress", p);
+      });
+      return { ok: true, ...st, models: opencodeEngine.liveModels(app.getPath("userData")) };
+    } catch (err) { return { ok: false, error: err?.message || "OpenCode could not install. Check your internet and try again." }; }
+  });
+  ipcMain.handle("venus:opencodeChat", async (e, payload) => {
+    if (!own(e)) return { ok: false, error: "Free models run in the AgenticVenus app window." };
+    const p = payload && typeof payload === "object" ? payload : {};
+    return opencodeEngine.chat(app.getPath("userData"), { model: String(p.model || ""), prompt: String(p.prompt || "") });
   });
   // Venus Dive engine stays dormant: Prince removed its button on 31 Dec and
   // replaced it with Venus Harness in the chat box.

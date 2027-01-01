@@ -12,15 +12,16 @@ export function defaultProviderAndModel(
   customProviders: Array<{ providerId: string; model: string }> = [],
 ): { provider: ProviderId; model: string } {
   const pref = getModelPref();
-  if (pref && apiKeys[pref.provider]) return pref;
+  if (pref && (apiKeys[pref.provider] || pref.provider === "opencodefree")) return pref;
   const found = PROVIDERS.find((p) => apiKeys[p.id]);
   if (found) return { provider: found.id, model: providerMeta(found.id).models[0] };
   // Only a custom ("Add custom") provider is connected: a new chat starts on
   // it, never on a built-in provider the person has no key for.
   const custom = customProviders[0];
   if (custom) return { provider: custom.providerId as ProviderId, model: custom.model };
-  const provider = PROVIDERS[0].id;
-  return { provider, model: providerMeta(provider).models[0] };
+  // No key anywhere: start on OpenCode free models (no API key, PC app
+  // installs the engine by itself) instead of a provider with no key.
+  return { provider: "opencodefree", model: providerMeta("opencodefree").models[0] };
 }
 
 export const normSite = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
