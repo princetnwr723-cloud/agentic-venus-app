@@ -7,7 +7,8 @@
 import { directChat, type DirectCustom, type DirectMsg } from "@/lib/direct-chat";
 import {
   appendBeastAudit, beastPrompt, deriveLearnedSkill, isFullPcAccessEnabled,
-  planBeastGoal, saveLearnedSkill, searchBeastTools,
+  deriveLesson, learnLesson, lessonPromptBlock, planBeastGoal, recordLessonReuse,
+  retrieveLessons, saveLearnedSkill, searchBeastTools,
 } from "@/lib/beast-mode";
 import type { ProviderId } from "@/lib/providers";
 
@@ -232,6 +233,8 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
 
   const fullPcAccess = readFullPcAccess();
   const beastPlan = planBeastGoal(input.task, { fullPcAccess });
+  let rsiLessonIds: string[] = [];
+  try { rsiLessonIds = retrieveLessons(input.task).map((l) => l.id); } catch { /* best effort */ }
   let verificationSeen = false;
 
   const runLoop = async (
@@ -257,6 +260,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
       `Workspace: ${input.workspace.scope === "pc" ? "Whole PC (starting in the home folder)" : input.workspace.name ?? "folder"} (${input.workspace.fileCount ?? 0} visible files). Git: ${input.workspace.git?.repository ? `branch ${input.workspace.git.branch || "detached"}` : "not a Git repository"}.`,
       `${opts.readOnly ? "Read-only subagent: inspect only, change nothing, finish with a summary." : "One goal loop: internal plan, act now, only important steps ask first."} Model: exactly the chat model (${input.model}).`,
       opts.readOnly ? "" : beastPrompt(input.task, { fullPcAccess, chatModel: input.model }),
+      opts.readOnly ? "" : lessonPromptBlock(input.task),
       opts.readOnly ? "" : [
         `Power: ${beastPlan.powerSummary}.`,
         beastPlan.lanes.length ? `Lanes (run independent ones in parallel, delegate_many up to 5): ${beastPlan.lanes.map((l) => `${l.title} — ${l.goal}`).join(" | ")}` : "",
@@ -468,6 +472,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
     `${beastPlan.powerSummary} · up to ${maxSteps} steps · audit + checkpoint on · Stop anytime`,
   );
   try { appendBeastAudit({ kind: "goal-start", task: input.task, detail: beastPlan.powerSummary, ok: true }); } catch { /* best effort */ }
+  if (rsiLessonIds.length) emit(`RSI · reusing ${rsiLessonIds.length} proven lesson${rsiLessonIds.length > 1 ? "s" : ""}`, "done", "Learned from your verified work — always on, no button");
 
   // Checkpoint before standard/beast work, best effort: on an older PC
   // app without checkpoint_create this quietly does nothing.
@@ -489,6 +494,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
       { readOnly: false, maxSteps },
     );
   } catch (e) {
+    try { recordLessonReuse(rsiLessonIds, "fail"); } catch { /* best effort */ }
     finishStep(powerStep, "Goal loop paused", false);
     const status = (e as { status?: number })?.status;
     const busy = status === 429 || (typeof status === "number" && status >= 500)
@@ -507,6 +513,10 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
   try {
     const skill = deriveLearnedSkill(input.task, text, [...changed]);
     saveLearnedSkill(skill);
+    recordLessonReuse(rsiLessonIds, "pass");
+    const rsi = deriveLesson(input.task, text, [...changed]);
+    learnLesson({ ...rsi, verified: true, source: "verified-run" });
+    appendBeastAudit({ kind: "rsi-learn", task: input.task, detail: `Lesson learned · reused ${rsiLessonIds.length}`, ok: true });
     appendBeastAudit({ kind: "goal-done", task: input.task, detail: changed.size ? `Changed: ${[...changed].join(", ")}` : "No files changed", ok: true });
     if (changed.size) {
       const content = `# ${skill.title}\n\nTrigger: ${skill.trigger}\n\nSteps:\n${skill.steps.map((x) => `- ${x}`).join("\n")}\n\nVerification:\n${skill.verification.map((x) => `- ${x}`).join("\n")}\n`;

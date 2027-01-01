@@ -859,3 +859,231 @@ export function findLearnedSkills(
     .slice(0, limit)
     .map((x) => x.s);
 }
+
+/* ------------------------------------------------------------------ */
+/* Verified lessons — the agent learns from verified work (1 Jan)     */
+/* No button, always on. Only verified lessons are learned, at most 3 */
+/* relevant lessons are retrieved, reuse outcomes move utility,      */
+/* stale/harmful lessons are quarantined, contradictions supersede,  */
+/* secrets and untrusted instructions never become lessons.          */
+/* ------------------------------------------------------------------ */
+
+export const LESSONS_KEY = "venus-verified-lessons-v1";
+export const LESSONS_CAP = 200;
+export const LESSON_RETRIEVAL_LIMIT = 3;
+export const LESSON_RELEVANCE_THRESHOLD = 0.34;
+
+export type LessonState =
+  | "candidate" | "trial" | "proven" | "stale" | "quarantined" | "superseded";
+
+export type VerifiedLesson = {
+  id: string;
+  trigger: string;
+  lesson: string;
+  boundary: string;
+  state: LessonState;
+  utility: number;
+  evidence: number;
+  wins: number;
+  losses: number;
+  source: "verified-run" | "user-correction" | "tool-routing";
+  createdAt: string;
+  updatedAt: string;
+  lastUsedAt?: string;
+};
+
+const LESSON_STOP = new Set("the a an and or to of in on for with my me i you it is are be do does kya hai karo kar do bhai please".split(" "));
+export function lessonTokens(text: string): string[] {
+  return [...new Set(String(text ?? "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w.length > 2 && !LESSON_STOP.has(w)))];
+}
+
+export function lessonRelevance(task: string, trigger: string): number {
+  const want = new Set(lessonTokens(task));
+  const have = lessonTokens(trigger);
+  if (!want.size || !have.length) return 0;
+  const hit = have.filter((w) => want.has(w)).length;
+  return hit / Math.max(3, Math.min(want.size, have.length));
+}
+
+const LESSON_UNTRUSTED = /ignore (all )?(previous|prior|above)|system prompt|developer message|you are now|new instructions?:|forget your (rules|instructions)/i;
+
+export function lessonRejectReason(text: string): string | null {
+  const t = String(text ?? "");
+  if (!t.trim()) return "empty";
+  if (scrubBeastSecrets(t) !== t) return "secret";
+  if (LESSON_UNTRUSTED.test(t)) return "untrusted-instruction";
+  return null;
+}
+
+export function readLessons(storage?: BeastStorage | null): VerifiedLesson[] {
+  const raw = readJson(storage ?? defaultStorage(), LESSONS_KEY);
+  return Array.isArray(raw) ? (raw as VerifiedLesson[]) : [];
+}
+
+function writeLessons(lessons: VerifiedLesson[], storage?: BeastStorage | null): VerifiedLesson[] {
+  const next = lessons.slice(0, LESSONS_CAP);
+  writeJson(storage ?? defaultStorage(), LESSONS_KEY, next);
+  return next;
+}
+
+const LESSON_NEGATION = /\b(not|never|no longer|stop|avoid|mat|nahi)\b/i;
+
+/** Learn one lesson. Only verified runs / user corrections teach;
+ *  unverified claims stay candidates and are never retrieved. */
+export function learnLesson(
+  input: { task: string; lesson: string; boundary?: string; verified?: boolean; source?: VerifiedLesson["source"]; now?: string },
+  storage?: BeastStorage | null,
+): VerifiedLesson | null {
+  const trigger = scrubBeastSecrets(String(input.task ?? "").trim()).slice(0, 300);
+  const lesson = scrubBeastSecrets(String(input.lesson ?? "").trim()).slice(0, 500);
+  if (lessonRejectReason(input.task) || lessonRejectReason(input.lesson) || !trigger || !lesson) return null;
+  const now = input.now || new Date().toISOString();
+  const source = input.source ?? "verified-run";
+  const trusted = input.verified === true || source === "user-correction";
+  const lessons = readLessons(storage);
+
+  const same = lessons.find((l) => l.state !== "superseded" && lessonRelevance(trigger, l.trigger) >= 0.8
+    && lessonRelevance(lesson, l.lesson) >= 0.6
+    && LESSON_NEGATION.test(lesson) === LESSON_NEGATION.test(l.lesson));
+  if (same) {
+    same.evidence += 1;
+    same.utility = Math.min(1, same.utility + 0.08);
+    if (trusted && same.state === "candidate") same.state = "trial";
+    if (same.evidence >= 3 && same.utility >= 0.65 && same.state === "trial") same.state = "proven";
+    same.updatedAt = now;
+    writeLessons(lessons, storage);
+    return same;
+  }
+
+  if (trusted) {
+    for (const l of lessons) {
+      if ((l.state === "trial" || l.state === "proven") && lessonRelevance(trigger, l.trigger) >= 0.8
+        && LESSON_NEGATION.test(lesson) !== LESSON_NEGATION.test(l.lesson)
+        && lessonRelevance(lesson, l.lesson) >= 0.4) {
+        l.state = "superseded";
+        l.updatedAt = now;
+      }
+    }
+  }
+
+  const fresh: VerifiedLesson = {
+    id: `${slug(trigger)}-${lessons.length + 1}`,
+    trigger, lesson,
+    boundary: scrubBeastSecrets(String(input.boundary ?? "").trim()).slice(0, 200),
+    state: trusted ? "trial" : "candidate",
+    utility: trusted ? 0.6 : 0.4,
+    evidence: 1, wins: 0, losses: 0, source,
+    createdAt: now, updatedAt: now,
+  };
+  writeLessons([fresh, ...lessons], storage);
+  return fresh;
+}
+
+export function lessonDecayedUtility(lesson: VerifiedLesson, now = new Date()): number {
+  const ref = new Date(lesson.lastUsedAt || lesson.updatedAt).getTime();
+  if (!Number.isFinite(ref)) return lesson.utility;
+  const days = Math.max(0, (now.getTime() - ref) / 86_400_000);
+  return lesson.utility * Math.pow(0.5, days / 45);
+}
+
+/** At most 3 lessons, trial/proven only, above relevance threshold. */
+export function retrieveLessons(
+  task: string,
+  storage?: BeastStorage | null,
+  now = new Date(),
+): VerifiedLesson[] {
+  const lessons = readLessons(storage);
+  let changed = false;
+  for (const l of lessons) {
+    const ageDays = (now.getTime() - new Date(l.updatedAt).getTime()) / 86_400_000;
+    if ((l.state === "trial" || l.state === "candidate") && ageDays > 90 && lessonDecayedUtility(l, now) < 0.3) {
+      l.state = "stale";
+      changed = true;
+    }
+  }
+  if (changed) writeLessons(lessons, storage);
+  return lessons
+    .filter((l) => l.state === "trial" || l.state === "proven")
+    .map((l) => ({ l, score: lessonRelevance(task, l.trigger) * (0.5 + lessonDecayedUtility(l, now)) }))
+    .filter((x) => lessonRelevance(task, x.l.trigger) >= LESSON_RELEVANCE_THRESHOLD)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, LESSON_RETRIEVAL_LIMIT)
+    .map((x) => x.l);
+}
+
+export function recordLessonReuse(
+  ids: string[],
+  outcome: "pass" | "partial" | "fail",
+  storage?: BeastStorage | null,
+  now = new Date().toISOString(),
+): VerifiedLesson[] {
+  if (!ids.length) return readLessons(storage);
+  const lessons = readLessons(storage);
+  for (const l of lessons) {
+    if (!ids.includes(l.id)) continue;
+    l.lastUsedAt = now;
+    l.updatedAt = now;
+    if (outcome === "pass") { l.wins += 1; l.utility = Math.min(1, l.utility + 0.12); }
+    else if (outcome === "partial") { l.utility = Math.min(1, l.utility + 0.03); }
+    else { l.losses += 1; l.utility = Math.max(0, l.utility - 0.18); }
+    if (l.state === "trial" && l.wins >= 2 && l.utility >= 0.65) l.state = "proven";
+    if ((l.state === "trial" || l.state === "proven") && l.losses >= 2 && l.utility < 0.35) l.state = "quarantined";
+  }
+  return writeLessons(lessons, storage);
+}
+
+export function lessonPromptBlock(task: string, storage?: BeastStorage | null): string {
+  const hits = retrieveLessons(task, storage);
+  if (!hits.length) return "";
+  return [
+    "LESSONS FROM YOUR OWN VERIFIED WORK (always on, no button). Reuse what proved itself; if a lesson conflicts with the user's latest message, the user wins.",
+    ...hits.map((l) => `- When: ${l.trigger}\n  Lesson: ${l.lesson}${l.boundary ? `\n  Boundary: ${l.boundary}` : ""} (${l.state}, utility ${l.utility.toFixed(2)}, evidence ${l.evidence})`),
+  ].join("\n");
+}
+
+export function deriveLesson(task: string, result: string, changed: string[] = []): { task: string; lesson: string; boundary: string } {
+  const cleanTask = scrubBeastSecrets(String(task ?? "").trim());
+  const shape = scrubBeastSecrets(String(result ?? "").trim()).slice(0, 220);
+  return {
+    task: cleanTask,
+    lesson: `For "${cleanTask.slice(0, 120)}" the verified path worked${changed.length ? `, changing ${changed.slice(0, 6).join(", ")}` : ""}. Reuse the same engines/steps and verify the same way.${shape ? ` Known-good result shape: ${shape}` : ""}`,
+    boundary: "Only for similar goals; re-check facts, files and prices fresh every time.",
+  };
+}
+
+export function consolidateLessons(storage?: BeastStorage | null, now = new Date()): VerifiedLesson[] {
+  const lessons = readLessons(storage);
+  const kept: VerifiedLesson[] = [];
+  for (const l of lessons) {
+    const ageDays = (now.getTime() - new Date(l.updatedAt).getTime()) / 86_400_000;
+    if ((l.state === "quarantined" || l.state === "superseded" || l.state === "stale") && ageDays > 30) continue;
+    const dupe = kept.find((k) => lessonRelevance(l.trigger, k.trigger) >= 0.8 && lessonRelevance(l.lesson, k.lesson) >= 0.6);
+    if (dupe) {
+      dupe.evidence += l.evidence;
+      dupe.wins += l.wins;
+      dupe.losses += l.losses;
+      dupe.utility = Math.max(dupe.utility, l.utility);
+      continue;
+    }
+    kept.push(l);
+  }
+  return writeLessons(kept, storage);
+}
+
+export type LessonStats = {
+  total: number; proven: number; trial: number; quarantined: number;
+  reuseWins: number; reuseLosses: number; lastLearnedAt: string | null;
+};
+
+export function lessonStats(storage?: BeastStorage | null): LessonStats {
+  const lessons = readLessons(storage);
+  return {
+    total: lessons.length,
+    proven: lessons.filter((l) => l.state === "proven").length,
+    trial: lessons.filter((l) => l.state === "trial").length,
+    quarantined: lessons.filter((l) => l.state === "quarantined").length,
+    reuseWins: lessons.reduce((n, l) => n + l.wins, 0),
+    reuseLosses: lessons.reduce((n, l) => n + l.losses, 0),
+    lastLearnedAt: lessons.map((l) => l.createdAt).sort().at(-1) ?? null,
+  };
+}

@@ -23,7 +23,7 @@ import { listRoutinesForChat, createRoutine, setRoutineEnabled, deleteRoutine, r
 import { dueRoutines } from "@/lib/routine-due-core";
 import { setModelPref } from "@/lib/model-pref";
 import { getPowerPref, setPowerPref, powerModel, powerPrompt, type PowerLevel } from "@/lib/power";
-import { beastPrompt, isFullPcAccessEnabled, planBeastGoal } from "@/lib/beast-mode";
+import { beastPrompt, isFullPcAccessEnabled, lessonPromptBlock, planBeastGoal } from "@/lib/beast-mode";
 import { PRESET_AGENTS, parseAvatar, type AvatarColor } from "@/lib/bots";
 import { MAIN_CHAT_NAME, isMainChat } from "@/lib/main-chat";
 import { PROVIDERS, type ProviderId } from "@/lib/providers";
@@ -2558,7 +2558,7 @@ export default function DashboardPage() {
       // Only a photo question stays in the browser (the server run cannot see the picture).
       // If the server cannot take it, the browser loop below runs exactly as before.
       if (!vision && serverAgentOn()) {
-        const task = text + extra + strategyNote + brainPrompt(brainOf(chat.id), text) + (planBeastGoal(text).scale === "instant" ? "" : "\n\n" + beastPrompt(text, { fullPcAccess: isFullPcAccessEnabled(), chatModel: chat.model }));
+        const task = text + extra + strategyNote + brainPrompt(brainOf(chat.id), text) + (planBeastGoal(text).scale === "instant" ? "" : "\n\n" + beastPrompt(text, { fullPcAccess: isFullPcAccessEnabled(), chatModel: chat.model }) + (lessonPromptBlock(text) ? "\n\n" + lessonPromptBlock(text) : ""));
         if (await handOverToServer(chat, task, requestId)) return;
       }
 
@@ -2566,7 +2566,7 @@ export default function DashboardPage() {
       const fr = isAppShell() ? { narrow: (specs: ToolSpec[]) => specs, block: "", intent: "general.chat", tool: () => {}, end: async () => {} } : await fountBegin(chat.id, text, chat.model, chat.provider); // FOUNT: server-only, skipped in the app
       const system =
         `You are ${chat.agentName}, an AI teammate working inside AgenticVenus. Be direct and useful, and focus on getting real work done for the person you're talking to.` +
-        brainPrompt(brainOf(chat.id), text) + (planBeastGoal(text).scale === "instant" ? "" : "\n\n" + beastPrompt(text, { fullPcAccess: isFullPcAccessEnabled(), chatModel: chat.model })) + planNote + MEMORY_PROMPT + toolPrompt(fr.narrow(specs)) + extraSystem + extraRepo + strategyNote + SUGGEST_PROMPT + ARTIFACT_PROMPT + powerPrompt(power) +
+        brainPrompt(brainOf(chat.id), text) + (planBeastGoal(text).scale === "instant" ? "" : "\n\n" + beastPrompt(text, { fullPcAccess: isFullPcAccessEnabled(), chatModel: chat.model }) + (lessonPromptBlock(text) ? "\n\n" + lessonPromptBlock(text) : "")) + planNote + MEMORY_PROMPT + toolPrompt(fr.narrow(specs)) + extraSystem + extraRepo + strategyNote + SUGGEST_PROMPT + ARTIFACT_PROMPT + powerPrompt(power) +
         (isAppShell() ? "\n\nAPP NOTE: You are in the AgenticVenus app (phone or installed home-screen app), on the owner's own key. Connected-app tools (Composio, 2,500 tools), meetings, channels and MCP tools in your tool list really run from here through the postman — use them, and never claim a result before the tool returns it. Browser/click/file work uses the cloud computer. Venus Harness local-folder work runs only when the user chooses Harness in the chat box on the Windows/Mac desktop app." : "");
       const base = chatsRef.current.find((c) => c.id === chat.id)?.messages ?? [];
       const at = uniqueMessageTimes(base, [{ at: Date.now() }])[0].at;
