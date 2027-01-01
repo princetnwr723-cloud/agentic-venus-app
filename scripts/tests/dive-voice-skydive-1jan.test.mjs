@@ -7,9 +7,9 @@ const dive = require("../../desktop/lib/venus-dive.js");
 const engine = require("../../desktop/lib/opencode-engine.js");
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
 
-test("version is 1.0.41 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1.0.41"/);
-  assert.match(read("lib/build-version.ts"), /1\.0\.41/);
+test("version is 1.0.43 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1.0.43"/);
+  assert.match(read("lib/build-version.ts"), /1\.0\.43/);
 });
 test("stuck reply annotation raw JSON kabhi nahi", () => {
   const p = dive.parseActions({ status: "stuck", annotation: '{"title":"x","steps":[]}' });

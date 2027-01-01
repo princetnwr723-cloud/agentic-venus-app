@@ -65,6 +65,7 @@ or finish:
 {"type":"final","text":"What changed, tests run, and anything left for the user."}
 
 Available tools:
+- system_info {}             // whole-PC/system report in ONE call: OS, CPU, memory, disk, uptime
 - workspace_info {}
 - list_files {pattern?, limit?}
 - search_text {query, pattern?, caseSensitive?}
@@ -87,6 +88,7 @@ Available tools:
 - checkpoint_restore {}      // undo files changed by this harness run
 
 Rules:
+- For a system / PC / computer check or report, call system_info FIRST and finish with a clear report from that one result. Never list or search the whole home folder for a system report.
 - Inspect before editing. Search first, read only the needed files/ranges.
 - Follow AGENTS.md / CLAUDE.md and project skills when relevant.
 - Make the smallest correct change. Preserve existing design and behaviour.
@@ -121,6 +123,7 @@ function stepLabel(tool: string, args: Record<string, unknown>): string {
   const path = typeof args.path === "string" ? args.path : "";
   const command = typeof args.command === "string" ? args.command : "";
   switch (tool) {
+    case "system_info": return "Checking your system";
     case "workspace_info": return "Exploring workspace";
     case "list_files": return "Listing files";
     case "search_text": return `Searching for “${String(args.query ?? "")}”`;
@@ -143,6 +146,21 @@ function stepLabel(tool: string, args: Record<string, unknown>): string {
     case "checkpoint_restore": return "Restoring checkpoint";
     default: return tool.replace(/_/g, " ");
   }
+}
+
+/**
+ * Simple read-only task (Prince, 1 Jan): "check my complete system" jaisa
+ * chhota command pehle planning pass (12 step, read-only, run_command
+ * band) phir dobara work loop se guzarta tha — double model call, reply
+ * minutes late ya atka hua. Aise task seedha work loop me jayenge.
+ * Coding/build/edit wale bade task par plan pehle waisa hi rahega.
+ */
+export function isSimpleHarnessTask(task: string): boolean {
+  const t = String(task ?? "").trim().toLowerCase();
+  if (!t || t.length > 180) return false;
+  if (/\b(build|create|make|edit|fix|change|update|delete|remove|install|write|refactor|implement|add|website|web ?site|app|code|script|file|folder|commit|push|deploy|publish|download|upload|banao|bana do|theek karo|badlo|hatao|likho)\b/.test(t))
+    return false;
+  return /\b(check|report|list|show|tell|what|how|status|system|pc|computer|laptop|disk|memory|ram|cpu|storage|uptime|version|batao|bata|dekho|dikhao|kitna|kitni|kya|kaise)\b/.test(t);
 }
 
 export type RunHarnessInput = {
@@ -223,6 +241,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
       { role: "user", content: task },
     ];
 
+    let jsonRepairs = 0;
     for (let i = 0; i < opts.maxSteps; i++) {
       if (input.signal?.aborted) throw new Error("Venus Harness stopped.");
       // Long task, exact chat model (Prince, 31 Dec night): a busy spell
@@ -256,7 +275,10 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
           messages,
           attempts: 9,
           retryDelayMs: 2_000,
-          timeoutMs: 180_000,
+          // Prince (1 Jan): ek hung call 180s tak Thinking dikhata tha,
+          // reply aata hi nahi tha. 75s me call fail/retry hoga, runbar
+          // par wajah dikhegi — minutes ka andhera wait nahi.
+          timeoutMs: 75_000,
           jsonMode: true,
           messagesForAttempt: shrinkForAttempt,
           onRetry: ({ attempt }) => {
@@ -271,6 +293,12 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
       }
       const parsed = parseModelJson(raw);
       if (!parsed) {
+        // Reply guarantee (Prince, 1 Jan): model JSON ki jagah seedha
+        // jawab de raha ho to use phenko mat. Do repair ke baad wahi
+        // jawab final reply banega — Thinking atka nahi rahega.
+        jsonRepairs++;
+        if (jsonRepairs > 2 && raw.trim().length > 20 && !raw.trim().startsWith("{"))
+          return raw.trim().slice(0, 12_000);
         messages.push({ role: "assistant", content: raw.slice(0, 4000) });
         messages.push({ role: "user", content: "Reply again with exactly one JSON object: a tool call or a final answer. No markdown." });
         continue;
@@ -347,6 +375,29 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
     }
     return "Venus Harness reached its step limit for this run. The work so far is in the folder; give the next instruction to continue.";
   };
+
+  // Prince (1 Jan): chhota read-only command ("check my complete
+  // system") planning pass skip karke seedha kaam karega — reply turant.
+  // Bade coding task par plan pehle waisa hi rahega (neeche).
+  if (isSimpleHarnessTask(input.task)) {
+    const checkStep = emit("Checking the work", "working");
+    try {
+      const text = await runLoop(
+        `${input.task}\n\nDo this directly and finish with a clear, complete reply. For a system/PC report call system_info once and report from it — do not list or search the whole home folder. Ordinary steps run without asking; only very important steps ask first.`,
+        { readOnly: false, maxSteps: 24 },
+      );
+      finishStep(checkStep, "Checked the work", true);
+      return { text, changed: [...changed] };
+    } catch (e) {
+      finishStep(checkStep, "Checking the work", false);
+      const status = (e as { status?: number })?.status;
+      const busy = status === 429 || (typeof status === "number" && status >= 500)
+        || /having trouble|limiting requests|No internet connection/.test(e instanceof Error ? e.message : "");
+      if (busy && !input.signal?.aborted)
+        throw new Error("The model stayed busy even after repeated retries, so I paused here. Say continue and I will run the same check again.");
+      throw e;
+    }
+  }
 
   // Prince, 31 Dec: no Plan/Auto/Manual choice for the person. The agent
   // first plans (read-only) and shows the plan in chat. Prince, 31 Dec

@@ -27,7 +27,7 @@ const SECRET_BASENAMES = new Set([
 const READ_TOOLS = new Set([
   "list_files", "search_text", "read_file", "git_status", "git_diff",
   "memory_list", "memory_read", "skill_list", "skill_read", "agent_list",
-  "agent_read", "workspace_info",
+  "agent_read", "workspace_info", "system_info",
 ]);
 const WRITE_TOOLS = new Set([
   "write_file", "edit_file", "apply_patch", "delete_file", "memory_write",
@@ -520,6 +520,47 @@ class VenusHarness {
     const rp = (rel, opts = {}) => this.resolvePath(root, rel, { ...opts, scope });
     switch (name) {
       case "workspace_info": return this.info(chatId);
+      case "system_info": {
+        // Prince (1 Jan): "check my complete system" atka raha — model
+        // poora home folder list/search karke report banane ki koshish
+        // karta tha. Ek native read-only call me poori system report ka
+        // data mil jata hai, reply turant aata hai. Koi secret nahi.
+        const gb = (n) => Math.round((Number(n) / 1e9) * 10) / 10;
+        const cpus = os.cpus() || [];
+        let disk = null;
+        try {
+          const st = fs.statfsSync(root);
+          disk = {
+            totalGB: gb(st.blocks * st.bsize),
+            freeGB: gb(st.bavail * st.bsize),
+          };
+        } catch { /* disk stats optional */ }
+        let homeEntries = null;
+        try { homeEntries = fs.readdirSync(root).length; } catch { /* optional */ }
+        return {
+          ok: true,
+          system: {
+            platform: os.platform(),
+            osRelease: os.release(),
+            arch: os.arch(),
+            hostname: os.hostname(),
+            cpu: cpus[0]?.model?.trim() || "unknown",
+            cpuCores: cpus.length,
+            totalMemoryGB: gb(os.totalmem()),
+            freeMemoryGB: gb(os.freemem()),
+            usedMemoryPercent: os.totalmem()
+              ? Math.round((1 - os.freemem() / os.totalmem()) * 100) : null,
+            uptimeHours: Math.round((os.uptime() / 3600) * 10) / 10,
+            loadAverage: (os.loadavg() || []).map((n) => Math.round(n * 100) / 100),
+            disk,
+            homeFolder: root,
+            homeEntries,
+            scope,
+            node: process.versions.node,
+            electron: process.versions.electron || null,
+          },
+        };
+      }
       case "list_files": {
         const pattern = globToRegExp(input.pattern || "**/*");
         const files = this.walk(root, { max: MAX_SEARCH_FILES })

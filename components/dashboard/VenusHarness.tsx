@@ -167,13 +167,17 @@ export function submitHarnessTask(chatId: string, rawTask: string): boolean {
   // Prince (31 Dec night): folder -> whole PC (or back) just by saying it
   // in chat — "abb poore PC par kaam karo", "use my whole PC", "wapas
   // folder me kaam karo". No buttons, no question again.
-  if (s.stage !== "running" && /\b(whole|complete|full|entire|poore|pura|pure)\s*(pc|computer|laptop)\b/i.test(task)
+  // Prince (1 Jan): "check my complete pc and give me report" scope
+  // switch samajh liya gaya tha, asal task chala hi nahi. Scope badalna
+  // sirf tab, jab message sirf scope ki baat ho — koi asal kaam na ho.
+  const realTask = /\b(check|report|give|list|show|build|create|fix|make|find|search|delete|install|open|tell|batao|dekho|dikhao)\b/i.test(task);
+  if (s.stage !== "running" && !realTask && /\b(whole|complete|full|entire|poore|pura|pure)\s*(pc|computer|laptop)\b/i.test(task)
       && /\b(work|use|switch|change|kaam|karo|karna|chalo|jao|par|pe|me|mein)\b/i.test(task)
       && task.length < 90) {
     void chooseWholePc(chatId);
     return true;
   }
-  if (s.stage !== "running" && /\b(local folder|my folder|mere folder|folder me|folder mein|folder par|back to (the )?folder|wapas folder)\b/i.test(task)
+  if (s.stage !== "running" && !realTask && /\b(local folder|my folder|mere folder|folder me|folder mein|folder par|back to (the )?folder|wapas folder)\b/i.test(task)
       && /\b(work|use|switch|change|kaam|karo|karna|chalo|jao|back|wapas)\b/i.test(task)
       && task.length < 90) {
     if (s.workspace?.trusted && s.workspace.scope !== "pc") void choosePreviousHarnessFolder(chatId);
@@ -362,7 +366,13 @@ async function runTask(chatId: string, task: string) {
   const workspace = s.workspace;
   const controller = new AbortController();
   runtimeOf(chatId).abort = controller;
-  patch(chatId, { stage: "running", steps: [], result: "", changed: [], diff: "", note: "", approval: null });
+  // Runbar turant dikhe (Prince, 1 Jan): pehla step yahi se, taaki
+  // model ke pehle jawab tak khaali Thinking atka na lage.
+  patch(chatId, {
+    stage: "running",
+    steps: [{ id: "h-start", label: "Checking the work", status: "working", at: Date.now() }],
+    result: "", changed: [], diff: "", note: "", approval: null,
+  });
   try {
     const out = await runVenusHarness({
       chatId,
