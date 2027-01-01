@@ -565,9 +565,15 @@ function streamingPrep(text, doneKeys) {
 // Sirf tab complete maano jab HAR clause ek safe open/search ho; ek bhi
 // clause aur kaam maange ("open Chrome and check email") to null — model
 // wala loop chalega, prep pehle wala hissa khol chuka hoga.
-const FAST_FILLER = "(?:please|bhai|zara|now|quickly|jaldi|na)?";
+// Prince 1 Jan video: natural bolne ke tareeke ("bhai zara chrome khol do",
+ // "chrome browser kholo", "you tube kholo") instant plan se bahar girke
+ // model loop me ja rahe the — Working pill minutes atka. Filler abb kai
+ // shabd ho sakte hain, alias ke baad browser/app/website bhi chalega.
+const FAST_FILLER = "(?:(?:please|bhai|zara|now|quickly|jaldi|na|arre|ok|okay|hey|venus|dive)\\s+)*";
+const FAST_TAIL = "(?:\\s+(?:please|now|quickly|jaldi|karo|kar do|na|bhai))*";
 function fastClause(clause) {
-  const t = String(clause || "").trim().toLowerCase().replace(/[,!?;:"'()]/g, " ").replace(/\s+/g, " ").trim().replace(/\.+$/, "");
+  const t = String(clause || "").trim().toLowerCase().replace(/[,!?;:"'()]/g, " ").replace(/\s+/g, " ").trim().replace(/\.+$/, "")
+    .replace(/\byou tube\b/g, "youtube").replace(/\bwhats app\b/g, "whatsapp");
   if (!t || isStopCommand(t)) return null;
   if (/\b(password|passwd|otp|cvv|pin code|card number|secret key|one time code)\b/.test(t)) return null;
   if (/\b(don't|dont|do not|never)\s+(open|launch|start|search|go)\b/.test(t)) return null;
@@ -581,9 +587,12 @@ function fastClause(clause) {
     if (target.name === "whatsapp" && /\bwhatsapp web\b/.test(t)) continue;
     for (const alias of [...target.aliases].sort((a, b) => b.length - a.length)) {
       const a = escapeRegExp(alias);
-      const before = new RegExp(`^${FAST_FILLER}\\s*(?:${PREP_OPEN_BEFORE})\\s+(?:the\\s+|my\\s+)?${a}(?:\\s+(?:please|now|quickly|jaldi|karo|kar do|na))?$`);
-      const after = new RegExp(`^${FAST_FILLER}\\s*${a}(?:\\s+(?:ko|pe|par|me|mein))?\\s+(?:${PREP_OPEN_AFTER})(?:\\s+(?:please|now|quickly|jaldi|na))?$`);
-      if (before.test(t) || after.test(t)) {
+      const before = new RegExp(`^${FAST_FILLER}(?:${PREP_OPEN_BEFORE})\\s+(?:the\\s+|my\\s+)?${a}(?:\\s+(?:browser|app|website|site))?${FAST_TAIL}$`);
+      const after = new RegExp(`^${FAST_FILLER}${a}(?:\\s+(?:browser|app|website|site))?(?:\\s+(?:ko|pe|par|me|mein))?\\s+(?:${PREP_OPEN_AFTER})${FAST_TAIL}$`);
+      // Bare naam bhi command hai: "chrome" / "open chrome and youtube"
+      // ka dusra hissa — sirf known app/site, aur kuch nahi.
+      const bare = new RegExp(`^${FAST_FILLER}${a}(?:\\s+(?:browser|app|website|site))?${FAST_TAIL}$`);
+      if (before.test(t) || after.test(t) || bare.test(t)) {
         return {
           key: `${target.kind}:${String(target.label).toLowerCase()}`, kind: target.kind,
           label: target.label, status: `Opening ${target.label}…`,

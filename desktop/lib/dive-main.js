@@ -304,25 +304,35 @@ function createDive(deps = {}) {
   // Windows native speech (System.Speech): Electron ke webkitSpeechRecognition
   // ka koi backend nahi, isliye voice command kabhi final hota hi nahi tha.
   let voiceProc = null;
-  function stopNativeVoice() { if (voiceProc) { try { voiceProc.kill(); } catch { /* gone */ } voiceProc = null; } }
+  let voiceWanted = false;
+  function stopNativeVoice() { voiceWanted = false; if (voiceProc) { try { voiceProc.kill(); } catch { /* gone */ } voiceProc = null; } }
   function startNativeVoice() {
+    voiceWanted = true;
     if (voiceProc) return { ok: true, native: true };
     if (process.platform !== "win32") return { ok: false, error: "Native voice is Windows-only in this build." };
     const ps = [
+      "try {",
       "Add-Type -AssemblyName System.Speech;",
-      "$ci = $null; foreach ($n in @('en-IN','en-US')) { try { $ci = New-Object System.Globalization.CultureInfo($n); break } catch {} }",
-      "$rec = if ($ci) { New-Object System.Speech.Recognition.SpeechRecognitionEngine($ci) } else { New-Object System.Speech.Recognition.SpeechRecognitionEngine }",
+      // en-IN recognizer har PC par installed nahi hota: jo hai wahi chuno,
+      // warna engine banta hi nahi aur voice chup-chaap mar jata tha (1 Jan video).
+      "$installed = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers();",
+      "$info = $installed | Where-Object { $_.Culture.Name -eq 'en-IN' } | Select-Object -First 1;",
+      "if (-not $info) { $info = $installed | Where-Object { $_.Culture.Name -eq 'en-US' } | Select-Object -First 1 }",
+      "if (-not $info) { $info = $installed | Select-Object -First 1 }",
+      "if (-not $info) { [Console]::Out.WriteLine('ERROR\tNo Windows speech recognizer is installed. Type instead — it is just as fast.'); [Console]::Out.Flush(); exit 1 }",
+      "$rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine($info);",
       "$rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar));",
       "$rec.SetInputToDefaultAudioDevice();",
       "$rec.InitialSilenceTimeout = [TimeSpan]::FromSeconds(30);",
-      "$rec.BabbleTimeout = [TimeSpan]::FromSeconds(1);",
-      "$rec.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(450);",
-      "$rec.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(700);",
-      // Interim hypothesis bhi bhejo: bolte-bolte prep khul jayega, final ka wait nahi.
+      "$rec.BabbleTimeout = [TimeSpan]::FromSeconds(2);",
+      "$rec.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(600);",
+      "$rec.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(900);",
       "Register-ObjectEvent -InputObject $rec -EventName SpeechHypothesized -Action { if ($EventArgs.Result.Text) { [Console]::Out.WriteLine('INTERIM\t' + $EventArgs.Result.Text); [Console]::Out.Flush() } } | Out-Null;",
       "Register-ObjectEvent -InputObject $rec -EventName SpeechRecognized -Action { if ($EventArgs.Result.Text) { [Console]::Out.WriteLine('FINAL\t' + $EventArgs.Result.Text); [Console]::Out.Flush() } } | Out-Null;",
       "$rec.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple);",
+      "[Console]::Out.WriteLine('READY'); [Console]::Out.Flush();",
       "while ($true) { Start-Sleep -Milliseconds 200 }",
+      "} catch { [Console]::Out.WriteLine('ERROR\tWindows voice could not start. Type instead — it is just as fast.'); [Console]::Out.Flush(); exit 1 }",
     ].join(" ");
     try {
       voiceProc = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps], { windowsHide: true });
@@ -335,9 +345,17 @@ function createDive(deps = {}) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         if (line.startsWith("FINAL\t")) sendDive({ type: "voice", final: line.slice(6).trim() });
         else if (line.startsWith("INTERIM\t")) sendDive({ type: "voice", interim: line.slice(8).trim() });
+        else if (line.startsWith("ERROR\t")) sendDive({ type: "voiceError", text: line.slice(6).trim() });
       }
     });
-    voiceProc.on("exit", () => { voiceProc = null; });
+    const thisProc = voiceProc;
+    voiceProc.on("exit", () => {
+      if (voiceProc === thisProc) voiceProc = null;
+      // Overlay abhi khula hai aur voice mar gaya: Listening ke peeche
+      // chup mat raho, type card dikhao (1 Jan video jad).
+      if (voiceWanted && diveWin && !diveWin.isDestroyed() && diveWin.isVisible())
+        sendDive({ type: "voiceError", text: "Windows voice stopped. Type instead — it is just as fast, or reopen Venus Dive." });
+    });
     voiceProc.on("error", () => { voiceProc = null; sendDive({ type: "voiceError", text: "Windows voice could not start. Type instead — it is just as fast." }); });
     return { ok: true, native: true };
   }
@@ -735,7 +753,7 @@ function createDive(deps = {}) {
               const freeCtrl = new AbortController();
               dive.abortCtrl = freeCtrl;
               const fr = await Promise.race([
-                deps.freeDiveStep({ model, prompt, imageBase64: noImageMode ? null : got.frame.jpegBase64, timeoutMs: Math.min(profile.stepTimeoutMs, 50000), signal: freeCtrl.signal }),
+                deps.freeDiveStep({ model, prompt, imageBase64: noImageMode ? null : got.frame.jpegBase64, timeoutMs: Math.min(profile.stepTimeoutMs, 20000), signal: freeCtrl.signal }),
                 new Promise((_, reject) => freeCtrl.signal.addEventListener("abort", () => reject(Object.assign(new Error("redirected"), { name: "AbortError" })), { once: true })),
               ]).finally(() => { if (dive.abortCtrl === freeCtrl) dive.abortCtrl = null; });
               telemetry.noteLatency(Date.now() - sentAtFree);
@@ -795,7 +813,7 @@ function createDive(deps = {}) {
             const busy = err && err.code !== "FREE_FINAL" && (err.name === "AbortError" || err.code === "MODEL_BUSY"
               || [408, 429, 502, 503, 504].includes(Number(err.status))
               || /high demand|overloaded|rate.?limit|took too long/i.test(err.message || ""));
-            if ((networky || busy) && attempt < 3) {
+            if ((networky || busy) && attempt < (freeModel ? 1 : 3)) {
               sendDive({ type: "status", text: networky ? "Connection dropped — reconnecting…" : "Model busy — trying again…", state: "working" });
               await diveSleep([700, 1500, 3000][attempt] || 3000);
               continue;

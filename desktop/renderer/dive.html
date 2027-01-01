@@ -235,7 +235,9 @@ D.onEvent((ev) => {
     // Same agent from the chat: command auto-runs, summary returns to chat.
     showModel(ev.model);
     if (ev.provider) chatProvider = ev.provider;
-    setState("working");
+    // Command saath aaya ho tabhi Working; warna bolne ka wait = Listening.
+    if (ev.command && String(ev.command).trim()) { setRunning(true); setState("working"); }
+    else if (!running) setState("listening");
     if (!micLive) startMic();
   }
   else if (ev.type === "done") {

@@ -6,9 +6,9 @@ const require = createRequire(import.meta.url);
 const dive = require("../../desktop/lib/venus-dive.js");
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
 
-test("version is 1.0.41 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.41"/);
-  assert.match(read("lib/build-version.ts"), /1\.0\.41/);
+test("version is 1.0.42 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.42"/);
+  assert.match(read("lib/build-version.ts"), /1\.0\.42/);
 });
 test("bolte hi: open Chrome / YouTube bina model ke instant plan", () => {
   assert.equal(dive.fastDivePlan("open chrome").actions[0].name, "chrome");
@@ -45,6 +45,6 @@ test("windows voice interim + kam silence, prep bolte-bolte", () => {
   const src = read("desktop/lib/dive-main.js");
   assert.match(src, /SpeechHypothesized/);
   assert.match(src, /INTERIM/);
-  assert.match(src, /EndSilenceTimeout = \[TimeSpan\]::FromMilliseconds\(450\)/);
+  assert.match(src, /EndSilenceTimeout = \[TimeSpan\]::FromMilliseconds\(600\)/);
   assert.match(read("desktop/renderer/dive.html"), /ev\.interim/);
 });
