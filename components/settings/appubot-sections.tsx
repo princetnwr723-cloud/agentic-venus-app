@@ -197,7 +197,7 @@ export const DataSection = memo(function DataSection() {
               <Trash2 size={14} /> Clean up now
             </button>
           </div>
-          <p className="mt-1 text-[13px] text-muted">on this device. Your coworkers' own folders aren't counted.{cleaned ? ` ${cleaned}.` : ""}</p>
+          <p className="mt-1 text-[13px] text-muted">on this device. Your coworkers&apos; own folders aren&apos;t counted.{cleaned ? ` ${cleaned}.` : ""}</p>
           <div className="mt-3 h-[7px] overflow-hidden rounded-full bg-line/60">
             <div className="h-full rounded-full bg-[#2aa88c]" style={{ width: `${Math.min(100, Math.max(4, (mb ?? 40) / 10))}%` }} />
           </div>
@@ -276,7 +276,7 @@ export const BotsSection = memo(function BotsSection() {
     if (r?.ok) { setSt(r); toast("OpenCode ready — free models, no account needed."); }
     else toast(r?.error || "OpenCode could not install. Check your internet and try again.");
   };
-  const useFree = (model: string) => { setModelPref("opencodefree", model); toast(`Free model on: ${model}. New chats use it — no API key.`); };
+  const pickFree = (model: string) => { setModelPref("opencodefree", model); toast(`Free model on: ${model}. New chats use it — no API key.`); };
   const models = st?.models?.length ? st.models : OPENCODE_FREE_MODELS;
   const more = useMemo(() => MORE_AGENTS.filter(([n, d]) => `${n} ${d}`.toLowerCase().includes(q.trim().toLowerCase())), [q]);
   return (
@@ -339,7 +339,7 @@ export const BotsSection = memo(function BotsSection() {
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             {models.slice(0, 6).map((m) => (
-              <button key={m} type="button" onClick={() => useFree(m)}
+              <button key={m} type="button" onClick={() => pickFree(m)}
                 className="press rounded-full bg-panel px-3 py-1.5 text-[12.5px] font-medium text-ink ring-1 ring-line hover:ring-[#3fc9ae]/70">
                 {m} · free
               </button>

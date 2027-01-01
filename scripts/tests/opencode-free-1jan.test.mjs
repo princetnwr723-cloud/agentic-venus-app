@@ -106,7 +106,7 @@ test("first app open installs OpenCode automatically, bina click (Prince 1 Jan)"
   assert.doesNotMatch(engineSrc, /tap Install on OpenCode/);
 });
 
-test("version is 1.0.34 everywhere Prince looks", () => {
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.34"/);
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.34"/);
+test("version is 1.0.35 everywhere Prince looks", () => {
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.35"/);
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.35"/);
 });
