@@ -50,10 +50,38 @@ export function freeChatPrompt(messages: DirectMsg[], opts?: { toolJson?: boolea
     system,
     toolJson
       ? "You are the model inside AgenticVenus's tool loop. Follow the system instructions exactly and reply with exactly ONE JSON object, no markdown, no extra text."
-      : "You are chatting inside AgenticVenus. Answer the user's last message directly and helpfully. Do not edit files or run commands.",
+      : "You are chatting inside AgenticVenus. Answer the user's last message directly and helpfully. Do not edit files or run commands. You may use web search/fetch for current information (hotels, prices, news); when comparing options, answer with a clean markdown table (name, price, rating, best for) plus source links, and say clearly that the user will pay/book themselves. Never output raw JSON, tool logs or event data.",
     turns,
     "Assistant:",
   ].filter(Boolean).join("\n\n").slice(0, 110000);
+}
+
+/**
+ * Defence in depth (Prince 1 Jan photo): OpenCode NDJSON event lines
+ * ({"type":"step_start","sessionID":…}) are engine plumbing and must
+ * never reach chat as raw code, even if an older engine returns them.
+ * A Harness answer ({"type":"tool"}) has no sessionID/part and passes.
+ */
+export function cleanFreeReply(text: string): string {
+  const kept: string[] = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t) { kept.push(line); continue; }
+    let parsed: unknown;
+    try { parsed = JSON.parse(t); } catch { parsed = undefined; }
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const o = parsed as Record<string, unknown>;
+      const part = o.part as Record<string, unknown> | undefined;
+      if (o.sessionID || o.part || ["step_start", "step_finish", "step-start", "step-finish", "tool_use", "reasoning"].includes(String(o.type))) {
+        if (part?.type === "text" && typeof part.text === "string") kept.push(part.text);
+        continue;
+      }
+    } else if (/^\{\s*"(type|sessionID|part|timestamp)"/.test(t)) {
+      continue;
+    }
+    kept.push(line);
+  }
+  return kept.join("\n").trim();
 }
 
 export async function opencodeFreeChat(model: string, messages: DirectMsg[], opts?: FreeChatOpts): Promise<string> {
@@ -77,7 +105,9 @@ export async function opencodeFreeChat(model: string, messages: DirectMsg[], opt
       if (opts?.signal?.aborted) throw new Error("Stopped.");
       const msgs = opts?.messagesForAttempt ? opts.messagesForAttempt(attempt) : messages;
       const r = await b.opencodeChat(m, freeChatPrompt(msgs, { toolJson: opts?.toolJson })).catch(() => null);
-      if (r?.ok && r.text?.trim()) return r.text.trim();
+      // Event-dump-only replies clean to empty → fall through to the next
+      // free model instead of showing raw code in chat (Prince 1 Jan).
+      if (r?.ok && r.text?.trim() && cleanFreeReply(r.text)) return cleanFreeReply(r.text);
       lastError = r?.error || lastError;
       if (/limit is used up/i.test(lastError)) break;
       if (attempt < attempts - 1) {

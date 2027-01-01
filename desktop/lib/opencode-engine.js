@@ -140,23 +140,46 @@ function textOfEvent(o) {
 function errorOfOutput(stdout) {
   for (const line of String(stdout || "").split(/\r?\n/)) {
     try { const o = JSON.parse(line.trim());
-      const e = o && (o.error || o.part?.error || o.properties?.error);
+      const e = o && (o.error || o.part?.error || o.part?.state?.error || o.properties?.error);
       if (e) return typeof e === "string" ? e : String(e.message || e.data?.message || JSON.stringify(e));
       if (o && o.type === "error" && o.message) return String(o.message);
     } catch { /* not json */ }
   }
   return "";
 }
+/** One NDJSON event object from `opencode run --format json` — never chat text. */
+function isEventObject(o) {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return false;
+  if (o.sessionID || o.part || o.properties?.part) return true;
+  // NB: bare {"type":"tool"} is a Harness answer, not an event — keep it.
+  return ["step_start", "step_finish", "step-start", "step-finish", "tool_use", "reasoning"].includes(o.type);
+}
 function parseRunOutput(stdout) {
   let text = "";
+  const plain = [];
   for (const line of String(stdout || "").split(/\r?\n/)) {
     const t = line.trim();
     if (!t) continue;
-    try { text += textOfEvent(JSON.parse(t)); } catch { /* plain line, handled below */ }
+    let parsed;
+    try { parsed = JSON.parse(t); } catch { parsed = undefined; }
+    if (parsed !== undefined) {
+      // Event lines (step_start / tool_use / …) are engine plumbing.
+      // Prince 1 Jan photo: a hotel search whose websearch tool was
+      // cancelled produced NO text part, and the old plain fallback
+      // dumped the whole NDJSON event stream into chat as raw code.
+      // Events are never a reply; a harness JSON answer ({"type":"tool"})
+      // has no sessionID/part, so it still passes through below.
+      if (isEventObject(parsed)) { text += textOfEvent(parsed); continue; }
+      plain.push(t);
+      continue;
+    }
+    // Unparseable fragment that still looks like an event dump: drop it.
+    if (/^\{\s*"(type|sessionID|part|timestamp)"/.test(t)) continue;
+    plain.push(line);
   }
   if (text.trim()) return text.trim();
   // Plain (non-JSON) output fallback: drop obvious log lines.
-  return String(stdout || "").split(/\r?\n/).filter((l) => l.trim() && !/^\s*(>|info|warn|error)\b/i.test(l)).join("\n").trim();
+  return plain.filter((l) => l.trim() && !/^\s*(>|info|warn|error)\b/i.test(l)).join("\n").trim();
 }
 
 function friendlyError(raw) {
@@ -169,6 +192,8 @@ function friendlyError(raw) {
     return "That free model is not available any more. Pick another free model, or add your own API key in Settings.";
   if (/network|fetch failed|ECONN|ENOTFOUND|timed? ?out/i.test(s))
     return "Could not reach the free model. Check your internet and try again.";
+  if (/search cancelled|tool.*cancel|permission.*denied|denied.*permission/i.test(s))
+    return "That search could not finish on this free model. Try again, or add your own API key in Settings.";
   return "The free model could not answer right now. Try again, or add your own API key in Settings.";
 }
 
@@ -195,7 +220,11 @@ function chat(userData, { model, prompt, imagePath, timeoutMs, variant, signal }
     if (imagePath && fs.existsSync(imagePath)) args.push("--file", imagePath);
     const child = spawn(bin, args, {
       cwd: work, windowsHide: true,
-      env: { ...process.env, OPENCODE_PERMISSION: JSON.stringify({ edit: "deny", bash: "deny", external_directory: "deny", webfetch: "deny", websearch: "deny" }) },
+      // Read-only web is allowed: hotel/news/price compare on a free model
+      // needs search (Prince 1 Jan task 4 — websearch was denied, the tool
+      // cancelled, and no answer ever came). Files/commands stay denied;
+      // local work goes through Venus Harness, not the chat engine.
+      env: { ...process.env, OPENCODE_PERMISSION: JSON.stringify({ edit: "deny", bash: "deny", external_directory: "deny", webfetch: "allow", websearch: "allow" }) },
     });
     let out = "", err = "";
     const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, Math.max(15000, Math.min(240000, Number(timeoutMs) || 240000)));
@@ -220,4 +249,4 @@ function chat(userData, { model, prompt, imagePath, timeoutMs, variant, signal }
   });
 }
 
-module.exports = { PINNED_VERSION, FREE_MODELS, assetFor, downloadUrl, engineDir, findInstalled, status, install, liveModels, chat, parseRunOutput, textOfEvent, friendlyError, errorOfOutput };
+module.exports = { PINNED_VERSION, FREE_MODELS, assetFor, downloadUrl, engineDir, findInstalled, status, install, liveModels, chat, parseRunOutput, textOfEvent, friendlyError, errorOfOutput, isEventObject };
