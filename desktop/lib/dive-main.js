@@ -14,7 +14,7 @@
 // Everything else (overlay pill, live capture loop, frame-diff, prep,
 // safety gate, confirm card, executor) is the original engine unchanged.
 const path = require("path");
-const { execFile } = require("child_process");
+const { execFile, spawn } = require("child_process");
 const diveCore = require("./venus-dive");
 const { createExecutor, validateOpenTarget } = require("./dive-executor");
 
@@ -291,7 +291,42 @@ function createDive(deps = {}) {
     dive.prepGeneration += 1; // interim prep still queued belongs to the finished utterance
     return fresh;
   }
+  // Windows native speech (System.Speech): Electron ke webkitSpeechRecognition
+  // ka koi backend nahi, isliye voice command kabhi final hota hi nahi tha.
+  let voiceProc = null;
+  function stopNativeVoice() { if (voiceProc) { try { voiceProc.kill(); } catch { /* gone */ } voiceProc = null; } }
+  function startNativeVoice() {
+    if (voiceProc) return { ok: true, native: true };
+    if (process.platform !== "win32") return { ok: false, error: "Native voice is Windows-only in this build." };
+    const ps = [
+      "Add-Type -AssemblyName System.Speech;",
+      "$ci = $null; foreach ($n in @('en-IN','en-US')) { try { $ci = New-Object System.Globalization.CultureInfo($n); break } catch {} }",
+      "$rec = if ($ci) { New-Object System.Speech.Recognition.SpeechRecognitionEngine($ci) } else { New-Object System.Speech.Recognition.SpeechRecognitionEngine }",
+      "$rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar));",
+      "$rec.SetInputToDefaultAudioDevice();",
+      "$rec.InitialSilenceTimeout = [TimeSpan]::FromSeconds(30);",
+      "$rec.BabbleTimeout = [TimeSpan]::FromSeconds(2);",
+      "$rec.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(900);",
+      "while ($true) { try { $r = $rec.Recognize(); if ($r -and $r.Text) { [Console]::Out.WriteLine('FINAL\t' + $r.Text); [Console]::Out.Flush() } } catch { Start-Sleep -Milliseconds 400 } }",
+    ].join(" ");
+    try {
+      voiceProc = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps], { windowsHide: true });
+    } catch { return { ok: false, error: "Windows voice could not start. Type instead." }; }
+    let buf = "";
+    voiceProc.stdout.on("data", (c) => {
+      buf += c;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (line.startsWith("FINAL\t")) sendDive({ type: "voice", final: line.slice(6).trim() });
+      }
+    });
+    voiceProc.on("exit", () => { voiceProc = null; });
+    voiceProc.on("error", () => { voiceProc = null; sendDive({ type: "voiceError", text: "Windows voice could not start. Type instead — it is just as fast." }); });
+    return { ok: true, native: true };
+  }
   function closeDive() {
+    stopNativeVoice();
     stopDive();
     if (diveWin && !diveWin.isDestroyed()) diveWin.close();
   }
@@ -355,9 +390,14 @@ function createDive(deps = {}) {
         } else if (process.platform === "win32") {
           const ps = [
             'Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes;',
-            '$root = [System.Windows.Automation.AutomationElement]::RootElement;',
+            '$root = [System.Windows.Automation.AutomationElement]::FocusedElement;',
+            'while ($root -and $root.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window) { $root = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($root) }',
+            'if (-not $root) { $root = [System.Windows.Automation.AutomationElement]::RootElement }',
             '$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::IsControlElementProperty, $true);',
-            'foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)) {',
+            '$n = 0;',
+            'foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {',
+            '  $n++; if ($n -gt 400) { break }',
+            '  if ($e.Current.IsOffscreen) { continue }',
             '  $r = $e.Current.BoundingRectangle;',
             '  if ($e.Current.Name) { "{0}`t{1}`t{2}`t{3}" -f $e.Current.Name, [int]($r.X + $r.Width/2), [int]($r.Y + $r.Height/2), $e.Current.ControlType.ProgrammaticName }',
             '}',
@@ -437,6 +477,9 @@ function createDive(deps = {}) {
       actions: ["prep:already opened " + e.label + " while the user was speaking — do not repeat it; follow the final command if it asks for something else"],
     }));
     const pipeline = diveCore.createFramePipeline(profile);
+    // Skydive jaisa: ek kharab reply = dive khatm nahi. Repair retry +
+    // image reject ho to elements-only mode (free vision gateway jad, 1 Jan).
+    let repairTries = 0, repairNote = null, noImageMode = false;
     const telemetry = diveCore.createTelemetry();
     if (prep.length) telemetry.notePrep(prep[prep.length - 1].latencyMs);
     let latestFrame = null;      // newest captured frame (jpeg + sample), replaced continuously
@@ -558,11 +601,20 @@ function createDive(deps = {}) {
                 agentName: (dive.inChat || dive.lastInChat) ? (dive.inChat || dive.lastInChat).agentName : null,
                 elements: await collectElementMap(display).catch(() => []),
                 screen: { width: display.size.width, height: display.size.height },
+                noImage: noImageMode, repair: repairNote,
               });
-              const fr = await deps.freeDiveStep({ model, prompt, imageBase64: got.frame.jpegBase64, timeoutMs: profile.stepTimeoutMs });
+              const fr = await deps.freeDiveStep({ model, prompt, imageBase64: noImageMode ? null : got.frame.jpegBase64, timeoutMs: Math.min(profile.stepTimeoutMs, 50000) });
               telemetry.noteLatency(Date.now() - sentAtFree);
               if (!fr || !fr.ok) {
                 const msg = (fr && fr.error) || "The free model could not answer right now. Try again.";
+                // Free gateway image reject karta hai (research: opencode
+                // issue, vision advertised par upstream mana) — dive maro
+                // mat, elements-only mode me wahi model chalao.
+                if (!noImageMode && /cannot see the screen/i.test(msg)) {
+                  noImageMode = true;
+                  sendDive({ type: "status", text: "Working from the screen elements…", state: "working" });
+                  continue;
+                }
                 throw Object.assign(new Error(msg), {
                   code: /limit is used up|cannot see the screen|not available any more/i.test(msg) ? "FREE_FINAL" : "MODEL_BUSY",
                 });
@@ -627,7 +679,17 @@ function createDive(deps = {}) {
         const parsed = diveCore.parseActions(reply);
         if (parsed.done) { sendDive({ type: "done", text: parsed.summary || parsed.say || "Done." }); diveSummaryToChat("done", parsed.summary || parsed.say || "Done."); return { ok: true }; }
         if (parsed.status === "blocked" || parsed.status === "stuck") {
-          failDive(parsed.say || "Venus Dive is stuck. Your chat model could not finish this step — try again, or pick a stronger vision model in the chat.");
+          // Ek stuck reply par dive nahi marega: fresh frame + repair note
+          // ke saath dobara, phir elements-only, tab jaakar saaf fail.
+          if (repairTries < 2) {
+            repairTries += 1;
+            if (repairTries === 2 && freeModel) noImageMode = true;
+            repairNote = parsed.say || "you replied " + parsed.status + " without an action";
+            history.push({ step, actions: ["repair:previous reply was " + parsed.status + "; try a concrete next action or open_app"] });
+            sendDive({ type: "status", text: "Trying another way…", state: "working" });
+            step -= 1; continue;
+          }
+          failDive("Venus Dive could not finish this step on this model. Try again, or pick a stronger vision model in the chat.");
           return { ok: true };
         }
         // No partial batches: one unusable action stops the whole step before anything runs.
@@ -635,9 +697,17 @@ function createDive(deps = {}) {
           || parsed.actions.some((a) => a.type === "drag" && process.platform === "darwin")
           || parsed.actions.some((a) => a.type === "open_app" && !validateOpenTarget(a.name, process.platform).ok);
         if (unusable || !parsed.actions.length) {
+          if (repairTries < 2) {
+            repairTries += 1;
+            repairNote = (parsed.errors || []).join("; ") || "no usable actions";
+            history.push({ step, actions: ["repair:previous reply unusable (" + repairNote.slice(0, 80) + "); send valid JSON actions only"] });
+            sendDive({ type: "status", text: "Trying another way…", state: "working" });
+            step -= 1; continue;
+          }
           failDive("Your chat model sent a step Venus Dive could not use safely. Try again, or pick a stronger vision model in the chat.");
           return { ok: true };
         }
+        repairTries = 0; repairNote = null;
         if (parsed.say) sendDive({ type: "status", text: parsed.say, state: parsed.needsApproval ? "approval" : "working" });
         let stepApproved = false;
         if (parsed.needsApproval) {
@@ -744,6 +814,11 @@ function createDive(deps = {}) {
     ipcMain.handle("dive:prepClear", (e) => { if (fromDive(e) && !dive.running) clearPrep(); return { ok: true }; });
     ipcMain.handle("dive:stop", (e) => { if (fromDive(e)) stopDive(); return { ok: true }; });
     ipcMain.handle("dive:redirect", (e, text) => (fromDive(e) ? redirectDive(text) : { ok: false }));
+    ipcMain.handle("dive:voiceNative", (e, on) => {
+      if (!fromDive(e)) return { ok: false };
+      if (on) return startNativeVoice();
+      stopNativeVoice(); return { ok: true };
+    });
     ipcMain.handle("dive:close", (e) => { if (fromDive(e)) closeDive(); return { ok: true }; });
     ipcMain.handle("dive:confirm", (e, approved) => {
       if (fromDive(e) && dive.confirmResolve) { const resolve = dive.confirmResolve; dive.confirmResolve = null; resolve(Boolean(approved)); }
@@ -763,6 +838,7 @@ function createDive(deps = {}) {
     ipcMain.handle("dive:state", (e) => (fromDive(e) ? { shortcut: dive.shortcut, running: dive.running, permission: divePermissionNote() } : null));
   }
   function dispose() {
+    try { stopNativeVoice(); } catch { /* quitting anyway */ }
     try { stopDive(); } catch { /* quitting anyway */ }
     try { if (diveWin && !diveWin.isDestroyed()) diveWin.close(); } catch { /* ignore */ }
     try { if (globalShortcut && dive.shortcutAccel) globalShortcut.unregister(dive.shortcutAccel); } catch { /* ignore */ }

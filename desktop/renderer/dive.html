@@ -101,7 +101,13 @@ $("no").onclick = async () => { hideCard(); await D.confirm(false); };
 // ---------- LIVE MIC: continuous listening, interim words live, redirect mid-task ----------
 // Audio is recognised on-device/by the platform speech service and never stored by us.
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, micLive = false, micDenied = false;
+let rec = null, micLive = false, micDenied = false, srErrors = 0, nativeVoice = false;
+async function startNativeVoice() {
+  if (nativeVoice || !D.voiceNative) return;
+  const r = await D.voiceNative(true).catch(() => null);
+  if (r && r.ok) { nativeVoice = true; setState(running ? "working" : "listening"); }
+  else micProblem("Voice is not available on this computer. Type instead — it is just as fast.");
+}
 function micProblem(text) {
   // Mic na chale to hi type wala card khulta hai, warna bas pill dikhta hai.
   setLabel("Listening");
@@ -148,6 +154,8 @@ async function onFinalUtterance(text) {
   dive(intent.text);
 }
 function startMic() {
+  // Windows par Electron speech ka backend nahi: seedha native voice.
+  if (D.platform === "win32" && D.voiceNative) { micLive = true; if (!running) setState("listening"); void startNativeVoice(); return; }
   if (!SR) { micProblem("Voice is not available on this computer. Type instead — it is just as fast."); return; }
   if (micDenied) { micProblem("Microphone permission is off. Allow the mic for AgenticVenus in your system settings, then reopen Venus Dive. Or type here."); return; }
   micLive = true;
@@ -172,6 +180,12 @@ function spawnRecogniser() {
     if (interim) onInterim(interim);
   };
   rec.onerror = (e) => {
+    // network/service error baar-baar = backend hi nahi hai: native par jao,
+    // Listening pill ke peeche chup-chaap loop mat karo.
+    if (e && (e.error === "network" || e.error === "service-not-allowed" || e.error === "audio-capture")) {
+      srErrors += 1;
+      if (srErrors >= 2 && D.voiceNative) { stopMic(); micLive = true; void startNativeVoice(); return; }
+    }
     if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")) {
       micDenied = true; stopMic();
       micProblem("Microphone permission was not granted. Allow the mic for AgenticVenus in Settings, then reopen Venus Dive. Or type here.");
@@ -183,6 +197,7 @@ function spawnRecogniser() {
 }
 function stopMic() {
   micLive = false;
+  if (nativeVoice && D.voiceNative) { nativeVoice = false; void D.voiceNative(false).catch(() => {}); }
   cancelPrepTimer(); lastPrepSent = "";
   if (!running && prepStarted) { prepStarted = false; void D.prepClear().catch(() => {}); }
   if (rec) { try { rec.stop(); } catch {} rec = null; }
@@ -205,6 +220,8 @@ const helpHtml = isMac
 D.onEvent((ev) => {
   if (!ev) return;
   if (ev.type === "telemetry") { /* model naam pill par nahi, aur telemetry se chatModel nahi badlega */ }
+  else if (ev.type === "voice") { if (ev.final) void onFinalUtterance(ev.final); }
+  else if (ev.type === "voiceError") { nativeVoice = false; micProblem(ev.text || "Voice could not start. Type instead."); }
   else if (ev.type === "prep") {
     // Prep is not a dive: do not setRunning(true) or the final command could not start.
     if (ev.ok) { prepStarted = true; setState("working"); }

@@ -118,8 +118,29 @@ function bodyBlocks(lang: "vrun" | "vfeed", body: string): string[] {
 }
 
 /** The reply with every vrun / vfeed block written the clean way. Text without such blocks comes back unchanged, ordinary code fences are never touched. */
+/** Bare model JSON ({"title":...,"steps":[...]}) -> readable lines. Raw JSON kabhi chat me nahi (Prince photo 1 Jan). */
+function bareJsonLines(src: string): string {
+  return src.split("\n").map((line) => {
+    const t = line.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    if (!/^\{.*\}$/.test(t) || !/"(steps|items|title)"/.test(t)) return line;
+    const v = lenient(t);
+    if (!v) return "";
+    const rows = Array.isArray(v.steps) ? v.steps : Array.isArray(v.items) ? v.items : [];
+    if (!rows.length && !v.title) return "";
+    const out = [];
+    if (v.title) out.push(`**${str(v.title, 80)}**`);
+    for (const r of rows.slice(0, 12)) {
+      if (!r || typeof r !== "object") continue;
+      const head = str(r.title ?? r.name ?? r.label, 80);
+      const body = str(r.text ?? r.detail ?? r.summary ?? r.result, 200);
+      if (head || body) out.push(`- ${head ? `**${head}**` : ""}${head && body ? " — " : ""}${body}`);
+    }
+    return out.join("\n");
+  }).join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
 export function repairRich(text: string): string {
-  const src = String(text ?? "");
+  const src = bareJsonLines(String(text ?? ""));
   if (!/vrun|vfeed/i.test(src)) return src;
   const lines = src.split("\n");
   const out: string[] = [];

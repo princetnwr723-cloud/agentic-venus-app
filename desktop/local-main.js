@@ -94,8 +94,9 @@ const dive = createDive({
     }
     const framePath = path.join(userData, "venus-dive-frame.jpg");
     try {
+      if (!imageBase64) return await opencodeEngine.chat(userData, { model, prompt, timeoutMs, variant: "low" });
       fs.writeFileSync(framePath, Buffer.from(String(imageBase64 || ""), "base64"));
-      return await opencodeEngine.chat(userData, { model, prompt, imagePath: framePath, timeoutMs });
+      return await opencodeEngine.chat(userData, { model, prompt, imagePath: framePath, timeoutMs, variant: "low" });
     } finally {
       try { fs.unlinkSync(framePath); } catch { /* frame kabhi disk par nahi rukta */ }
     }

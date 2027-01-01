@@ -137,6 +137,16 @@ function textOfEvent(o) {
   if (o.type === "text" && typeof o.text === "string") return o.text;
   return "";
 }
+function errorOfOutput(stdout) {
+  for (const line of String(stdout || "").split(/\r?\n/)) {
+    try { const o = JSON.parse(line.trim());
+      const e = o && (o.error || o.part?.error || o.properties?.error);
+      if (e) return typeof e === "string" ? e : String(e.message || e.data?.message || JSON.stringify(e));
+      if (o && o.type === "error" && o.message) return String(o.message);
+    } catch { /* not json */ }
+  }
+  return "";
+}
 function parseRunOutput(stdout) {
   let text = "";
   for (const line of String(stdout || "").split(/\r?\n/)) {
@@ -153,7 +163,7 @@ function friendlyError(raw) {
   const s = String(raw || "");
   if (/free usage exceeded|today'?s free|rate limit|too many requests|429/i.test(s))
     return "Today's free OpenCode limit is used up. Add your own API key in Settings to keep going, or try again tomorrow.";
-  if (/image|vision|multimodal|attachment|file.*not supported|does not support/i.test(s))
+  if (/image|vision|multimodal|attachment|not supported for vision|does not support/i.test(s))
     return "This free model cannot see the screen. Pick a vision model in the chat, then dive again.";
   if (/model.*not found|unknown model|no such model/i.test(s))
     return "That free model is not available any more. Pick another free model, or add your own API key in Settings.";
@@ -167,7 +177,7 @@ function friendlyError(raw) {
  * transcript (the CLI run is one-shot); the working folder is an empty
  * app folder so the model answers as a chat, not as a coder in a repo.
  */
-function chat(userData, { model, prompt, imagePath, timeoutMs }) {
+function chat(userData, { model, prompt, imagePath, timeoutMs, variant }) {
   return new Promise((resolve) => {
     const bin = findInstalled(userData);
     if (!bin) return resolve({ ok: false, error: "Free models are installing automatically. Please wait a moment and try again." });
@@ -176,11 +186,16 @@ function chat(userData, { model, prompt, imagePath, timeoutMs }) {
     fs.mkdirSync(work, { recursive: true });
     // Venus Dive (1 Jan): frame ek temp JPEG file bankar --file se jata hai,
     // taaki free model screen dekh sake. File caller delete karta hai.
+    // Message arg PEHLE, --file baad me: --file variadic hai, bina message
+    // ke prompt filename ban sakta hai / image judta hi nahi (research 1 Jan).
+    // Poora prompt stdin se jata hai (Windows arg limit), message sirf stub.
     const args = ["run", "--format", "json", "--model", `opencode/${id}`];
+    if (variant) args.push("--variant", String(variant));
+    args.push(imagePath ? "Look at the attached screen image and follow the instructions given on stdin exactly." : "Follow the instructions given on stdin exactly.");
     if (imagePath && fs.existsSync(imagePath)) args.push("--file", imagePath);
     const child = spawn(bin, args, {
       cwd: work, windowsHide: true,
-      env: { ...process.env, OPENCODE_PERMISSION: JSON.stringify({ edit: "deny", bash: "deny", external_directory: "deny" }) },
+      env: { ...process.env, OPENCODE_PERMISSION: JSON.stringify({ edit: "deny", bash: "deny", external_directory: "deny", webfetch: "deny", websearch: "deny" }) },
     });
     let out = "", err = "";
     const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, Math.max(15000, Math.min(240000, Number(timeoutMs) || 240000)));
@@ -191,10 +206,10 @@ function chat(userData, { model, prompt, imagePath, timeoutMs }) {
       clearTimeout(timer);
       const text = parseRunOutput(out);
       if (text) return resolve({ ok: true, text, model: id });
-      resolve({ ok: false, error: friendlyError(err || out || `exit ${code}`) });
+      resolve({ ok: false, error: friendlyError(errorOfOutput(out) || err || out || `exit ${code}`) });
     });
     child.stdin.end(String(prompt || "").slice(0, 120000));
   });
 }
 
-module.exports = { PINNED_VERSION, FREE_MODELS, assetFor, downloadUrl, engineDir, findInstalled, status, install, liveModels, chat, parseRunOutput, textOfEvent, friendlyError };
+module.exports = { PINNED_VERSION, FREE_MODELS, assetFor, downloadUrl, engineDir, findInstalled, status, install, liveModels, chat, parseRunOutput, textOfEvent, friendlyError, errorOfOutput };

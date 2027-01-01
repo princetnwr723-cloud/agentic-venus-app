@@ -220,14 +220,14 @@ function SettingsModalInner({
     <div className="fixed inset-0 z-50 bg-black/60 pt-[calc(var(--sat)+10px)] md:p-6" role="dialog" aria-modal="true" aria-label="Settings">
       <div className="mx-auto flex h-full w-full max-w-[980px] flex-col overflow-hidden rounded-t-[22px] bg-panel shadow-2xl md:flex-row md:rounded-[22px]">
         {/* Left nav, AppuBot style (Prince 1 Jan screenshots) */}
-        <aside className="shrink-0 border-b border-line/60 px-3 pb-2 pt-3 md:w-[216px] md:border-b-0 md:border-r md:pb-4 md:pt-4">
+        <aside className="flex min-h-0 shrink-0 flex-col border-b border-line/60 px-3 pb-2 pt-3 md:h-full md:w-[216px] md:border-b-0 md:border-r md:pb-4 md:pt-4">
           <label className="flex items-center gap-2 rounded-full bg-panel2 px-3.5 py-2.5 text-muted focus-within:ring-2 focus-within:ring-[#0a84ff]/60">
             <Search size={15} className="shrink-0" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search settings"
               className="w-full bg-transparent text-[14px] text-ink placeholder:text-muted focus:outline-none" />
             <kbd className="hidden shrink-0 rounded-md bg-panel px-1.5 py-0.5 text-[11px] text-muted ring-1 ring-line md:block">Ctrl+F</kbd>
           </label>
-          <nav aria-label="Settings sections" className="mt-2 flex gap-1 overflow-x-auto pb-1 md:mt-3 md:flex-col md:overflow-visible md:pb-0">
+          <nav aria-label="Settings sections" className="mt-2 flex min-h-0 gap-1 overflow-x-auto overflow-y-hidden pb-1 md:mt-3 md:flex-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:overscroll-contain md:pb-2 md:pr-1">
             {nav.map((n) => (
               <button key={n.id} type="button" onClick={() => setView(n.id)} aria-current={view === n.id ? "page" : undefined}
                 className={`press flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] font-medium transition-colors ${view === n.id ? "bg-panel2 text-ink" : "text-muted hover:bg-panel2/60 hover:text-ink"}`}>

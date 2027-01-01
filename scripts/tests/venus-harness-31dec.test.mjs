@@ -188,7 +188,7 @@ test("no Plan/Auto/Manual choice, no box above chat box, plan shown then work at
   assert.equal(planWrite.ok, false);
 });
 
-test("version is 1.0.39 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.39"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.39"/);
+test("version is 1.0.40 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.40"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.40"/);
 });

@@ -134,7 +134,9 @@ function parseActions(input) {
     }
   }
   const status = data && typeof data.status === "string" ? data.status.toLowerCase() : "";
-  const annotation = str(data && (data.annotation || data.say), 300);
+  // Raw JSON/code annotation me kabhi screen par nahi (Prince photo 1 Jan).
+  const rawSay = str(data && (data.annotation || data.say), 300);
+  const annotation = /^[{\[]/.test(rawSay) || rawSay.includes('{"') ? "" : rawSay;
   // Server step replies: terminal statuses execute nothing, and needs_approval carries
   // its batch in approval.proposed (actions is empty on purpose until the person approves).
   if (status === "done") return { actions: [], errors, done: true, summary: annotation || str(data.summary, 500) || "Done.", say: annotation, status };
@@ -636,9 +638,11 @@ function cropFromDiff(box, sampleWidth, sampleHeight, pad = 60) {
 
 /** Local dive prompt (free models run on this PC, no postman). Mirror of
  * the postman buildDivePromptPure rules so safety/accuracy stay the same. */
-function buildLocalDivePrompt({ command, history = [], step = 0, redirect = null, context = null, agentName = null, elements = [], crop = null, screen = null } = {}) {
+function buildLocalDivePrompt({ command, history = [], step = 0, redirect = null, context = null, agentName = null, elements = [], crop = null, screen = null, noImage = false, repair = null } = {}) {
   const lines = [
-    "You are Venus Dive, an agent that operates the user's own computer while watching a LIVE stream of their screen; the attached image is the newest frame.",
+    noImage
+      ? "You are Venus Dive, an agent that operates the user's own computer. This step has NO screenshot (the model could not receive the image): act ONLY from the Screen elements list below, using their exact coordinates. If the needed element is not listed, open the right app/site with open_app or wait, never guess a click."
+      : "You are Venus Dive, an agent that operates the user's own computer while watching a LIVE stream of their screen; the attached image is the newest frame.",
     "Reply with ONLY one JSON object, no markdown, no prose outside it:",
     '{"status":"working|needs_approval|done|stuck|blocked","annotation":"short line shown in the overlay pill","actions":[ ... ]}',
     "Each action is one of:",
@@ -655,7 +659,7 @@ function buildLocalDivePrompt({ command, history = [], step = 0, redirect = null
     "Before typing, click the exact field first in the same batch.",
     "SAFETY: never click Send, Delete, Pay, Buy, Checkout, Transfer or Submit, and never type a password, OTP or card number. When the next step is one of those, use status \"needs_approval\", describe exactly what will happen in the annotation, and put the single proposed action in actions.",
     "Use status \"done\" only when the screenshot proves the whole command is finished. \"stuck\" when you cannot proceed, \"blocked\" for sign-in walls/captchas. Do not claim anything the screenshot does not show.",
-    "If you cannot see the attached image, reply status \"blocked\" and say so in the annotation.",
+    noImage ? "Never reply blocked just because there is no image; use the elements list." : "If you cannot see the attached image, reply status \"blocked\" and say so in the annotation.",
   ];
   if (agentName) lines.push(`You are ${agentName}, diving in from the chat with the same task and memory.`);
   if (context) lines.push(`Chat context:\n${String(context).slice(0, 3000)}`);
@@ -674,7 +678,8 @@ function buildLocalDivePrompt({ command, history = [], step = 0, redirect = null
   const hist = (Array.isArray(history) ? history : []).slice(-12)
     .map((h) => (typeof h === "string" ? h : (h.actions || []).join(", "))).filter(Boolean);
   if (hist.length) lines.push("Already done (previous steps):", ...hist.map((h, i) => `${i + 1}. ${h}`));
-  lines.push("Look at the screenshot and give the next step as JSON only.");
+  if (repair) lines.push(`Your previous reply could not be used (${String(repair).slice(0, 160)}). Reply again with ONLY the JSON object, valid actions, no prose.`);
+  lines.push(noImage ? "Give the next step as JSON only." : "Look at the screenshot and give the next step as JSON only.");
   return lines.join("\n");
 }
 

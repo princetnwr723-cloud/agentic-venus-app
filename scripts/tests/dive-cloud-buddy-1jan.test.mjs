@@ -9,9 +9,9 @@ const require = createRequire(import.meta.url);
 const diveCore = require("../../desktop/lib/venus-dive.js");
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 
-test("version is 1.0.39 everywhere Prince looks", () => {
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.39"/);
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.39"/);
+test("version is 1.0.40 everywhere Prince looks", () => {
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.40"/);
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.40"/);
 });
 
 test("chatbox me Venus Dive logo-only hai, naam nahi (Prince 1 Jan)", () => {
@@ -36,7 +36,7 @@ test("preload chat model/provider giraata nahi (30 Dec jad)", () => {
 test("free model dive local engine se, exact model, frame file ke saath", () => {
   const main = read("desktop/lib/dive-main.js");
   assert.match(main, /freeModel = String\(provider \|\| ""\)\.toLowerCase\(\) === "opencodefree"/);
-  assert.match(main, /deps\.freeDiveStep\(\{ model, prompt, imageBase64: got\.frame\.jpegBase64/);
+  assert.match(main, /deps\.freeDiveStep\(\{ model, prompt, imageBase64: noImageMode \? null : got\.frame\.jpegBase64/);
   assert.match(main, /FREE_FINAL/);
   const local = read("desktop/local-main.js");
   assert.match(local, /freeDiveStep: async/);

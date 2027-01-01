@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld("venusDive", {
   prepClear: () => ipcRenderer.invoke("dive:prepClear"),
   // Live mic redirect while working: new spoken instruction, dive keeps running.
   redirect: (text) => ipcRenderer.invoke("dive:redirect", String(text || "").slice(0, 500)),
+  // Electron SpeechRecognition ka backend nahi hota (Listening dikhta hai,
+  // command kabhi aata nahi) — Windows apni speech se sunega.
+  voiceNative: (on) => ipcRenderer.invoke("dive:voiceNative", Boolean(on)),
   close: () => ipcRenderer.invoke("dive:close"),
   // Answer the confirm card: true = go ahead with the risky step, false = skip/stop it.
   confirm: (approved) => ipcRenderer.invoke("dive:confirm", Boolean(approved)),
