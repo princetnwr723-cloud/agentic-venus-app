@@ -22,6 +22,20 @@ export const BEAST_SKILLS_KEY = "venus-beast-learned-skills-v1";
 
 /** Audit log keeps the newest entries only, so it can never bloat. */
 export const BEAST_AUDIT_CAP = 200;
+
+/* Per-account scope (Prince, 1 Jan 2027): RSI lessons, learned skills,
+   audit log and Full PC Access belong to ONE user account. Another user
+   on the same device gets their own separate store — nothing carries
+   over. Auth sets the active uid; no uid = guest/device store (legacy). */
+let beastUid: string | null = null;
+export function setBeastUser(uid: string | null | undefined): void {
+  beastUid = uid ? String(uid).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 128) || null : null;
+}
+export function beastUser(): string | null { return beastUid; }
+export function beastScopedKey(base: string, uid?: string | null): string {
+  const u = uid === undefined ? beastUid : uid;
+  return u ? `${base}:${u}` : base;
+}
 export const BEAST_SKILLS_CAP = 100;
 
 /* ------------------------------------------------------------------ */
@@ -97,7 +111,7 @@ function writeJson(storage: BeastStorage | null, key: string, value: unknown): b
 
 /** Read beast settings. Anything unreadable falls back to safe defaults. */
 export function readBeastSettings(storage?: BeastStorage | null): BeastSettings {
-  const raw = readJson(storage ?? defaultStorage(), BEAST_SETTINGS_KEY);
+  const raw = readJson(storage ?? defaultStorage(), beastScopedKey(BEAST_SETTINGS_KEY));
   const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   return { fullPcAccess: obj.fullPcAccess === true };
 }
@@ -115,13 +129,13 @@ export function writeBeastSettings(
   storage?: BeastStorage | null,
 ): BeastSettings {
   const store = storage ?? defaultStorage();
-  const raw = readJson(store, BEAST_SETTINGS_KEY);
+  const raw = readJson(store, beastScopedKey(BEAST_SETTINGS_KEY));
   const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const next: BeastSettings = {
     fullPcAccess:
       typeof patch.fullPcAccess === "boolean" ? patch.fullPcAccess : obj.fullPcAccess === true,
   };
-  writeJson(store, BEAST_SETTINGS_KEY, { ...obj, ...next });
+  writeJson(store, beastScopedKey(BEAST_SETTINGS_KEY), { ...obj, ...next });
   return next;
 }
 
@@ -719,7 +733,7 @@ export type BeastAuditEntry = {
 };
 
 export function readBeastAudit(storage?: BeastStorage | null): BeastAuditEntry[] {
-  const raw = readJson(storage ?? defaultStorage(), BEAST_AUDIT_KEY);
+  const raw = readJson(storage ?? defaultStorage(), beastScopedKey(BEAST_AUDIT_KEY));
   return Array.isArray(raw) ? (raw as BeastAuditEntry[]) : [];
 }
 
@@ -740,7 +754,7 @@ export function appendBeastAudit(
     ...(typeof entry.ok === "boolean" ? { ok: entry.ok } : {}),
   };
   const next = [...readBeastAudit(store), clean].slice(-BEAST_AUDIT_CAP);
-  writeJson(store, BEAST_AUDIT_KEY, next);
+  writeJson(store, beastScopedKey(BEAST_AUDIT_KEY), next);
   return next;
 }
 
@@ -748,8 +762,8 @@ export function clearBeastAudit(storage?: BeastStorage | null): void {
   const store = storage ?? defaultStorage();
   if (!store) return;
   try {
-    if (store.removeItem) store.removeItem(BEAST_AUDIT_KEY);
-    else store.setItem(BEAST_AUDIT_KEY, "[]");
+    if (store.removeItem) store.removeItem(beastScopedKey(BEAST_AUDIT_KEY));
+    else store.setItem(beastScopedKey(BEAST_AUDIT_KEY), "[]");
   } catch {
     /* already gone */
   }
@@ -825,7 +839,7 @@ export function deriveLearnedSkill(
 }
 
 export function readLearnedSkills(storage?: BeastStorage | null): LearnedSkill[] {
-  const raw = readJson(storage ?? defaultStorage(), BEAST_SKILLS_KEY);
+  const raw = readJson(storage ?? defaultStorage(), beastScopedKey(BEAST_SKILLS_KEY));
   return Array.isArray(raw) ? (raw as LearnedSkill[]) : [];
 }
 
@@ -837,7 +851,7 @@ export function saveLearnedSkill(
   const store = storage ?? defaultStorage();
   const rest = readLearnedSkills(store).filter((s) => s.id !== skill.id);
   const next = [skill, ...rest].slice(0, BEAST_SKILLS_CAP);
-  writeJson(store, BEAST_SKILLS_KEY, next);
+  writeJson(store, beastScopedKey(BEAST_SKILLS_KEY), next);
   return next;
 }
 
@@ -916,13 +930,13 @@ export function lessonRejectReason(text: string): string | null {
 }
 
 export function readLessons(storage?: BeastStorage | null): VerifiedLesson[] {
-  const raw = readJson(storage ?? defaultStorage(), LESSONS_KEY);
+  const raw = readJson(storage ?? defaultStorage(), beastScopedKey(LESSONS_KEY));
   return Array.isArray(raw) ? (raw as VerifiedLesson[]) : [];
 }
 
 function writeLessons(lessons: VerifiedLesson[], storage?: BeastStorage | null): VerifiedLesson[] {
   const next = lessons.slice(0, LESSONS_CAP);
-  writeJson(storage ?? defaultStorage(), LESSONS_KEY, next);
+  writeJson(storage ?? defaultStorage(), beastScopedKey(LESSONS_KEY), next);
   return next;
 }
 

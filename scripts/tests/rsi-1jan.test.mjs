@@ -91,7 +91,7 @@ test("decay and stale retirement; consolidation prunes", () => {
   assert.equal(consolidateLessons(s).length, 0);
 });
 
-test("derive + stats + wiring: harness, chat, settings, version 1.0.45", () => {
+test("derive + stats + wiring: harness, chat, settings, version 1.0.46", () => {
   const s = fakeStorage();
   const d = deriveLesson("check system", "Report ready", ["report.md"]);
   learnLesson({ ...d, verified: true }, s);
@@ -102,6 +102,6 @@ test("derive + stats + wiring: harness, chat, settings, version 1.0.45", () => {
   assert.match(read("app/dashboard/page.tsx"), /lessonPromptBlock\(text\)/);
   assert.match(read("components/settings/appubot-sections.tsx"), /RSI — self-improving, always on/);
   assert.doesNotMatch(read("components/settings/appubot-sections.tsx"), /RSI[^<]*role="switch"/);
-  assert.match(read("lib/build-version.ts"), /1\.0\.45/);
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.45"/);
+  assert.match(read("lib/build-version.ts"), /1\.0\.46/);
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.46"/);
 });

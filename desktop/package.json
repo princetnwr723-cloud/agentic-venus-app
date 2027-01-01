@@ -1,6 +1,6 @@
 {
   "name": "agenticvenus-desktop",
-  "version": "1.0.45",
+  "version": "1.0.46",
   "description": "AgenticVenus desktop app",
   "main": "local-main.js",
   "license": "AGPL-3.0-only",

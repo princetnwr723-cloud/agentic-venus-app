@@ -13,7 +13,7 @@ import { BUILD_LABEL, BUILD_VERSION } from "@/lib/build-version";
 import {
   BEAST_TOOL_CATALOG, FULL_PC_ACCESS_CONFIRM_TEXT, FULL_PC_ACCESS_CONFIRM_TITLE,
   FULL_PC_ACCESS_OFF_TEXT, FULL_PC_ACCESS_ON_TEXT, FULL_PC_ACCESS_TEXT,
-  lessonStats, readBeastAudit, setFullPcAccess,
+  isFullPcAccessEnabled, lessonStats, readBeastAudit, setFullPcAccess,
 } from "@/lib/beast-mode";
 
 const STORE = "venus-settings-v2";
@@ -105,13 +105,14 @@ const BEAST_ENGINES: Array<[string, string]> = [
 
 export const ComputerUseSection = memo(function ComputerUseSection() {
   const { bool, set } = useSettingsStore();
-  const fullPcAccess = bool("fullPcAccess", false); // default OFF, always
+  // Per account: this user's own Full PC Access, default OFF, always.
+  const [fullPcAccess, setFullPcAccessState] = useState(() => isFullPcAccessEnabled());
   const audit = readBeastAudit().slice(-5).reverse();
   const rsi = lessonStats();
   const toggleFullPcAccess = (v: boolean) => {
     if (v && !window.confirm(`${FULL_PC_ACCESS_CONFIRM_TITLE}\n\n${FULL_PC_ACCESS_CONFIRM_TEXT}`)) return;
-    set("fullPcAccess", v);
     setFullPcAccess(v);
+    setFullPcAccessState(v);
     toast(v ? "Full PC Access ON — tasks run across your whole PC. Stop and audit always on." : "Full PC Access OFF — back to asking folder vs whole PC.");
   };
   const rows: Array<[string, string, string, boolean]> = [
@@ -177,7 +178,7 @@ export const ComputerUseSection = memo(function ComputerUseSection() {
         <div className="px-4 py-3">
           <p className="text-[13px] leading-snug text-ink">
             <span className="font-semibold">Recursive Self-Improvement</span>
-            <span className="text-muted"> — no button, always on. Every verified finish teaches a lesson; the best 3 lessons for a goal are reused, reuse wins promote them, repeated failure quarantines them. Secrets and instructions hidden in pages or emails never become lessons.</span>
+            <span className="text-muted"> — no button, always on. Every verified finish teaches a lesson; the best 3 lessons for a goal are reused, reuse wins promote them, repeated failure quarantines them. Secrets and instructions hidden in pages or emails never become lessons. Lessons belong to your account only — another user on this device starts with their own.</span>
           </p>
           <p className="mt-2 text-[12.5px] font-medium text-muted">
             {rsi.total} lessons learned · {rsi.proven} proven · {rsi.trial} on trial · {rsi.quarantined} quarantined · reuse {rsi.reuseWins} wins / {rsi.reuseLosses} losses

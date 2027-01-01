@@ -7,6 +7,7 @@ import { installSecureFetch } from "@/lib/secure-fetch";
 import { installNativeNavigation } from "@/lib/native-nav";
 import { track } from "@/lib/analytics";
 import { consumeSocialRedirectResult, socialRedirectPending } from "@/lib/auth-providers";
+import { setBeastUser } from "@/lib/beast-mode";
 
 export const SIGNED_IN_HINT = "av:signed-in";
 
@@ -36,7 +37,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!redirectSettled) {
       void consumeSocialRedirectResult(auth).finally(() => {
         redirectSettled = true;
-        if (auth.currentUser) setUser(auth.currentUser);
+        if (auth.currentUser) { setUser(auth.currentUser); setBeastUser(auth.currentUser.uid); }
         setLoading(false);
       });
     }
@@ -46,6 +47,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       clearTimeout(giveUp);
       setUser(u);
+      // RSI / beast state is per account: this user's lessons, skills,
+      // audit and Full PC Access only — never another user's.
+      setBeastUser(u?.uid ?? null);
       if (u || redirectSettled) setLoading(false);
       // a hint for the next start: "this device was signed in", so the login page never flashes (see LoginScreen)
       try { if (u) localStorage.setItem(SIGNED_IN_HINT, "1"); else if (redirectSettled) localStorage.removeItem(SIGNED_IN_HINT); } catch { /* private mode */ }

@@ -88,7 +88,7 @@ test("compact professional sizes: chat, sidebar, settings", () => {
   assert.match(read("components/dashboard/ChatComposer.tsx"), /cc-ta[^"]*text-\[16px\][^"]*sm:text-\[14\.5px\]/);
 });
 
-test("version is 1.0.45 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.45"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.45"/);
+test("version is 1.0.46 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.46"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.46"/);
 });
