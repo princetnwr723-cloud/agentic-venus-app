@@ -47,11 +47,13 @@ function versionOf(bin) {
     return r.status === 0 && v ? v.replace(/^v/, "") : null;
   } catch { return null; }
 }
+let installing = null;
 function status(userData) {
   const bin = findInstalled(userData);
   const version = bin ? versionOf(bin) : null;
   return {
     installed: Boolean(bin && version),
+    installing: Boolean(installing),
     version,
     pinned: PINNED_VERSION,
     updateAvailable: Boolean(version && version !== PINNED_VERSION),
@@ -91,7 +93,6 @@ function extract(zip, dir, platform = process.platform) {
   if (r.status !== 0) throw new Error("OpenCode download finished but could not be opened. Try again.");
 }
 
-let installing = null;
 async function install(userData, onProgress) {
   if (installing) return installing;
   installing = (async () => {
@@ -167,7 +168,7 @@ function friendlyError(raw) {
 function chat(userData, { model, prompt }) {
   return new Promise((resolve) => {
     const bin = findInstalled(userData);
-    if (!bin) return resolve({ ok: false, error: "Free models are not installed yet. Open Settings, then Bots, and tap Install on OpenCode." });
+    if (!bin) return resolve({ ok: false, error: "Free models are installing automatically. Please wait a moment and try again." });
     const id = /^[a-z0-9][a-z0-9._-]*$/i.test(String(model || "")) ? String(model) : FREE_MODELS[0];
     const work = path.join(engineDir(userData), "chat-workspace");
     fs.mkdirSync(work, { recursive: true });

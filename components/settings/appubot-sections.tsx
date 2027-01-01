@@ -259,7 +259,15 @@ export const BotsSection = memo(function BotsSection() {
   const [q, setQ] = useState("");
   const bridge = opencodeBridge();
   const refresh = () => bridge?.opencodeStatus?.().then(setSt).catch(() => setSt({ installed: false }));
-  useEffect(() => { void refresh(); bridge?.onOpencodeProgress?.((p) => setPct(p.percent ?? null)); }, []); // eslint-disable-line
+  useEffect(() => {
+    void refresh();
+    bridge?.onOpencodeProgress?.((p) => {
+      if (p.phase === "ready") { setBusy(false); setPct(null); void refresh(); return; }
+      if (p.phase === "failed") { setBusy(false); setPct(null); void refresh(); return; }
+      // Automatic first-open install: show progress without any click.
+      setBusy(true); setPct(p.percent ?? null);
+    });
+  }, []); // eslint-disable-line
   const install = async () => {
     if (!bridge?.opencodeInstall) { toast("Open the AgenticVenus PC app to install free models — no API key needed."); return; }
     setBusy(true); setPct(0);
@@ -310,13 +318,19 @@ export const BotsSection = memo(function BotsSection() {
               {st?.installed
                 ? <p className="mt-0.5 text-[13px] font-medium text-[#2aa88c]">Ready · Free models · No account needed</p>
                 : <p className="mt-0.5 text-[13px] text-muted">Free models with no account, plus the model providers you connect.</p>}
-              {busy && <p className="mt-1 text-[13px] text-muted" role="status">Installing OpenCode{pct != null ? ` · ${pct}%` : ""}… one download, then free models run on this PC.</p>}
+              {(busy || st?.installing || (bridge && st && !st.installed)) && <p className="mt-1 text-[13px] text-muted" role="status">Installing OpenCode automatically{pct != null ? ` · ${pct}%` : ""}… no click needed, then free models run on this PC.</p>}
             </div>
-            <button type="button" onClick={install} disabled={busy}
-              className="press flex shrink-0 items-center gap-1.5 rounded-full bg-panel px-3.5 py-1.5 text-[13px] font-medium text-ink ring-1 ring-line disabled:opacity-50">
-              {busy ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
-              {st?.installed ? (st.updateAvailable ? "Update" : "Reinstall") : "Install"}
-            </button>
+            {st?.installed ? (
+              <button type="button" onClick={install} disabled={busy}
+                className="press flex shrink-0 items-center gap-1.5 rounded-full bg-panel px-3.5 py-1.5 text-[13px] font-medium text-ink ring-1 ring-line disabled:opacity-50">
+                {busy ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
+                {st.updateAvailable ? "Update" : "Reinstall"}
+              </button>
+            ) : (
+              <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-panel px-3.5 py-1.5 text-[13px] font-medium text-muted ring-1 ring-line" role="status">
+                <RefreshCw size={14} className="animate-spin" /> Installing automatically
+              </span>
+            )}
             <button type="button" role="switch" aria-checked={bool("opencodeOn", true)} aria-label="OpenCode on"
               onClick={() => set("opencodeOn", !bool("opencodeOn", true))}
               className={`relative h-[30px] w-[52px] shrink-0 rounded-full transition-colors ${bool("opencodeOn", true) ? "bg-[#0a84ff]" : "bg-line"}`}>

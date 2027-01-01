@@ -242,6 +242,50 @@ function isAuthPopupUrl(url) {
 // Venus Dive is wired for real below (lib/dive-main.js); features that
 // still live only in the full desktop main (ChatGPT loopback sign-in,
 // local coding agents) answer honestly here instead.
+
+// Prince (1 Jan): "paheli baar install me bina kuch click kiya automatic
+// install hona chahie." So the desktop app itself starts the OpenCode
+// download on first open — no Settings visit, no Install button. It runs
+// in the background beside boot(), so the window/login never wait for it.
+// If the first try fails (offline etc.), it retries by itself in this
+// session and again on the next app open; chat also waits on the same
+// shared install promise through the engine.
+let opencodeAutoInstall = null;
+function ensureOpencodeInstalled(reason = "startup") {
+  if (opencodeAutoInstall) return opencodeAutoInstall;
+  const userData = app.getPath("userData");
+  const sendProgress = (p) => {
+    if (win && !win.isDestroyed()) win.webContents.send("venus:opencodeProgress", p);
+  };
+  opencodeAutoInstall = (async () => {
+    const delays = [0, 30000, 120000];
+    for (let attempt = 0; attempt < delays.length; attempt++) {
+      if (delays[attempt]) await new Promise((r) => setTimeout(r, delays[attempt]));
+      try {
+        const before = opencodeEngine.status(userData);
+        if (before.installed) {
+          log(`OpenCode already installed v${before.version} (${reason})`);
+          sendProgress({ phase: "ready", percent: 100, version: before.version, automatic: true });
+          return { ok: true, ...before };
+        }
+        log(`OpenCode automatic install starting (${reason}, attempt ${attempt + 1})`);
+        sendProgress({ phase: "downloading", percent: 0, automatic: true });
+        const st = await opencodeEngine.install(userData, (p) => sendProgress({ ...p, automatic: true }));
+        log(`OpenCode automatic install ready v${st.version}`);
+        return { ok: true, ...st };
+      } catch (err) {
+        log(`OpenCode automatic install attempt ${attempt + 1} failed: ${err && err.message ? err.message : err}`);
+        sendProgress({ phase: "retrying", percent: null, automatic: true });
+      }
+    }
+    // Leave it uninstalled rather than blocking the app; next open (and
+    // any free-model chat) starts the same automatic install again.
+    sendProgress({ phase: "failed", percent: null, automatic: true });
+    return { ok: false, installed: false, error: "OpenCode could not install automatically. Check your internet; it will retry by itself." };
+  })().finally(() => { opencodeAutoInstall = null; });
+  return opencodeAutoInstall;
+}
+
 function registerBridge() {
   ipcMain.on("venus:localKey", (e) => { e.returnValue = null; });
   ipcMain.handle("venus:takeLoginToken", () => null);
@@ -319,22 +363,30 @@ function registerBridge() {
     if (!own(e)) return { ok: false };
     return getHarness().stop(String(chatId || "main"));
   });
-  // OpenCode free engine (Prince 1 Jan, AppuBot pattern): first use
-  // downloads the official OpenCode CLI into the app folder, then free
-  // models run on this PC with no account and no API key.
+  // OpenCode free engine (Prince 1 Jan, AppuBot pattern): first app open
+  // downloads the official OpenCode CLI into the app folder automatically,
+  // then free models run on this PC with no account and no API key.
   ipcMain.handle("venus:opencodeStatus", (e) => (own(e) ? { ...opencodeEngine.status(app.getPath("userData")), models: opencodeEngine.liveModels(app.getPath("userData")) } : { installed: false }));
   ipcMain.handle("venus:opencodeInstall", async (e) => {
     if (!own(e)) return { ok: false, error: "Free models install from the AgenticVenus app window." };
     try {
-      const st = await opencodeEngine.install(app.getPath("userData"), (p) => {
-        if (win && !win.isDestroyed()) win.webContents.send("venus:opencodeProgress", p);
-      });
+      const before = opencodeEngine.status(app.getPath("userData"));
+      const st = before.installed
+        ? await opencodeEngine.install(app.getPath("userData"), (p) => {
+            if (win && !win.isDestroyed()) win.webContents.send("venus:opencodeProgress", p);
+          })
+        : await ensureOpencodeInstalled("settings");
+      if (!st?.ok && !st?.installed) return { ok: false, ...st, error: st?.error || "OpenCode could not install. Check your internet; it will retry by itself." };
       return { ok: true, ...st, models: opencodeEngine.liveModels(app.getPath("userData")) };
-    } catch (err) { return { ok: false, error: err?.message || "OpenCode could not install. Check your internet and try again." }; }
+    } catch (err) { return { ok: false, error: err?.message || "OpenCode could not install. Check your internet; it will retry by itself." }; }
   });
   ipcMain.handle("venus:opencodeChat", async (e, payload) => {
     if (!own(e)) return { ok: false, error: "Free models run in the AgenticVenus app window." };
     const p = payload && typeof payload === "object" ? payload : {};
+    if (!opencodeEngine.status(app.getPath("userData")).installed) {
+      const ready = await ensureOpencodeInstalled("chat");
+      if (!ready?.installed) return { ok: false, error: ready?.error || "Free models are installing automatically. Check your internet and try again." };
+    }
     return opencodeEngine.chat(app.getPath("userData"), { model: String(p.model || ""), prompt: String(p.prompt || "") });
   });
   // Venus Dive engine stays dormant: Prince removed its button on 31 Dec and
@@ -538,6 +590,8 @@ if (!gotLock) {
     registerMediaPermissions();
     openMain();
     void boot();
+    // First install/open: OpenCode installs by itself, bina click.
+    void ensureOpencodeInstalled("first-open");
     try {
       const icon = nativeImage.createFromPath(path.join(__dirname, "build", "icon.png"));
       tray = new Tray(icon.resize({ width: 18, height: 18 }));

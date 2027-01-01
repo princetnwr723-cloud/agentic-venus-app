@@ -11,7 +11,7 @@ export const OPENCODE_FREE_MODELS = [
 ];
 
 export type OpencodeStatus = {
-  installed: boolean; version?: string | null; pinned?: string;
+  installed: boolean; installing?: boolean; version?: string | null; pinned?: string;
   updateAvailable?: boolean; models?: string[]; freeModels?: string[];
 };
 type Bridge = {
@@ -19,7 +19,7 @@ type Bridge = {
   opencodeStatus?: () => Promise<OpencodeStatus>;
   opencodeInstall?: () => Promise<{ ok: boolean; error?: string } & OpencodeStatus>;
   opencodeChat?: (model: string, prompt: string) => Promise<{ ok: boolean; text?: string; error?: string; model?: string }>;
-  onOpencodeProgress?: (cb: (p: { phase?: string; percent?: number | null }) => void) => void;
+  onOpencodeProgress?: (cb: (p: { phase?: string; percent?: number | null; automatic?: boolean }) => void) => void;
 };
 export const opencodeBridge = (): Bridge | undefined =>
   typeof window === "undefined" ? undefined : (window as unknown as { venusDesktop?: Bridge }).venusDesktop;

@@ -88,3 +88,25 @@ test("workflow builder: starting points, Add step, Run workflow (Prince photos)"
     assert.match(src, new RegExp(text));
   assert.match(read("components/surfaces/views/WorkflowsView.tsx"), /WorkflowBuilder/);
 });
+
+test("first app open installs OpenCode automatically, bina click (Prince 1 Jan)", () => {
+  const main = read("desktop/local-main.js");
+  assert.match(main, /ensureOpencodeInstalled\("first-open"\)/);
+  assert.match(main, /void ensureOpencodeInstalled\("first-open"\)/);
+  assert.match(main, /OpenCode automatic install starting/);
+  assert.match(main, /delays = \[0, 30000, 120000\]/);
+  // Chat joins the same automatic install instead of telling Prince to click.
+  assert.match(main, /ensureOpencodeInstalled\("chat"\)/);
+  const sections = read("components/settings/appubot-sections.tsx");
+  assert.match(sections, /Installing automatically/);
+  assert.match(sections, /Installing OpenCode automatically/);
+  assert.doesNotMatch(sections, /st\.updateAvailable \? "Update" : "Reinstall"\) : "Install"/);
+  const engineSrc = read("desktop/lib/opencode-engine.js");
+  assert.match(engineSrc, /installing: Boolean\(installing\)/);
+  assert.doesNotMatch(engineSrc, /tap Install on OpenCode/);
+});
+
+test("version is 1.0.34 everywhere Prince looks", () => {
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.34"/);
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.34"/);
+});
