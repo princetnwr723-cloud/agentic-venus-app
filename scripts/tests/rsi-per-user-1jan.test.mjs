@@ -65,10 +65,10 @@ test("guest keeps legacy device store; scoped keys carry uid", () => {
   setBeastUser(null);
 });
 
-test("wiring: auth sets beast user, settings per account, version 1.0.46", () => {
+test("wiring: auth sets beast user, settings per account, version 1.0.48", () => {
   assert.match(read("lib/auth-context.tsx"), /setBeastUser\(u\?\.uid \?\? null\)/);
   assert.match(read("components/settings/appubot-sections.tsx"), /isFullPcAccessEnabled\(\)/);
   assert.match(read("components/settings/appubot-sections.tsx"), /Lessons belong to your account only/);
-  assert.match(read("lib/build-version.ts"), /1\.0\.46/);
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.46"/);
+  assert.match(read("lib/build-version.ts"), /1\.0\.48/);
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.48"/);
 });

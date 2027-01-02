@@ -16,9 +16,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 const { VenusHarness } = require(path.join(root, "desktop/lib/venus-harness.js"));
 
-test("version is 1.0.47 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.47"/);
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.47"/);
+test("version is 1.0.48 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.48"/);
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.48"/);
 });
 
 test("system_info: ek call me poori system report, koi secret nahi", async () => {

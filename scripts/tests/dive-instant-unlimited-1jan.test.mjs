@@ -6,9 +6,9 @@ const require = createRequire(import.meta.url);
 const dive = require("../../desktop/lib/venus-dive.js");
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
 
-test("version is 1.0.47 everywhere Prince looks", () => {
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.47"/);
-  assert.match(read("lib/build-version.ts"), /1\.0\.47/);
+test("version is 1.0.48 everywhere Prince looks", () => {
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.48"/);
+  assert.match(read("lib/build-version.ts"), /1\.0\.48/);
 });
 test("bolte hi: open Chrome / YouTube bina model ke instant plan", () => {
   assert.equal(dive.fastDivePlan("open chrome").actions[0].name, "chrome");

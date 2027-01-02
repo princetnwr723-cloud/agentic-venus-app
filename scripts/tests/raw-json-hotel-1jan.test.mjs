@@ -60,7 +60,7 @@ test("client guard wired: event-dump reply falls to next free model", () => {
   assert.match(src, /cleanFreeReply\(r\.text\)/);
 });
 
-test("version is 1.0.47 everywhere Prince looks", () => {
-  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.47"/);
-  assert.match(read("desktop/package.json"), /"version": "1\.0\.47"/);
+test("version is 1.0.48 everywhere Prince looks", () => {
+  assert.match(read("lib/build-version.ts"), /BUILD_VERSION = "1\.0\.48"/);
+  assert.match(read("desktop/package.json"), /"version": "1\.0\.48"/);
 });

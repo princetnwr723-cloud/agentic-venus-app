@@ -73,7 +73,8 @@ export function harnessBridge(): HarnessBridge | null {
 }
 
 const TOOL_GUIDE = `
-TOOLS — reply with exactly ONE JSON object, no markdown, no extra text:
+TOOLS — reply with exactly ONE JSON object, no markdown, no extra text.
+CRITICAL: these tools are NOT native/function tools of your runtime. Never try to call them as function calls — your runtime will say "No tool named ... is currently available", and that is wrong: the tools DO exist, through this JSON reply only. To use a tool, your whole reply is the JSON object below, nothing else:
 {"type":"tool","tool":"search_text","args":{"query":"login","pattern":"src/**/*.ts"},"reason":"Find the login code"}
 or finish:
 {"type":"final","text":"What changed, tests run, and anything left for the user."}
@@ -131,6 +132,22 @@ function parseModelJson(raw: string): Record<string, any> | null {
     try { return JSON.parse(text.slice(start, end + 1)); } catch {}
   }
   return null;
+}
+
+/**
+ * Task 10 photo (2 Jan): on a free OpenCode model the model tried to call
+ * harness tools (run_command, tool_search, list_files, workspace_info) as
+ * NATIVE runtime tools, got "No tool named ... is currently available"
+ * for each, then finished "blocked — nothing was built". The tools exist;
+ * they run through the JSON reply. Such a final is never accepted: the
+ * loop repairs the format and continues the goal (bounded).
+ */
+export function isToolUnavailableFinal(text: string): boolean {
+  const t = String(text ?? "");
+  return /no tool named/i.test(t)
+    || /every tool call failed/i.test(t)
+    || /tool[^.]{0,60}is (?:not|no longer) (?:currently )?available/i.test(t)
+    || /status:\s*blocked[^]*nothing was (?:built|changed|done)/i.test(t) && /tool/i.test(t);
 }
 
 function compact(value: unknown, max = 14_000): string {
@@ -289,6 +306,7 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
     ];
 
     let jsonRepairs = 0;
+    let toolFormatRepairs = 0;
     let verificationInjected = false;
     const consecutiveFailures = new Map<string, number>();
     for (let i = 0; i < opts.maxSteps; i++) {
@@ -346,14 +364,32 @@ export async function runVenusHarness(input: RunHarnessInput): Promise<{ text: s
         // jawab de raha ho to use phenko mat. Do repair ke baad wahi
         // jawab final reply banega — Thinking atka nahi rahega.
         jsonRepairs++;
-        if (jsonRepairs > 2 && raw.trim().length > 20 && !raw.trim().startsWith("{"))
+        if (jsonRepairs > 2 && raw.trim().length > 20 && !raw.trim().startsWith("{")
+            && !(isToolUnavailableFinal(raw) && toolFormatRepairs < 3))
           return raw.trim().slice(0, 12_000);
+        if (isToolUnavailableFinal(raw) && toolFormatRepairs < 3 && i < opts.maxSteps - 1) {
+          toolFormatRepairs++;
+          emit("Repairing tool format — tools run through JSON", "working", `Repair ${toolFormatRepairs}`);
+          messages.push({ role: "assistant", content: raw.slice(0, 2000) });
+          messages.push({ role: "user", content: "That is wrong: the harness tools DO exist, but they are not native/function tools of your runtime — never call them that way. Your ENTIRE reply must be exactly one JSON object, e.g. {\"type\":\"tool\",\"tool\":\"workspace_info\",\"args\":{},\"reason\":\"Inspect the workspace\"}. Start now that way and continue the goal." });
+          continue;
+        }
         messages.push({ role: "assistant", content: raw.slice(0, 4000) });
         messages.push({ role: "user", content: "Reply again with exactly one JSON object: a tool call or a final answer. No markdown." });
         continue;
       }
       if (parsed.type === "final") {
         const finalText = String(parsed.text ?? "Done.").trim() || "Done.";
+        // Task 10 (2 Jan): "No tool named ... is currently available"
+        // blocked-final = model called harness tools natively. Repair
+        // the format and keep going; never end the goal on it.
+        if (!opts.readOnly && isToolUnavailableFinal(finalText) && toolFormatRepairs < 3 && i < opts.maxSteps - 1) {
+          toolFormatRepairs++;
+          emit("Repairing tool format — tools run through JSON", "working", `Repair ${toolFormatRepairs}`);
+          messages.push({ role: "assistant", content: compact(parsed, 2000) });
+          messages.push({ role: "user", content: "That is wrong: the harness tools DO exist, but they are not native/function tools of your runtime — never call them that way. To use one, your ENTIRE reply must be exactly one JSON object, e.g. {\"type\":\"tool\",\"tool\":\"workspace_info\",\"args\":{},\"reason\":\"Inspect the workspace\"}. Start now with workspace_info or list_files that way and continue the goal. Do not finish as blocked because of tool format." });
+          continue;
+        }
         // Verification gate (Prince, 1 Jan): changed files but no
         // test/build/diff evidence yet = one verification turn, once.
         if (!opts.readOnly && (beastPlan.scale === "standard" || beastPlan.scale === "beast") && changed.size > 0
